@@ -214,10 +214,10 @@ fn toolbar(app: &App) -> Element<'_, Message> {
             button::secondary
         ),
         action(
-            "Paste",
+            "Paste (replace)",
             Message::PasteRequested,
             idle,
-            "Paste clipboard text into the input",
+            "Replace the whole input with the clipboard text. Cmd/Ctrl+V in the editor inserts at the cursor instead.",
             button::secondary
         ),
         action(
@@ -427,6 +427,31 @@ fn output_pane(app: &App) -> iced::widget::Column<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ctrl_v(text: Option<&str>) -> KeyPress {
+        use iced::keyboard::{Key, Modifiers, key};
+        KeyPress {
+            key: Key::Character("v".into()),
+            modified_key: Key::Character("v".into()),
+            physical_key: key::Physical::Code(key::Code::KeyV),
+            modifiers: Modifiers::COMMAND,
+            text: text.map(Into::into),
+            status: text_editor::Status::Focused { is_hovered: false },
+        }
+    }
+
+    /// Cmd/Ctrl+V in the editor must map to exactly one editor paste, never to
+    /// a paste plus an app message (which could insert the text twice).
+    #[test]
+    fn ctrl_v_in_editor_is_a_single_paste() {
+        let binding = editor_binding(false);
+        // Some platforms deliver a control character as text for Ctrl+V.
+        for text in [None, Some("{16}")] {
+            assert_eq!(binding(ctrl_v(text)), Some(Binding::Paste));
+        }
+        // While a dialog is open the editor ignores it entirely.
+        assert_eq!(editor_binding(true)(ctrl_v(None)), None);
+    }
 
     #[test]
     fn labels() {

@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::worker;
+use iced::widget::text_editor::{Edit, Motion};
 use jsonfmt_core::{ValidationReport, ValueKind};
 
 fn app() -> App {
@@ -539,4 +540,219 @@ fn regression_order_document_is_accepted_from_every_input_path() {
             );
         }
     }
+}
+
+// --- paste behavior (duplicate-insertion regression) ---------------------------
+
+fn order_doc() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/regression/order_escaped_quote.json"
+    ))
+    .unwrap()
+}
+
+/// Puts the cursor partway through the document, as after clicking into it.
+fn cursor_mid_document(a: &mut App) {
+    a.update(Message::InputAction(Action::Move(Motion::DocumentStart)));
+    for _ in 0..12 {
+        a.update(Message::InputAction(Action::Move(Motion::Down)));
+    }
+    a.update(Message::InputAction(Action::Move(Motion::Right)));
+}
+
+fn validate_status(a: &mut App) -> (StatusLevel, String) {
+    let e = a.update(Message::Run(Operation::Validate));
+    complete(a, e);
+    status(a)
+}
+
+#[test]
+fn toolbar_paste_into_empty_editor_sets_document_with_cursor_at_start() {
+    let doc = order_doc();
+    let mut a = app();
+    assert_eq!(a.update(Message::PasteRequested), Effect::ReadClipboard);
+    assert_eq!(a.update(Message::Pasted(Some(doc.clone()))), Effect::None);
+    assert_eq!(a.input.text(), doc);
+    let cursor = a.input.cursor();
+    assert_eq!((cursor.position.line, cursor.position.column), (0, 0));
+    assert!(a.input_dirty && a.input_path.is_none());
+    assert!(status(&a).1.starts_with("Replaced the input"));
+}
+
+/// Regression for the reported screenshot: a second toolbar Paste with the
+/// cursor mid-document used to splice a second copy into the first.
+#[test]
+fn toolbar_paste_never_splices_into_existing_document() {
+    let doc = order_doc();
+    let other = "{\"replacement\": [1, 2, 3]}".to_string();
+
+    // Clean input (e.g. opened from a file): replaced directly.
+    let mut a = app();
+    a.update(Message::FileLoaded(Ok(Loaded {
+        path: "order.json".into(),
+        text: Arc::new(doc.clone()),
+    })));
+    cursor_mid_document(&mut a);
+    a.update(Message::Pasted(Some(other.clone())));
+    assert_eq!(a.input.text(), other);
+    assert_eq!(validate_status(&mut a).0, StatusLevel::Success);
+
+    // Same document pasted again (double click / repeated paste): unchanged,
+    // no duplicate, no question.
+    let mut b = app();
+    b.update(Message::Pasted(Some(doc.clone())));
+    cursor_mid_document(&mut b);
+    b.update(Message::Pasted(Some(doc.clone())));
+    b.update(Message::Pasted(Some(doc.clone())));
+    assert!(b.confirm.is_none());
+    assert_eq!(b.input.text(), doc);
+    assert_eq!(b.input.text().matches("\"orderId\"").count(), 1);
+    assert_eq!(validate_status(&mut b).0, StatusLevel::Success);
+}
+
+#[test]
+fn toolbar_paste_over_unsaved_edits_asks_first() {
+    let doc = order_doc();
+    let mut a = app();
+    type_text(&mut a, "[1, 2]");
+    cursor_mid_document(&mut a);
+
+    a.update(Message::Pasted(Some(doc.clone())));
+    assert!(matches!(a.confirm, Some(Confirm::ReplaceWithPaste(_))));
+    let (prompt, accept) = a.confirm.as_ref().unwrap().prompt();
+    assert!(prompt.contains("Replace the whole input") && accept == "Replace input");
+    assert_eq!(
+        a.input.text(),
+        "[1, 2]",
+        "nothing changes before the answer"
+    );
+
+    a.update(Message::ConfirmDismissed);
+    assert_eq!(a.input.text(), "[1, 2]", "cancel keeps the edits");
+    assert!(a.input_dirty);
+
+    a.update(Message::Pasted(Some(doc.clone())));
+    a.update(Message::Enter);
+    assert_eq!(
+        a.input.text(),
+        doc,
+        "accepted: whole input replaced exactly once"
+    );
+}
+
+#[test]
+fn toolbar_paste_replaces_everything_even_with_a_selection() {
+    let mut a = app();
+    a.update(Message::FileLoaded(Ok(Loaded {
+        path: "a.json".into(),
+        text: Arc::new("{\"keep\": \"selected word\"}".into()),
+    })));
+    a.update(Message::InputAction(Action::Move(Motion::DocumentStart)));
+    a.update(Message::InputAction(Action::SelectWord));
+    a.update(Message::Pasted(Some("[true]".into())));
+    assert_eq!(a.input.text(), "[true]");
+}
+
+#[test]
+fn toolbar_paste_empty_or_unreadable_clipboard_changes_nothing() {
+    let mut a = app();
+    type_text(&mut a, "[1]");
+    a.update(Message::Pasted(Some(String::new())));
+    assert_eq!(a.input.text(), "[1]");
+    a.update(Message::Pasted(None));
+    assert_eq!(a.input.text(), "[1]");
+    assert_eq!(status(&a).0, StatusLevel::Error);
+}
+
+#[test]
+fn toolbar_paste_while_processing_discards_the_old_result() {
+    let mut a = app();
+    type_text(&mut a, "[1]");
+    let old_job = a.update(Message::Run(Operation::Format));
+    a.update(Message::Pasted(Some("[2]".into())));
+    a.update(Message::Enter); // input had unsaved edits
+    assert_eq!(a.input.text(), "[2]");
+    complete(&mut a, old_job);
+    assert!(a.output.is_none(), "stale result must not reach the output");
+    assert!(status(&a).1.contains("result discarded"));
+}
+
+#[test]
+fn toolbar_paste_of_large_text_uses_preview_mode() {
+    let big = format!("[{}1]", "1,".repeat(EDITOR_MAX_BYTES / 2 + 10));
+    let mut a = app();
+    a.update(Message::Pasted(Some(big.clone())));
+    assert!(a.large_input.is_some());
+    assert!(a.input.text().len() <= INPUT_PREVIEW_BYTES);
+    let (_, _, _, input) = expect_process(a.update(Message::Run(Operation::Validate)));
+    assert_eq!(input, big);
+    // Pasted text is unsaved, so replacing it asks first, even in preview mode.
+    a.update(Message::Pasted(Some("[3]".into())));
+    assert!(matches!(a.confirm, Some(Confirm::ReplaceWithPaste(_))));
+    a.update(Message::ConfirmAccepted);
+    assert!(a.large_input.is_none());
+    assert_eq!(a.input.text(), "[3]");
+
+    // A large file opened from disk is clean: replaced without a question.
+    let mut b = app();
+    b.update(Message::FileLoaded(Ok(Loaded {
+        path: "big.json".into(),
+        text: Arc::new(big),
+    })));
+    b.update(Message::Pasted(Some("[4]".into())));
+    assert!(b.confirm.is_none() && b.large_input.is_none());
+    assert_eq!(b.input.text(), "[4]");
+}
+
+// Cmd/Ctrl+V reaches the app as a single editor `Edit::Paste` action; these
+// tests pin the editor semantics the GUI relies on.
+
+#[test]
+fn editor_paste_inserts_at_cursor_and_replaces_selection() {
+    // Empty editor.
+    let mut a = app();
+    a.update(Message::InputAction(Action::Edit(Edit::Paste(Arc::new(
+        "[1]".into(),
+    )))));
+    assert_eq!(a.input.text(), "[1]");
+    // Populated editor: inserted at the cursor (end of document here).
+    a.update(Message::InputAction(Action::Edit(Edit::Paste(Arc::new(
+        " ".into(),
+    )))));
+    assert_eq!(a.input.text(), "[1] ");
+    // Cursor moved to the start: insertion happens there.
+    a.update(Message::InputAction(Action::Move(Motion::DocumentStart)));
+    a.update(Message::InputAction(Action::Edit(Edit::Paste(Arc::new(
+        "\n".into(),
+    )))));
+    assert_eq!(a.input.text(), "\n[1] ");
+    // Selection: replaced, not appended to.
+    a.update(Message::InputAction(Action::SelectAll));
+    a.update(Message::InputAction(Action::Edit(Edit::Paste(Arc::new(
+        "{}".into(),
+    )))));
+    assert_eq!(a.input.text(), "{}");
+    let revision = a.input_revision;
+    assert!(a.input_dirty && revision >= 4, "every paste is one edit");
+}
+
+#[test]
+fn ctrl_v_outside_the_editor_does_not_paste_twice() {
+    use iced::keyboard::{Key, Modifiers};
+    let mut a = app();
+    type_text(&mut a, "[1]");
+    // The keyboard subscription only sees keys the editor ignored; Ctrl+V
+    // there must not trigger the toolbar paste as well.
+    let effect = a.update(Message::KeyPressed(
+        Key::Character("v".into()),
+        Modifiers::COMMAND,
+    ));
+    assert_eq!(effect, Effect::None);
+    assert_eq!(a.input.text(), "[1]");
+    let shift = Modifiers::COMMAND | Modifiers::SHIFT;
+    assert_eq!(
+        a.update(Message::KeyPressed(Key::Character("v".into()), shift)),
+        Effect::None
+    );
 }

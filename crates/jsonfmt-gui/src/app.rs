@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iced::widget::text_editor::{self, Action, Edit};
+use iced::widget::text_editor::{self, Action};
 use iced::window;
 use jsonfmt_core::{
     AppContext, CommandOutput, CsvFormulaPolicy, DomainError, IndentStyle, OutputFormat,
@@ -83,6 +83,8 @@ pub enum Confirm {
     DiscardForNew,
     DiscardForClose(window::Id),
     Overwrite(PathBuf),
+    /// Toolbar Paste would replace an input that has unsaved edits.
+    ReplaceWithPaste(Arc<String>),
 }
 
 impl Confirm {
@@ -103,6 +105,13 @@ impl Confirm {
             Self::Overwrite(p) => (
                 format!("'{}' already exists. Replace it?", p.display()),
                 "Replace",
+            ),
+            Self::ReplaceWithPaste(text) => (
+                format!(
+                    "The input has unsaved edits. Replace the whole input with the clipboard text ({})?",
+                    human_bytes(text.len() as u64)
+                ),
+                "Replace input",
             ),
         }
     }
@@ -455,16 +464,27 @@ impl App {
                 );
                 Effect::None
             }
+            // Toolbar Paste REPLACES the whole input. Inserting at the cursor
+            // (the old behavior) spliced a second document into the middle of
+            // the first whenever the hidden cursor sat mid-document. Cmd/Ctrl+V
+            // inside the editor keeps normal insert-at-cursor semantics.
             Message::Pasted(Some(text)) => {
-                if self.large_input.is_some() {
+                if text.is_empty() {
                     self.set_status(
                         StatusLevel::Info,
-                        "Large-file mode is read-only. Use New first to paste.",
+                        "The clipboard text is empty; input unchanged.",
                     );
+                } else if self.current_input() == text {
+                    // Idempotent: a repeated or double-clicked Paste never
+                    // duplicates content or asks a pointless question.
+                    self.set_status(
+                        StatusLevel::Info,
+                        "The input already matches the clipboard text.",
+                    );
+                } else if self.input_dirty && !self.input_is_empty() {
+                    self.confirm = Some(Confirm::ReplaceWithPaste(Arc::new(text)));
                 } else {
-                    self.input
-                        .perform(Action::Edit(Edit::Paste(Arc::new(text))));
-                    self.input_changed();
+                    self.replace_input_with_paste(&text);
                 }
                 Effect::None
             }
@@ -494,6 +514,10 @@ impl App {
                 }
                 Some(Confirm::DiscardForClose(id)) => Effect::CloseWindow(id),
                 Some(Confirm::Overwrite(path)) => self.write_output(path, true),
+                Some(Confirm::ReplaceWithPaste(text)) => {
+                    self.replace_input_with_paste(&text);
+                    Effect::None
+                }
                 None => Effect::None,
             },
             Message::ConfirmDismissed => {
@@ -641,6 +665,34 @@ impl App {
             ),
         );
         self.input_path = Some(loaded.path);
+    }
+
+    /// Replaces the entire input with clipboard text (toolbar Paste). The
+    /// cursor goes to the start of the document; the result is an unsaved,
+    /// untitled document. Large text uses the same read-only preview policy
+    /// as opening a large file.
+    fn replace_input_with_paste(&mut self, text: &str) {
+        if text.len() > EDITOR_MAX_BYTES {
+            self.input =
+                text_editor::Content::with_text(prefix_at_char_boundary(text, INPUT_PREVIEW_BYTES));
+            self.large_input = Some(LargeInput {
+                text: Arc::new(text.to_string()),
+            });
+        } else {
+            self.input = text_editor::Content::with_text(text);
+            self.large_input = None;
+        }
+        self.input_path = None;
+        // Bumping the revision makes any running job's result stale.
+        self.input_revision += 1;
+        self.input_dirty = true;
+        self.set_status(
+            StatusLevel::Success,
+            format!(
+                "Replaced the input with {} from the clipboard.",
+                human_bytes(text.len() as u64)
+            ),
+        );
     }
 
     fn clear(&mut self) {

@@ -18,7 +18,7 @@ for the few intentional presentation differences).
 ```
 ┌───────────────────────────────────────────────────────────────────────────────┐
 │ [Format] [Minify] [Validate] [Convert] [to XML ▾]   [Indent: 2 ▾] [☐ Sort keys] │
-│ [Open…] [Paste] [New] [Save output…] [Copy output]              [System theme ▾] │
+│ [Open…] [Paste (replace)] [New] [Save output…] [Copy output]    [System theme ▾] │
 │ ✓ Format done in 7 ms.                                              [Dismiss]   │
 ├──────────────────────────────────────┬────────────────────────────────────────┤
 │ Input · people.json (unsaved edits)  │ Output · JSON · 342 bytes               │
@@ -94,8 +94,27 @@ are pending manual checks (see [TESTING.md](TESTING.md#manual-gui-smoke-test)).
 
 - **Copy output** copies the full output (not just the visible preview) and reports the size.
   With no output it says "Nothing to copy".
-- **Paste** inserts clipboard text at the cursor in the input. An empty or non-text clipboard,
-  or one that cannot be read, is reported in the status bar. Cmd/Ctrl+V in the editor works as usual.
+There are two ways to paste, and they behave differently on purpose:
+
+| | Toolbar **Paste (replace)** | **Cmd/Ctrl+V** in the input editor |
+|---|---|---|
+| Effect | replaces the **whole** input with the clipboard text | standard editor paste: inserts at the cursor, or replaces the selected text |
+| Cursor afterwards | start of the document | end of the inserted text |
+| Unsaved edits in the input | asks "Replace the whole input with the clipboard text?" first; Cancel keeps everything | no question (normal editing; undo is not available in v0.1.0) |
+| Clipboard text identical to the input | nothing changes ("already matches"), so a double click is harmless | inserts again, like any editor |
+| Large text (> 2 MiB) | opens the read-only large-input preview | inserted into the editor |
+| Result | an **untitled, unsaved** document (title shows "•") | the edited current document |
+
+Why the toolbar button replaces: it used to insert at the cursor too. Because the editor is not
+focused when you click a toolbar button, that cursor is invisible, so pasting a document a
+second time could splice the copy into the middle of the existing text. The result was a
+concatenated, invalid document ("unexpected end of input …"). To build a document from several
+pieces, click into the editor where you want the text and use Cmd/Ctrl+V.
+
+Both paths deliver the clipboard text exactly once per action (covered by regression tests). An
+empty, non-text or unreadable clipboard is reported in the status bar and leaves the input
+unchanged. Any operation still running when the input is replaced is discarded, so its result
+never overwrites the new content.
 
 ## Themes (Task 1038)
 

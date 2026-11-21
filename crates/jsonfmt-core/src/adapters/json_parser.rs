@@ -84,6 +84,52 @@ fn check_depth(input: &str, max_depth: usize) -> Result<(), DomainError> {
     Ok(())
 }
 
+/// Describes the innermost construct left open when input ends early, e.g.
+/// "the object opened at line 1, column 1 is not closed".
+///
+/// Only called for end-of-input errors. There, serde_json accepted everything
+/// before the end, so this string-aware bracket scan (the same rules as
+/// `check_depth`) matches the parser's own nesting exactly.
+fn unclosed_context(input: &str) -> Option<String> {
+    let mut open: Vec<(u8, usize)> = Vec::new();
+    let mut string_start: Option<usize> = None;
+    let mut escaped = false;
+    for (i, &b) in input.as_bytes().iter().enumerate() {
+        if string_start.is_some() {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                string_start = None;
+            }
+            continue;
+        }
+        match b {
+            b'"' => string_start = Some(i),
+            b'[' | b'{' => open.push((b, i)),
+            b']' | b'}' => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    if let Some(start) = string_start {
+        let (line, column) = position_of_byte(input, start);
+        return Some(format!(
+            "the string starting at line {line}, column {column} is not terminated"
+        ));
+    }
+    let &(bracket, start) = open.last()?;
+    let (line, column) = position_of_byte(input, start);
+    let what = if bracket == b'{' { "object" } else { "array" };
+    let mut text = format!("the {what} opened at line {line}, column {column} is not closed");
+    if open.len() > 1 {
+        text.push_str(&format!(" ({} unclosed brackets in total)", open.len()));
+    }
+    Some(text)
+}
+
 /// 1-based (line, character column) of the character starting at `byte_index`.
 fn position_of_byte(input: &str, byte_index: usize) -> (usize, usize) {
     let idx = byte_index.min(input.len());
@@ -125,7 +171,13 @@ fn map_serde_error(input: &str, err: &serde_json::Error) -> DomainError {
         Some(i) => &full[..i],
         None => full.as_str(),
     };
-    let message = message.replace("EOF while parsing", "unexpected end of input while parsing");
+    let mut message = message.replace("EOF while parsing", "unexpected end of input while parsing");
+    if err.classify() == serde_json::error::Category::Eof
+        && let Some(context) = unclosed_context(input)
+    {
+        message.push_str("; ");
+        message.push_str(&context);
+    }
     let line = err.line().max(1);
     DomainError::Parse {
         line,
@@ -307,6 +359,56 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    fn parse_message(s: &str) -> (usize, usize, String) {
+        match parse(s).unwrap_err() {
+            DomainError::Parse {
+                line,
+                column,
+                message,
+            } => (line, column, message),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn incomplete_input_names_the_unclosed_construct() {
+        // Location stays where serde_json reports the end of input.
+        let (line, column, msg) = parse_message("{\n  \"a\": [1, 2,\n  3");
+        assert_eq!((line, column), (3, 3));
+        assert_eq!(
+            msg,
+            "unexpected end of input while parsing a list; the array opened at line 2, \
+             column 8 is not closed (2 unclosed brackets in total)"
+        );
+
+        let (_, _, msg) = parse_message("{\"a\": 1");
+        assert!(
+            msg.ends_with("the object opened at line 1, column 1 is not closed"),
+            "{msg}"
+        );
+
+        let (_, _, msg) = parse_message("[\"x\", \"Ultrabook 14\\\"");
+        assert!(
+            msg.ends_with("the string starting at line 1, column 7 is not terminated"),
+            "{msg}"
+        );
+
+        // Brackets inside strings do not count as open.
+        let (_, _, msg) = parse_message("{\"t\": \"[[{\", \"u\": 1");
+        assert!(
+            msg.ends_with("the object opened at line 1, column 1 is not closed"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn non_eof_errors_get_no_unclosed_context() {
+        let (_, _, msg) = parse_message("{\"a\": 1,}");
+        assert_eq!(msg, "trailing comma");
+        let (_, _, msg) = parse_message("[1] [2]");
+        assert!(!msg.contains("not closed"), "{msg}");
     }
 
     #[test]
