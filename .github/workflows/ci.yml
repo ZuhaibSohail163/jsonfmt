@@ -88,7 +88,8 @@ jobs:
             echo "::error::jsonfmt links a display library"; exit 1
           fi
       - name: Smoke test without DISPLAY
-        run: scripts/smoke-cli.sh target/release/jsonfmt
+        shell: bash
+        run: bash scripts/smoke-cli.sh target/release/jsonfmt
         env:
           RUN_WITHOUT_DISPLAY: "1"
 
