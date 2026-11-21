@@ -395,3 +395,30 @@ fn incompatible_combinations_exit_two() {
     );
     assert_eq!(code(&o), 2);
 }
+
+/// Regression: user-reported order document (escaped quote in a nested
+/// string) is accepted from a file and from stdin with CRLF line endings.
+#[test]
+fn regression_order_document_with_escaped_quote() {
+    let path = fixture("regression/order_escaped_quote.json");
+    let o = jsonfmt(&["validate", s(&path)], None);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(stderr(&o).contains("valid JSON (object)"));
+
+    let original = fs::read_to_string(&path).unwrap();
+    let o = jsonfmt(&["format", s(&path)], None);
+    assert_eq!(
+        (code(&o), stdout(&o)),
+        (0, original.clone()),
+        "format is a no-op on this file"
+    );
+
+    let crlf = original.replace('\n', "\r\n");
+    let o = jsonfmt(&["minify"], Some(crlf.as_bytes()));
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains(r#""title":"Ultrabook 14\"""#),
+        "{}",
+        stdout(&o)
+    );
+}

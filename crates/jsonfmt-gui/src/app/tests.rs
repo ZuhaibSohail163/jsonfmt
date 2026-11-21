@@ -495,3 +495,48 @@ fn char_boundary_prefix() {
     assert_eq!(prefix_at_char_boundary("héllo", 2), "h");
     assert_eq!(prefix_at_char_boundary("abc", 10), "abc");
 }
+
+/// Regression: user-reported order document (escaped quote in a nested
+/// string). It must be accepted however it reaches the input editor
+/// (editor paste, Paste button, typing) with LF or CRLF line endings, and give
+/// the same output as the core/CLI.
+#[test]
+fn regression_order_document_is_accepted_from_every_input_path() {
+    let original = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/regression/order_escaped_quote.json"
+    ))
+    .unwrap();
+    for text in [original.clone(), original.replace('\n', "\r\n")] {
+        let mut pasted = app();
+        type_text(&mut pasted, &text);
+        let mut button = app();
+        button.update(Message::Pasted(Some(text.clone())));
+        let mut typed = app();
+        for c in text.chars().filter(|&c| c != '\r') {
+            let action = if c == '\n' {
+                Action::Edit(Edit::Enter)
+            } else {
+                Action::Edit(Edit::Insert(c))
+            };
+            typed.update(Message::InputAction(action));
+        }
+        for a in [&mut pasted, &mut button, &mut typed] {
+            let e = a.update(Message::Run(Operation::Validate));
+            complete(a, e);
+            assert_eq!(
+                status(a),
+                (
+                    StatusLevel::Success,
+                    "Valid JSON (top-level object).".into()
+                )
+            );
+            let e = a.update(Message::Run(Operation::Format));
+            complete(a, e);
+            assert_eq!(
+                a.output.as_ref().unwrap().full.as_str(),
+                original.trim_end()
+            );
+        }
+    }
+}

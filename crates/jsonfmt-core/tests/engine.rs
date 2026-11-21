@@ -321,3 +321,41 @@ fn key_order_policy() {
         "recursive sort"
     );
 }
+
+/// Regression: a user-reported document (escaped quote inside a nested
+/// string, nested objects/arrays, null, decimal) must be accepted by every
+/// JSON operation, with LF, CRLF and BOM variants.
+#[test]
+fn regression_order_document_with_escaped_quote_is_valid() {
+    let original = read_fixture("regression/order_escaped_quote.json");
+    let variants = [
+        original.clone(),
+        original.replace('\n', "\r\n"),
+        format!("\u{FEFF}{original}"),
+    ];
+    let expected_min = "{\"orderId\":\"ORD-99412\",\"customer\":{\"id\":8821,\"name\":\"Sara Ahmed\",\
+        \"email\":\"sara@example.com\",\"vip\":true},\"items\":[{\"sku\":\"LAP-01\",\
+        \"title\":\"Ultrabook 14\\\"\",\"qty\":1,\"price\":145000,\"tags\":[\"electronics\",\"laptop\"]},\
+        {\"sku\":\"MOU-05\",\"title\":\"Wireless Mouse\",\"qty\":2,\"price\":3500,\"tags\":[\"accessory\"]}],\
+        \"shipping\":{\"city\":\"Lahore\",\"postalCode\":54000,\"express\":false,\"notes\":null},\
+        \"discount\":0.15}";
+    for input in variants {
+        let report = ctx()
+            .validate(&ValidateJson {
+                input: input.clone(),
+            })
+            .unwrap();
+        assert_eq!(report.kind, ValueKind::Object);
+        assert_eq!(minify(&input).unwrap(), expected_min);
+        // The fixture is already 2-space formatted: formatting is a no-op.
+        assert_eq!(
+            format(&input, IndentStyle::Spaces(2), false).unwrap(),
+            original.trim_end()
+        );
+        let value = parse(&minify(&input).unwrap());
+        assert_eq!(value["items"][0]["title"], "Ultrabook 14\"");
+        assert_eq!(value["discount"].to_string(), "0.15");
+        assert!(convert(&input, OutputFormat::Xml).is_ok());
+        assert!(convert(&input, OutputFormat::Yaml).is_ok());
+    }
+}

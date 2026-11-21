@@ -346,6 +346,28 @@ mod tests {
     }
 
     #[test]
+    fn depth_prescan_handles_escaped_quotes_at_string_end() {
+        // Regression: fixtures/regression/order_escaped_quote.json has
+        // "Ultrabook 14\"". The pre-scan must treat `\"` as part of the
+        // string, so brackets inside it never count and real nesting does.
+        let limits = Limits::new(1024, 4).unwrap();
+        let ok = r#"{"items":[{"title":"Ultrabook 14\"","tags":["laptop"]}]}"#;
+        assert!(SerdeJsonParser.parse(ok, &limits).is_ok());
+        let tighter = Limits::new(1024, 3).unwrap();
+        assert!(matches!(
+            SerdeJsonParser.parse(ok, &tighter),
+            Err(DomainError::NestingTooDeep { .. })
+        ));
+        // Escaped quote followed by bracket characters inside the same string.
+        let in_string = r#"{"t":"14\" [[[[{{","u":"\\","v":1}"#;
+        assert!(
+            SerdeJsonParser
+                .parse(in_string, &Limits::new(1024, 1).unwrap())
+                .is_ok()
+        );
+    }
+
+    #[test]
     fn depth_limit_is_enforced_before_parsing() {
         let limits = Limits::new(1024, 3).unwrap();
         assert!(SerdeJsonParser.parse("[[[1]]]", &limits).is_ok());
