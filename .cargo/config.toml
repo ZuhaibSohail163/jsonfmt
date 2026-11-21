@@ -1,0 +1,16 @@
+# Project-wide Cargo configuration (Tasks 1114, 1115).
+# Developer command aliases; documented in docs/DEVELOPMENT.md. They only
+# shorten standard Cargo commands, so CI and docs can use either form.
+#
+# Arguments after an alias are appended unchanged (quoting is preserved):
+#   cargo run-cli format "my file.json"    ->  cargo run -p jsonfmt-cli -- format "my file.json"
+#   cargo run-gui -- data.json              ->  cargo run -p jsonfmt-gui -- data.json
+[alias]
+# Desktop app. Cargo flags go first; program arguments after `--`.
+run-gui = "run -p jsonfmt-gui"
+# Headless CLI. Already ends with `--`: everything after is passed to jsonfmt.
+run-cli = "run -p jsonfmt-cli --"
+fmt-check = "fmt --all -- --check"
+lint = "clippy --workspace --all-targets --locked -- -D warnings"
+test-all = "test --workspace --locked"
+build-all = "build --workspace --locked"

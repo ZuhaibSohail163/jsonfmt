@@ -1,11 +1,13 @@
 # Implementation status
 
 Source of truth for scope: `JSON_Formatter_Revised_Project_Release_Plan.xlsx` (93 tasks; sheets
-"Project Release Plan-Grid view", "Release Dashboard", "Revision Notes").
+"Project Release Plan-Grid view", "Release Dashboard", "Revision Notes"), plus Phase 2 tasks
+1113–1116 (repository standardization, v0.2.0 preparation), which are tracked here and in the workbook.
 This file maps every task ID to its implementation and evidence. It is updated with each change.
 
 **Last updated:** 2026-11-21 · branch `impl/v0.1.0` (from `first-branch` @ `d9ff60c`) ·
 verified on Windows 11 x64, Rust 1.99.1.
+Phase 2 update: 2026-11-21 · branch `feature/v0.2.0` @ `552d68c` (uncommitted changes) · Windows 11.
 
 **Overall:** the v0.1.0 *code* (core, CLI, GUI), tests, CI/release automation, packaging
 configuration and documentation are implemented. v0.1.0 is **not yet release-ready**: CI has
@@ -33,7 +35,8 @@ been published, pushed or committed.
 | v0.1.0-rc Packaging | 16 | 6 | 2 | 8 | 0 | 0 |
 | v0.1.0 Distribution | 13 | 4 | 1 | 1 | 7 | 0 |
 | v0.2.0 Future | 6 | 0 | 0 | 0 | 0 | 6 |
-| **Total** | **93** | **56** | **7** | **17** | **7** | **6** |
+| Phase 2: repository standardization | 4 | 3 | 0 | 1 | 0 | 0 |
+| **Total** | **97** | **59** | **7** | **18** | **7** | **6** |
 
 Before this work: 1 task was complete (1001), 5 were partial (workspace scaffold, hello window,
 repo, CI skeleton, docs), and the rest had not started.
@@ -165,6 +168,19 @@ Paths are relative to the repository root. "core" = `crates/jsonfmt-core`, "cli"
 | 1061 | Tree view | NOT STARTED |
 | 1062 | Syntax highlighting | NOT STARTED |
 | 1063 | Auto-update check | NOT STARTED (would add network access; must be opt-in) |
+
+### Phase 2: Repository standardization (v0.2.0 preparation)
+
+No application behavior, architecture, CLI contract or release configuration was changed in
+this phase. Everything below was verified on Windows 11 (PowerShell 7, Windows PowerShell 5.1,
+Git Bash). Linux/macOS use the same Cargo commands and `scripts/check.sh`, but were not run by hand.
+
+| ID | Task | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| 1113 | Standardize Git line-ending policy | `.gitattributes` rewritten: LF for source/config/docs/shell; CRLF working copy for `.ps1/.bat/.cmd`; `-text` for `*.csv` and `fixtures/**`; explicit binary types (incl. `.rgba`, `.icns`, installers) | COMPLETE | – (`sample.json`, an unreferenced manual-test artifact in the repository root, was removed) | temporary-index `git add --renormalize`: **0 files change in the repository**; `git check-attr` per file type; `.ps1` now `i/lf w/crlf`; no binary changed; CRLF warning reproduced and explained |
+| 1114 | Standardize GUI and CLI run commands | `.cargo/config.toml` aliases `run-gui`, `run-cli` | COMPLETE | the CLI alias cannot take Cargo flags (use the long form for `--release`) | `cargo run-gui -- "path with spaces"` opened the window with that file; `cargo run-cli` with `--help`, `--version`, file, stdin, `-o`, a path with spaces, exit codes 0/1/2, in Bash and PowerShell |
+| 1115 | Standardize formatting and lint commands | aliases `fmt-check`, `lint`, `test-all`, `build-all`; `scripts/check.sh` + `scripts/check.ps1` (fail-fast gate) | COMPLETE | – | each alias run, exit 0; gate success path run end to end; failure path proven with a failing `cargo` stub (exit 7, stops at step 1) in Bash, PS 5.1 and PS 7 |
+| 1116 | Document and verify developer workflow | docs/DEVELOPMENT.md (new), CONTRIBUTING.md (new), README "Development", BUILD.md cross-link, `.gitignore` review | NEEDS REVIEW | commands not yet run by hand on Linux/macOS (CI runs the same Cargo commands there) | every documented command executed on Windows; `git diff --check` clean |
 
 ## Decisions to confirm
 

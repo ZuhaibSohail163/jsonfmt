@@ -57,17 +57,31 @@ Homebrew (`brew install zuhaibsohail163/jsonfmt/jsonfmt`, `brew install --cask z
 > **Unsigned builds:** until code signing is set up, Windows SmartScreen and macOS Gatekeeper
 > will warn on first launch. See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#installation).
 
-## Build from source
+## Development
 
-Requires Rust 1.92+ (`rustup`). Linux also needs the X11/Wayland development packages listed in
-[BUILD.md](BUILD.md).
+**Prerequisites:** Rust 1.92+ via [rustup](https://rustup.rs). On Linux the GUI also needs the
+X11/Wayland development packages listed in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#1-toolchain-setup);
+the CLI does not.
 
-```bash
-cargo build --release --locked          # target/release/jsonfmt and jsonfmt-gui
-cargo run -p jsonfmt-cli -- --help      # CLI
-cargo run -p jsonfmt-gui                # desktop app
-cargo test --workspace --locked         # all tests
-```
+| Task | Command | Long form |
+|---|---|---|
+| Run the desktop app | `cargo run-gui` | `cargo run -p jsonfmt-gui` |
+| …with a file | `cargo run-gui -- data.json` | `cargo run -p jsonfmt-gui -- data.json` |
+| Run the CLI | `cargo run-cli --help` | `cargo run -p jsonfmt-cli -- --help` |
+| Format code | `cargo fmt --all` | |
+| Check formatting | `cargo fmt-check` | `cargo fmt --all -- --check` |
+| Lint | `cargo lint` | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| Test | `cargo test-all` | `cargo test --workspace --locked` |
+| Build | `cargo build-all` | `cargo build --workspace --locked` |
+| Release build | | `cargo build --workspace --release --locked` → `target/release/jsonfmt[.exe]`, `target/release/jsonfmt-gui[.exe]` |
+| All CI checks locally | `scripts/check.sh` or `pwsh scripts/check.ps1` | fmt check → lint → test → build, stops at the first failure |
+
+The short forms are Cargo aliases from `.cargo/config.toml`. Everything after `cargo run-cli`
+is passed to `jsonfmt`, e.g. `cargo run-cli format --sort-keys data.json`. The Cargo package
+`jsonfmt-cli` builds the executable `jsonfmt`, and `jsonfmt-gui` builds `jsonfmt-gui`.
+
+More: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (workflows, testing, line endings,
+troubleshooting) · [CONTRIBUTING.md](CONTRIBUTING.md) (branches, commits, PRs).
 
 ## Project layout
 
@@ -82,7 +96,7 @@ docs/                 SPEC, CLI, GUI, ARCHITECTURE, TESTING, BENCHMARKS, RELEASE
 packaging/            Homebrew and WinGet templates
 ```
 
-Contributors: start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+Contributors: start with [CONTRIBUTING.md](CONTRIBUTING.md), [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 [docs/TESTING.md](docs/TESTING.md) and [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
 ## License
