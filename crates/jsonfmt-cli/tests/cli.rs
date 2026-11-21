@@ -32,8 +32,15 @@ fn jsonfmt(args: &[&str], stdin: Option<&[u8]>) -> Output {
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().expect("spawn jsonfmt");
     if let Some(data) = stdin {
-        let mut pipe = child.stdin.take().unwrap();
-        pipe.write_all(data).unwrap();
+        let mut pipe = child.stdin.take().expect("stdin pipe should exist");
+
+        if let Err(error) = pipe.write_all(data) {
+            assert_eq!(
+                error.kind(),
+                std::io::ErrorKind::BrokenPipe,
+                "unexpected error writing to CLI stdin: {error}"
+            );
+        }
     }
     child.wait_with_output().unwrap()
 }
@@ -89,7 +96,7 @@ fn invalid_arguments_exit_two_with_stderr_only() {
         &["format", "a.json", "b.json"],
         &["minify", "--indent", "2"],
     ] {
-        let o = jsonfmt(args, Some(b"{}"));
+        let o = jsonfmt(args, None);
         assert_eq!(code(&o), 2, "{args:?}: {}", stderr(&o));
         assert!(
             o.stdout.is_empty() || args.is_empty(),
