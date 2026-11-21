@@ -1,0 +1,5 @@
+# Shared clippy configuration (Task 1005). Lint levels live in [workspace.lints].
+msrv = "1.92"
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-print-in-tests = true

@@ -1,0 +1,35 @@
+{
+    "empty": {},
+    "enabled": true,
+    "limits": {
+        "max": 18446744073709551615,
+        "min": -9223372036854775808,
+        "precise": 3.14159265358979323846264338327950288
+    },
+    "nested": {
+        "a": [],
+        "z": {
+            "y": [
+                1,
+                [
+                    2,
+                    [
+                        3,
+                        {
+                            "x": "deep"
+                        }
+                    ]
+                ]
+            ]
+        }
+    },
+    "owner": null,
+    "ratio": 0.75,
+    "service": "jsonfmt",
+    "tags": [
+        "fast",
+        "offline",
+        "safe"
+    ],
+    "version": "0.1.0"
+}

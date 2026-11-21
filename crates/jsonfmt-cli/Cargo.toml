@@ -1,0 +1,27 @@
+[package]
+name = "jsonfmt-cli"
+description = "jsonfmt: headless command-line JSON formatter, validator and converter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+# The installed command is `jsonfmt`. This crate must never depend on iced or
+# any windowing crate: it has to run on machines without a display (Task 1065).
+[[bin]]
+name = "jsonfmt"
+path = "src/main.rs"
+
+[dependencies]
+jsonfmt-core.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

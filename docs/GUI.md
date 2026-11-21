@@ -1,0 +1,125 @@
+# JSON Formatter desktop app (`jsonfmt-gui`)
+
+The desktop app is built with [iced](https://iced.rs) 0.14 and uses the same engine as the
+`jsonfmt` CLI (see [SPEC.md §9](SPEC.md#9-intended-presentation-differences-between-gui-and-cli)
+for the few intentional presentation differences).
+
+## Launching
+
+- From the Start menu / Applications / desktop entry: **JSON Formatter**.
+- From a terminal: `jsonfmt-gui` or `jsonfmt-gui data.json` (opens the file).
+  `jsonfmt-gui --help` lists the keyboard shortcuts.
+- Each launch opens its own window. *Decision (Task 1042):* there is no single-instance
+  forwarding in v0.1.0. A second launch opens a second, independent window, and CLI
+  invocations are never affected.
+
+## Layout
+
+```
+┌───────────────────────────────────────────────────────────────────────────────┐
+│ [Format] [Minify] [Validate] [Convert] [to XML ▾]   [Indent: 2 ▾] [☐ Sort keys] │
+│ [Open…] [Paste] [New] [Save output…] [Copy output]              [System theme ▾] │
+│ ✓ Format done in 7 ms.                                              [Dismiss]   │
+├──────────────────────────────────────┬────────────────────────────────────────┤
+│ Input · people.json (unsaved edits)  │ Output · JSON · 342 bytes               │
+│ editable text                        │ read-only, selectable                   │
+└──────────────────────────────────────┴────────────────────────────────────────┘
+```
+
+- Below 760 px of width the panes stack vertically. The minimum window size is 480×360.
+- The "CSV formulas" picker appears only when CSV is the selected target.
+- Unavailable actions are disabled, and their tooltip says why (e.g. "Type, paste or open JSON
+  to enable", "Run an operation to produce output first").
+- The output header shows "out of date (input changed)" after you edit the input.
+
+## Keyboard shortcuts (Task 1037)
+
+`Cmd` on macOS, `Ctrl` on Windows and Linux. They work while either editor has focus.
+
+| Shortcut | Action |
+|---|---|
+| Cmd/Ctrl+Shift+F | Format |
+| Cmd/Ctrl+Shift+M | Minify |
+| Cmd/Ctrl+Shift+L | Validate |
+| Cmd/Ctrl+Shift+E | Convert to the selected format |
+| Cmd/Ctrl+O | Open file |
+| Cmd/Ctrl+S | Save output as… |
+| Cmd/Ctrl+Shift+C | Copy output |
+| Cmd/Ctrl+N | New (clear input and output) |
+| Esc | Cancel the running operation / close the dialog |
+| Enter | Confirm the dialog |
+| Cmd/Ctrl+C, X, V, A | Standard editor copy, cut, paste, select all |
+
+The mapping is one table (`crates/jsonfmt-gui/src/shortcuts.rs`), covered by unit tests that use
+the platform's command modifier. Verified by hand on Windows 11 (Ctrl+Shift+F); macOS and Linux
+are pending manual checks (see [TESTING.md](TESTING.md#manual-gui-smoke-test)).
+
+## Processing, cancellation and stale results (Tasks 1031, 1040, 1073)
+
+- Every operation and every file read/write runs on a dedicated background thread, never on
+  the UI thread, so the window keeps handling events while work is in progress. For scale,
+  the engine formats 50 MB in about 1.5 s on the reference machine ([BENCHMARKS.md](BENCHMARKS.md)).
+- Each run gets a fresh job id and records the input revision it started from:
+  - **Cancel** (button or Esc) forgets the job; its eventual result is ignored.
+  - Starting a new run while one is active supersedes it; the older result is ignored.
+  - If you **edit the input while a run is in progress**, the result is discarded with
+    "The input changed while … was running; result discarded", so old work never overwrites
+    the output of newer input.
+  - Cancellation is cooperative: the background thread finishes its current parse, but the
+    result is dropped. The engine has no mid-parse interruption.
+- **Large inputs:** files over 2 MiB open in read-only "large file" mode. The editor shows a
+  64 KiB preview, and operations use the whole file. Choose **New** to return to editing.
+  This keeps the editor responsive; editing multi-megabyte text in place is a v0.2.0 topic.
+- **Large outputs:** the output pane shows at most the first 1 MiB; **Save output** and
+  **Copy output** always use the complete result.
+- The 64 MiB / depth-100 limits are the same as the CLI's ([SPEC.md §7](SPEC.md#7-resource-limits-task-1070)).
+
+## Files and unsaved work (Tasks 1036, 1074)
+
+- **Open** reads UTF-8 (a BOM is accepted). UTF-16 or invalid UTF-8 shows an explanatory error
+  and leaves the current input untouched. Cancelling the file dialog changes nothing.
+- **Unsaved edits** (typed or pasted text) are tracked. A "•" appears in the window title and
+  "(unsaved edits)" in the input header. **Open**, **New** and **closing the window** ask
+  "Discard them?" first. Answering *Cancel* keeps everything as it was.
+- **Save output** writes the full output plus a trailing newline, byte-identical to
+  `jsonfmt … -o FILE`. The suggested name is never the input file (`data.formatted.json`,
+  `data.csv`, …).
+- **Overwrite confirmation:** if the chosen file exists, the app asks "Replace it?" before
+  writing. Native save dialogs on Windows and macOS also ask, so you may be asked twice there.
+  The app's own check guarantees confirmation on every platform, including Linux portals.
+- Writes are atomic (temporary file plus rename): a failed save reports
+  "Save failed; any existing file was left unchanged."
+
+## Clipboard (Task 1035)
+
+- **Copy output** copies the full output (not just the visible preview) and reports the size.
+  With no output it says "Nothing to copy".
+- **Paste** inserts clipboard text at the cursor in the input. An empty or non-text clipboard,
+  or one that cannot be read, is reported in the status bar. Cmd/Ctrl+V in the editor works as usual.
+
+## Themes (Task 1038)
+
+"System theme" (the default) follows the OS light/dark setting via iced's built-in detection
+on Windows, macOS and Linux (XDG portal). If detection fails, iced falls back to its default
+light theme, which is fully readable. Light and Dark can be forced from the picker. Status
+colors come from the theme's semantic palette (success, danger), with text colors chosen by
+the theme for contrast.
+
+## Accessibility (Task 1075): current state
+
+- All primary tasks (open, format, minify, validate, convert, save, copy, cancel, confirm or
+  dismiss dialogs) can be done from the keyboard with the shortcuts above.
+- Text uses the theme's contrast-checked palette; errors are labelled with the word "Error:",
+  not only with color, and success with a "✓".
+- **Limitations (toolkit):** iced 0.14 has no screen-reader / platform accessibility API
+  support (no AccessKit integration), and buttons and pick-lists are not reachable with Tab.
+  Choosing a conversion target or indent therefore needs a mouse. These are tracked as
+  known limitations, not as passed criteria.
+
+## Error feedback (Task 1034)
+
+The status bar shows one message at a time:
+- Errors use a red background, e.g. `Error: invalid JSON at line 3, column 1: trailing comma`
+  or a JSON path for conversion errors.
+- Editing the input clears a stale error.
+- After a failure the previous output is not replaced, and no success message appears.

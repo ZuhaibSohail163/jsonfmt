@@ -1,0 +1,5 @@
+# Shared formatting policy for every crate in the workspace (Task 1005).
+edition = "2024"
+max_width = 100
+newline_style = "Unix"
+use_field_init_shorthand = true

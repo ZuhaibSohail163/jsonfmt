@@ -1,0 +1,200 @@
+//! Pretty and compact JSON serializers (Tasks 1023, 1024).
+//!
+//! Output policy (docs/SPEC.md §2):
+//! * numbers keep every digit of their input text (no float rounding); the
+//!   exponent marker is normalized to `e+`/`e-` (`1E5` → `1e+5`);
+//! * object keys keep input order unless `sort_keys`, which sorts recursively
+//!   by Unicode code point;
+//! * strings are re-escaped minimally (`"`, `\`, control characters); other
+//!   characters, including non-ASCII, are written literally. `é` in the
+//!   input therefore becomes `é`: the same JSON string, different bytes.
+
+use crate::domain::{FormatOptions, JsonValue};
+use crate::ports::JsonSerializer;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct JsonWriter;
+
+impl JsonSerializer for JsonWriter {
+    fn pretty(&self, value: &JsonValue, options: &FormatOptions) -> String {
+        let mut out = String::new();
+        let unit = options.indent.unit();
+        write_value(&mut out, value, Some(&unit), 0, options.sort_keys);
+        out
+    }
+
+    fn compact(&self, value: &JsonValue, sort_keys: bool) -> String {
+        let mut out = String::new();
+        write_value(&mut out, value, None, 0, sort_keys);
+        out
+    }
+}
+
+/// Object entries in output order.
+pub(crate) fn entries(
+    map: &serde_json::Map<String, JsonValue>,
+    sort_keys: bool,
+) -> Vec<(&String, &JsonValue)> {
+    let mut v: Vec<_> = map.iter().collect();
+    if sort_keys {
+        // `str` ordering is byte-wise, which for UTF-8 equals code point order.
+        v.sort_by(|a, b| a.0.cmp(b.0));
+    }
+    v
+}
+
+fn newline_indent(out: &mut String, unit: &str, level: usize) {
+    out.push('\n');
+    for _ in 0..level {
+        out.push_str(unit);
+    }
+}
+
+fn write_value(
+    out: &mut String,
+    value: &JsonValue,
+    indent: Option<&str>,
+    level: usize,
+    sort: bool,
+) {
+    match value {
+        JsonValue::Null => out.push_str("null"),
+        JsonValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        JsonValue::Number(n) => out.push_str(&n.to_string()),
+        JsonValue::String(s) => write_json_string(out, s),
+        JsonValue::Array(items) => {
+            if items.is_empty() {
+                out.push_str("[]");
+                return;
+            }
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                if let Some(unit) = indent {
+                    newline_indent(out, unit, level + 1);
+                }
+                write_value(out, item, indent, level + 1, sort);
+            }
+            if let Some(unit) = indent {
+                newline_indent(out, unit, level);
+            }
+            out.push(']');
+        }
+        JsonValue::Object(map) => {
+            if map.is_empty() {
+                out.push_str("{}");
+                return;
+            }
+            out.push('{');
+            for (i, (key, item)) in entries(map, sort).into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                if let Some(unit) = indent {
+                    newline_indent(out, unit, level + 1);
+                }
+                write_json_string(out, key);
+                out.push(':');
+                if indent.is_some() {
+                    out.push(' ');
+                }
+                write_value(out, item, indent, level + 1, sort);
+            }
+            if let Some(unit) = indent {
+                newline_indent(out, unit, level);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// Writes `s` as a JSON string literal with minimal escaping.
+pub(crate) fn write_json_string(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::IndentStyle;
+
+    fn v(s: &str) -> JsonValue {
+        serde_json::from_str(s).unwrap()
+    }
+
+    fn pretty(s: &str, indent: IndentStyle, sort_keys: bool) -> String {
+        JsonWriter.pretty(&v(s), &FormatOptions { indent, sort_keys })
+    }
+
+    #[test]
+    fn pretty_two_four_and_tab() {
+        let input = r#"{"b":[1,{"x":null}],"a":{}}"#;
+        assert_eq!(
+            pretty(input, IndentStyle::Spaces(2), false),
+            "{\n  \"b\": [\n    1,\n    {\n      \"x\": null\n    }\n  ],\n  \"a\": {}\n}"
+        );
+        assert_eq!(pretty("[1]", IndentStyle::Spaces(4), false), "[\n    1\n]");
+        assert_eq!(
+            pretty(r#"{"a":[true]}"#, IndentStyle::Tab, false),
+            "{\n\t\"a\": [\n\t\ttrue\n\t]\n}"
+        );
+    }
+
+    #[test]
+    fn recursive_sort_and_order_preservation() {
+        let input = r#"{"z":1,"a":{"y":1,"b":2},"m":[{"d":1,"c":2}]}"#;
+        assert_eq!(JsonWriter.compact(&v(input), false), input);
+        assert_eq!(
+            JsonWriter.compact(&v(input), true),
+            r#"{"a":{"b":2,"y":1},"m":[{"c":2,"d":1}],"z":1}"#
+        );
+        // Code point order: uppercase before lowercase, ASCII before non-ASCII.
+        assert_eq!(
+            JsonWriter.compact(&v(r#"{"é":1,"b":2,"B":3,"10":4,"9":5}"#), true),
+            r#"{"10":4,"9":5,"B":3,"b":2,"é":1}"#
+        );
+    }
+
+    #[test]
+    fn top_level_primitives() {
+        for s in ["1", "\"x\"", "true", "null", "[]", "{}"] {
+            assert_eq!(pretty(s, IndentStyle::default(), false), s);
+            assert_eq!(JsonWriter.compact(&v(s), false), s);
+        }
+    }
+
+    #[test]
+    fn string_escaping() {
+        let input = r#""q\"b\\s\/n\nt\tc\u0001eé 😀""#;
+        assert_eq!(
+            JsonWriter.compact(&v(input), false),
+            "\"q\\\"b\\\\s/n\\nt\\tc\\u0001eé 😀\""
+        );
+    }
+
+    #[test]
+    fn numbers_are_verbatim() {
+        let input = "[1.0,1e5,1E-05,-0,123456789012345678901234567890,0.30000000000000004]";
+        // Digits are kept exactly; only the exponent marker is normalized.
+        assert_eq!(
+            JsonWriter.compact(&v(input), false),
+            "[1.0,1e+5,1e-05,-0,123456789012345678901234567890,0.30000000000000004]"
+        );
+    }
+}

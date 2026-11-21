@@ -1,0 +1,73 @@
+# Package-manager manifests (Tasks 1049, 1050, 1051, 1056).
+# Manually triggered AFTER a GitHub release is published. It renders the
+# Homebrew formula/cask and WinGet manifests with the release's SHA256SUMS, tests
+# them, and uploads the result as an artifact for review. It never pushes to
+# the tap or opens a winget-pkgs PR: those steps are manual and need approval
+# (docs/RELEASE_CHECKLIST.md).
+name: Packaging manifests
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Released version without the leading v (e.g. 0.1.0)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download SHA256SUMS from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "v${{ inputs.version }}" --pattern SHA256SUMS --dir dist
+      - run: scripts/render-packaging.sh "${{ inputs.version }}" dist/SHA256SUMS dist/packaging
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packaging-${{ inputs.version }}
+          path: dist/packaging
+
+  homebrew:
+    # Verifies the brew install paths on a clean Mac (Task 1050).
+    needs: render
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packaging-${{ inputs.version }}
+          path: packaging
+      - name: Install formula and cask from a throwaway local tap
+        run: |
+          brew tap-new --no-git local/jsonfmt-test
+          tap="$(brew --repository)/Library/Taps/local/homebrew-jsonfmt-test"
+          mkdir -p "$tap/Casks"
+          cp packaging/homebrew/jsonfmt.rb "$tap/Formula/jsonfmt.rb"
+          cp packaging/homebrew/jsonfmt-gui.rb "$tap/Casks/jsonfmt-gui.rb"
+          brew audit --formula local/jsonfmt-test/jsonfmt || true
+          brew install --formula local/jsonfmt-test/jsonfmt
+          brew test local/jsonfmt-test/jsonfmt
+          jsonfmt --version | grep -qx "jsonfmt ${{ inputs.version }}"
+          file "$(command -v jsonfmt)"
+          brew uninstall --formula jsonfmt
+          brew install --cask local/jsonfmt-test/jsonfmt-gui
+          jsonfmt --version
+          printf '{"a":1}' | jsonfmt format
+          (jsonfmt-gui & pid=$!; sleep 8; kill -0 $pid && kill $pid)
+          brew uninstall --cask jsonfmt-gui
+          if command -v jsonfmt; then echo "jsonfmt still on PATH after uninstall"; exit 1; fi
+
+  winget:
+    needs: render
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packaging-${{ inputs.version }}
+          path: packaging
+      - name: Validate manifests
+        shell: pwsh
+        run: winget validate --manifest "packaging/winget/manifests/z/ZuhaibSohail/JSONFormatter/${{ inputs.version }}"

@@ -1,0 +1,10 @@
+{
+  "greeting": "héllo wörld",
+  "emoji": "😀 😀",
+  "cjk": "日本語",
+  "escapes": "tab\tnewline\nquote\"backslash\\slash/",
+  "control": "\u0007bell",
+  "rtl": "שלום",
+  "zero_width": "a​b",
+  "bom_like": "﻿"
+}

@@ -1,0 +1,7 @@
+* text=auto eol=lf
+# Fixtures are compared byte-for-byte across platforms.
+fixtures/** -text
+*.png binary
+*.ico binary
+*.icns binary
+*.xlsx binary

@@ -1,0 +1,5 @@
+id,name,email,active,score,notes
+1,Ada Lovelace,ada@example.com,true,98.50,
+2,"Grace ""Amazing"" Hopper",,false,,"line1
+line2"
+3,"'=HYPERLINK(""http://evil.example"")",,,-5,

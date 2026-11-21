@@ -1,0 +1,78 @@
+use std::io::Write;
+fn seg_dist(px: f32, py: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let t = (((px - a.0) * dx + (py - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+    let (cx, cy) = (a.0 + t * dx, a.1 + t * dy);
+    ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()
+}
+fn render(size: u32) -> Vec<u8> {
+    let s = size as f32 / 256.0;
+    let left = [(112.0, 58.0), (92.0, 63.0), (86.0, 82.0), (86.0, 112.0), (68.0, 128.0), (86.0, 144.0), (86.0, 174.0), (92.0, 193.0), (112.0, 198.0)];
+    let right: Vec<(f32, f32)> = left.iter().map(|&(x, y)| (256.0 - x, y)).collect();
+    let mut px = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let (fx, fy) = ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
+            // rounded square, radius 48
+            let r = 48.0;
+            let qx = (fx - 128.0).abs() - (128.0 - 8.0 - r);
+            let qy = (fy - 128.0).abs() - (128.0 - 8.0 - r);
+            let d_box = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - r;
+            let a_box = (0.5 - d_box * s).clamp(0.0, 1.0);
+            let t = fy / 256.0;
+            let (br, bg, bb) = (30.0 + 20.0 * t, 99.0 - 30.0 * t, 235.0 - 60.0 * t);
+            let mut d = f32::MAX;
+            for path in [&left[..], &right[..]] {
+                for w in path.windows(2) { d = d.min(seg_dist(fx, fy, w[0], w[1])); }
+            }
+            let a_glyph = (0.5 - (d - 9.0) * s).clamp(0.0, 1.0);
+            let mix = |c: f32| (c * (1.0 - a_glyph) + 255.0 * a_glyph) as u8;
+            px.extend_from_slice(&[mix(br), mix(bg), mix(bb), (a_box * 255.0) as u8]);
+        }
+    }
+    px
+}
+fn png_bytes(size: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, size, size);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().unwrap().write_image_data(&render(size)).unwrap();
+    }
+    out
+}
+fn main() {
+    let dir = std::path::PathBuf::from(std::env::args().nth(1).unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    for sz in [32u32, 64, 128, 256, 512, 1024] {
+        std::fs::write(dir.join(format!("icon-{sz}.png")), png_bytes(sz)).unwrap();
+    }
+    std::fs::write(dir.join("icon-64.rgba"), render(64)).unwrap();
+    // ICO with embedded PNGs
+    let sizes = [16u32, 32, 48, 256];
+    let imgs: Vec<Vec<u8>> = sizes.iter().map(|&s| png_bytes(s)).collect();
+    let mut ico = vec![0u8, 0, 1, 0, sizes.len() as u8, 0];
+    let mut offset = 6 + 16 * sizes.len() as u32;
+    for (s, img) in sizes.iter().zip(&imgs) {
+        let b = if *s >= 256 { 0 } else { *s as u8 };
+        ico.extend_from_slice(&[b, b, 0, 0, 1, 0, 32, 0]);
+        ico.extend_from_slice(&(img.len() as u32).to_le_bytes());
+        ico.extend_from_slice(&offset.to_le_bytes());
+        offset += img.len() as u32;
+    }
+    for img in &imgs { ico.extend_from_slice(img); }
+    std::fs::write(dir.join("icon.ico"), ico).unwrap();
+    // ICNS with PNG entries
+    let mut body = Vec::new();
+    for (ty, s) in [(b"ic07", 128u32), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024)] {
+        let img = png_bytes(s);
+        body.extend_from_slice(ty);
+        body.extend_from_slice(&((img.len() + 8) as u32).to_be_bytes());
+        body.extend_from_slice(&img);
+    }
+    let mut f = std::fs::File::create(dir.join("icon.icns")).unwrap();
+    f.write_all(b"icns").unwrap();
+    f.write_all(&((body.len() + 8) as u32).to_be_bytes()).unwrap();
+    f.write_all(&body).unwrap();
+}

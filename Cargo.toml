@@ -1,7 +1,39 @@
 [workspace]
-resolver = "2"
-members = ["crates/jsonfmt-core", "crates/jsonfmt-gui"]
+resolver = "3"
+members = ["crates/jsonfmt-core", "crates/jsonfmt-cli", "crates/jsonfmt-gui"]
 
+# Single source of truth for the release version (see docs/RELEASE_CHECKLIST.md).
 [workspace.package]
-version = "0.0.1"
-edition = "2021"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+authors = ["Zuhaib Sohail"]
+repository = "https://github.com/ZuhaibSohail163/jsonfmt"
+homepage = "https://github.com/ZuhaibSohail163/jsonfmt"
+
+[workspace.dependencies]
+jsonfmt-core = { path = "crates/jsonfmt-core", version = "0.1.0" }
+# Number/key-order policy (docs/SPEC.md §2) depends on these two features.
+serde_json = { version = "1.0.145", features = ["preserve_order", "arbitrary_precision"] }
+serde = "1.0.219"
+tempfile = "3.20"
+clap = { version = "4.5", features = ["derive", "wrap_help"] }
+# iced is pinned to the 0.14 series; the exact version is locked in Cargo.lock.
+iced = "0.14"
+proptest = "1.7"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+print_stdout = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

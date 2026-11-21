@@ -1,89 +1,91 @@
-# jsonfmt — Desktop JSON Formatter
+# JSON Formatter (`jsonfmt`)
 
-A lightweight, 100% Rust cross-platform desktop app for working with JSON, built with [iced](https://iced.rs). Launch it from your applications menu or type `jsonfmt` in any terminal (like `code` for VS Code) and a native window opens instantly.
+Format, minify, validate and convert JSON with a **desktop app** or a **headless command-line
+tool**. Both are written in Rust and share one engine, so they always give the same results.
 
-## Features
-
-- **Format** — pretty-print disorderly/unformatted JSON with configurable indentation
-- **Minify** — compact formatted JSON to a single line
-- **Convert** — transform JSON to other formats: XML, CSV, YAML (extensible)
-- **Validate** — clear error messages with line/column for invalid JSON
-- 100% offline. No network calls, no telemetry. Single static binary.
-
-## Tech Stack
-
-| Layer | Technology | Why |
+| | Desktop app | Command line |
 |---|---|---|
-| Core / business logic | **Rust** | Fast, type-safe, first-class serde ecosystem |
-| UI | **iced** | Pure-Rust GUI, Elm architecture (state → message → update → view), no webview, no JS toolchain |
-| CLI | `clap` | `jsonfmt file.json` argument handling |
-| JSON engine | `serde_json` | Battle-tested parse/serialize |
-| XML / CSV output | `quick-xml` / `csv` | |
-| File dialogs | `rfd` | Native open/save dialogs |
-| Packaging | `cargo-packager` | .dmg, .msi/NSIS, .deb, AppImage from one binary |
+| Command | `jsonfmt-gui [FILE]` | `jsonfmt <format\|minify\|validate\|convert> …` |
+| Needs a display | yes (iced) | **no**: works over SSH, in containers and in CI |
+| Docs | [docs/GUI.md](docs/GUI.md) | [docs/CLI.md](docs/CLI.md) |
 
-Why iced over a webview stack: everything is one language and one `cargo build`; the Elm architecture makes the UI's `update()` function a pure, unit-testable function that simply dispatches domain commands — a perfect fit for clean architecture.
+**Features**
+- **Format**: pretty-print with 1–16 spaces or tabs, optional recursive key sorting.
+- **Minify**: strip all insignificant whitespace.
+- **Validate**: clear errors with line and column (`invalid JSON at line 3, column 1: trailing comma`).
+- **Convert**: JSON → XML, CSV (with spreadsheet formula-injection protection) or YAML.
+- **Faithful**: numbers keep every digit (no float rounding), input key order is kept, and
+  duplicate keys are reported instead of silently dropped.
+- **Safe files**: atomic writes, no overwrite without confirmation or `--force`, bounded memory
+  for huge or hostile input.
+- **Private**: 100% offline. No network access, no telemetry ([docs/PRIVACY.md](docs/PRIVACY.md)).
 
-## Installation
+Exact behavior, including every conversion rule and lossy case, is specified in
+[docs/SPEC.md](docs/SPEC.md).
 
-### macOS (Homebrew)
-```bash
-brew tap <your-github-username>/jsonfmt
-brew install --cask jsonfmt
-```
-
-### Windows (WinGet)
-```powershell
-winget install <YourPublisher>.jsonfmt
-```
-
-### Linux
-```bash
-curl -LO https://github.com/<you>/jsonfmt/releases/latest/download/jsonfmt.AppImage
-chmod +x jsonfmt.AppImage
-# or: sudo dpkg -i jsonfmt_<version>_amd64.deb
-```
-
-### From terminal (all platforms)
-```bash
-jsonfmt            # opens the UI
-jsonfmt file.json  # opens the UI with the file pre-loaded
-```
-
-## Development
+## Quick start (CLI)
 
 ```bash
-# Prerequisite: Rust stable via rustup
-cargo run -p jsonfmt-gui     # run the app
-cargo test --workspace       # all tests: domain, handlers, adapters, update()
-cargo fmt --check && cargo clippy --workspace -- -D warnings
+jsonfmt format data.json                      # pretty-print to stdout
+cat data.json | jsonfmt minify > data.min.json
+jsonfmt validate *.json && echo "all valid"   # exit status 0 = valid
+jsonfmt convert --to csv users.json -o users.csv
+jsonfmt convert --to yaml --sort-keys config.json
 ```
 
-## Project Layout (cargo workspace)
+Exit codes: `0` ok · `1` invalid JSON · `2` usage · `3` I/O · `4` conversion · `5` limit.
+See [docs/CLI.md](docs/CLI.md) for PowerShell examples, options and install locations, and
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) when something goes wrong.
+
+## Install
+
+Release assets are published on the GitHub Releases page with `SHA256SUMS` and `manifest.json`.
+
+| Platform | Desktop + CLI | CLI only |
+|---|---|---|
+| Windows 10/11 x64 | `jsonfmt-gui-<ver>-x86_64-pc-windows-msvc-setup.exe` (per-user; adds `jsonfmt` to PATH) | `jsonfmt-cli-<ver>-x86_64-pc-windows-msvc.zip` |
+| macOS 11+ (Apple Silicon / Intel) | `jsonfmt-gui-<ver>-<arch>-apple-darwin.dmg` | `jsonfmt-cli-<ver>-<arch>-apple-darwin.tar.gz` |
+| Linux x86_64 (glibc 2.35+) | `.deb` (installs `/usr/bin/jsonfmt` and `/usr/bin/jsonfmt-gui`) or `.AppImage` | `jsonfmt-cli-<ver>-x86_64-unknown-linux-gnu.tar.gz` |
+
+Verify a download: `sha256sum --check --ignore-missing SHA256SUMS` (Linux/macOS: `shasum -a 256 -c`),
+or on Windows compare against `(Get-FileHash FILE -Algorithm SHA256).Hash`.
+
+Homebrew (`brew install zuhaibsohail163/jsonfmt/jsonfmt`, `brew install --cask zuhaibsohail163/jsonfmt/jsonfmt-gui`) and WinGet
+(`winget install ZuhaibSohail.JSONFormatter`) are prepared but **not yet published**. See
+[docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).
+
+> **Unsigned builds:** until code signing is set up, Windows SmartScreen and macOS Gatekeeper
+> will warn on first launch. See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#installation).
+
+## Build from source
+
+Requires Rust 1.92+ (`rustup`). Linux also needs the X11/Wayland development packages listed in
+[BUILD.md](BUILD.md).
+
+```bash
+cargo build --release --locked          # target/release/jsonfmt and jsonfmt-gui
+cargo run -p jsonfmt-cli -- --help      # CLI
+cargo run -p jsonfmt-gui                # desktop app
+cargo test --workspace --locked         # all tests
+```
+
+## Project layout
 
 ```
-jsonfmt/
-├── crates/
-│   ├── jsonfmt-core/         # business logic — no UI dependency
-│   │   └── src/
-│   │       ├── domain/       # Entities, commands, errors (pure)
-│   │       ├── service_layer/# Handlers + dispatcher (messagebus)
-│   │       └── adapters/     # serde_json, quick-xml, csv
-│   └── jsonfmt-gui/          # iced application
-│       └── src/
-│           ├── main.rs       # clap args + iced entry
-│           ├── state.rs      # App state + Message enum
-│           ├── update.rs     # Message → dispatch domain command → new state
-│           └── view.rs       # widgets: editor panes, toolbar, error banner
-├── .github/workflows/        # CI + release builds
-├── packaging/                # cargo-packager config, brew cask, winget manifests
-├── ARCHITECTURE.md
-├── BUILD.md
-└── TASKS.md
+crates/jsonfmt-core   shared engine: domain, ports, adapters, AppContext (no UI dependencies)
+crates/jsonfmt-cli    `jsonfmt` headless CLI (clap)
+crates/jsonfmt-gui    `jsonfmt-gui` desktop app (iced 0.14)
+fixtures/             shared test inputs and golden outputs
+scripts/              smoke tests, packaging and checksum helpers
+assets/icons/         application icons (png, ico, icns)
+docs/                 SPEC, CLI, GUI, ARCHITECTURE, TESTING, BENCHMARKS, RELEASE_CHECKLIST, …
+packaging/            Homebrew and WinGet templates
 ```
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) and [BUILD.md](./BUILD.md).
+Contributors: start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+[docs/TESTING.md](docs/TESTING.md) and [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE). Third-party licenses are listed in `THIRD-PARTY-NOTICES.html`,
+which ships in every release package and is generated with `cargo about` ([BUILD.md](BUILD.md)).

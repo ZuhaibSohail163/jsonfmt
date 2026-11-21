@@ -1,0 +1,21 @@
+[
+    {
+        "active": true,
+        "email": "ada@example.com",
+        "id": 1,
+        "name": "Ada Lovelace",
+        "score": 98.50
+    },
+    {
+        "active": false,
+        "id": 2,
+        "name": "Grace \"Amazing\" Hopper",
+        "notes": "line1\nline2"
+    },
+    {
+        "email": null,
+        "id": 3,
+        "name": "=HYPERLINK(\"http://evil.example\")",
+        "score": -5
+    }
+]

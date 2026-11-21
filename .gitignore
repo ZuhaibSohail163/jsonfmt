@@ -1,3 +1,9 @@
 /target
 **/*.rs.bk
 .DS_Store
+/dist
+/crates/*/target
+/fuzz/target
+/fuzz/corpus
+/fuzz/artifacts
+/THIRD-PARTY-NOTICES.html

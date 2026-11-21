@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+# Per-user NSIS installer containing jsonfmt-gui.exe and jsonfmt.exe; it adds the
+# install folder to the user PATH, so `jsonfmt` resolves in new terminals.
+PackageIdentifier: ZuhaibSohail.JSONFormatter
+PackageVersion: "@VERSION@"
+InstallerType: nullsoft
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+UpgradeBehavior: install
+Commands:
+  - jsonfmt
+  - jsonfmt-gui
+ReleaseDate: "@RELEASE_DATE@"
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v@VERSION@/jsonfmt-gui-@VERSION@-x86_64-pc-windows-msvc-setup.exe
+    InstallerSha256: "@SHA_GUI_X86_64_PC_WINDOWS_MSVC@"
+ManifestType: installer
+ManifestVersion: 1.9.0

@@ -1,0 +1,11 @@
+{
+  "service": "jsonfmt",
+  "version": "0.1.0",
+  "enabled": true,
+  "ratio": 0.75,
+  "limits": {"max": 18446744073709551615, "min": -9223372036854775808, "precise": 3.14159265358979323846264338327950288},
+  "tags": ["fast", "offline", "safe"],
+  "owner": null,
+  "nested": {"z": {"y": [1, [2, [3, {"x": "deep"}]]]}, "a": []},
+  "empty": {}
+}
