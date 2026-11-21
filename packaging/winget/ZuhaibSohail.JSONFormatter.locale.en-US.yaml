@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+PackageIdentifier: ZuhaibSohail.JSONFormatter
+PackageVersion: "@VERSION@"
+PackageLocale: en-US
+Publisher: Zuhaib Sohail
+PublisherUrl: https://github.com/ZuhaibSohail163
+PackageName: JSON Formatter
+PackageUrl: https://github.com/ZuhaibSohail163/jsonfmt
+License: MIT
+LicenseUrl: https://github.com/ZuhaibSohail163/jsonfmt/blob/main/LICENSE
+ShortDescription: Format, minify, validate and convert JSON. Desktop app plus the headless jsonfmt CLI.
+Description: |-
+  JSON Formatter pretty-prints, minifies and validates JSON and converts it to XML, CSV or YAML.
+  It installs a desktop app (jsonfmt-gui) and a headless command-line tool (jsonfmt) that share
+  one engine. Works fully offline; no telemetry.
+Moniker: jsonfmt
+Tags:
+  - json
+  - formatter
+  - validator
+  - cli
+  - yaml
+  - csv
+  - xml
+ReleaseNotesUrl: https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v@VERSION@
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

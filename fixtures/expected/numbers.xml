@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <item>0</item>
+  <item>-0</item>
+  <item>1.0</item>
+  <item>1.50</item>
+  <item>1e+5</item>
+  <item>1e-7</item>
+  <item>-2.5e+10</item>
+  <item>18446744073709551615</item>
+  <item>18446744073709551616</item>
+  <item>123456789012345678901234567890.123456789</item>
+  <item>0.1</item>
+  <item>1e+400</item>
+</root>

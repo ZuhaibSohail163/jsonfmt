@@ -1,6 +1,26 @@
 [package]
 name = "jsonfmt-core"
-version = "0.1.0"
-edition = "2024"
+description = "Shared JSON formatting, validation and conversion engine for jsonfmt (GUI and CLI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
 
+# The core must never depend on iced, clap or any other UI/CLI crate (Task 1002/1013).
 [dependencies]
+serde_json.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+# Parsers used only to verify emitted output in tests.
+quick-xml = "0.42"
+csv = "1.3"
+serde_yaml_ng = "0.10"
+
+[lints]
+workspace = true

@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.9.0.schema.json
+# WinGet version manifest (Task 1051). Rendered by scripts/render-packaging.sh.
+PackageIdentifier: ZuhaibSohail.JSONFormatter
+PackageVersion: "@VERSION@"
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.9.0

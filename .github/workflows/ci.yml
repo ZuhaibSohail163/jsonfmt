@@ -1,30 +1,117 @@
-# .github/workflows/ci.yml — quality gates on every PR and push to main
+# CI quality gates (Tasks 1006, 1069, 1072, 1085, 1091).
+# Every PR and every push to main must pass all jobs; make them required
+# status checks in the branch protection rule for `main` (docs/RELEASE_CHECKLIST.md).
+#
+# Actions are pinned to full commit SHAs (tag in the trailing comment).
+# Dependabot (.github/dependabot.yml) proposes updates to these pins.
 name: CI
 
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
 
 jobs:
-  check:
-    runs-on: ubuntu-22.04
+  lint:
+    name: fmt + clippy
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - name: Linux GUI build dependencies (winit/wgpu)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev \
-            libx11-dev libxi-dev libxcursor-dev libxrandr-dev
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Linux GUI build dependencies
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
         with:
+          toolchain: stable
           components: rustfmt, clippy
-      - uses: swatinem/rust-cache@v2
-      - name: Format check
-        run: cargo fmt --check
-      - name: Clippy
-        run: cargo clippy --workspace -- -D warnings
-      - name: Tests (domain, handlers, adapters, update logic)
-        run: cargo test --workspace
-      - name: Release build smoke check
-        run: cargo build --release -p jsonfmt-gui
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      # Raised fuzz/property budget in CI (Task 1072).
+      PROPTEST_CASES: "2048"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --workspace --locked
+      - run: cargo test --workspace --locked
+
+  headless:
+    # The CLI must work with no display server and without the iced runtime (Task 1091).
+    name: headless CLI smoke (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Note: no GUI system libraries are installed in this job on purpose.
+      - name: Build the CLI only
+        run: cargo build -p jsonfmt-cli --locked --release
+      - name: Core and CLI must not depend on GUI crates
+        run: |
+          if cargo tree -p jsonfmt-cli -e normal --prefix none | grep -Ei '^(iced|winit|wgpu|rfd)'; then
+            echo "::error::jsonfmt-cli depends on a GUI crate"; exit 1
+          fi
+          if cargo tree -p jsonfmt-core -e normal --prefix none | grep -Ei '^(iced|winit|clap)'; then
+            echo "::error::jsonfmt-core depends on a UI/CLI crate"; exit 1
+          fi
+      - name: Binary links no display libraries
+        run: |
+          if ldd target/release/jsonfmt | grep -Ei 'libX|wayland|xkbcommon|libGL|vulkan'; then
+            echo "::error::jsonfmt links a display library"; exit 1
+          fi
+      - name: Smoke test without DISPLAY
+        shell: bash
+        run: bash scripts/smoke-cli.sh target/release/jsonfmt
+        env:
+          RUN_WITHOUT_DISPLAY: "1"
+
+  msrv:
+    name: MSRV (1.92) build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Linux GUI build dependencies
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: "1.92"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --workspace --locked
+
+  supply-chain:
+    # Vulnerable/yanked/unmaintained crates, license policy, banned sources (Task 1069).
+    name: cargo-deny
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
+        with:
+          command: check advisories bans licenses sources

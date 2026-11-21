@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <item>
+    <id>1</id>
+    <name>Ada Lovelace</name>
+    <email>ada@example.com</email>
+    <active>true</active>
+    <score>98.50</score>
+  </item>
+  <item>
+    <id>2</id>
+    <name>Grace "Amazing" Hopper</name>
+    <active>false</active>
+    <notes>line1
+line2</notes>
+  </item>
+  <item>
+    <id>3</id>
+    <name>=HYPERLINK("http://evil.example")</name>
+    <email nil="true"/>
+    <score>-5</score>
+  </item>
+</root>

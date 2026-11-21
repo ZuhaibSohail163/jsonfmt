@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <service>jsonfmt</service>
+  <version>0.1.0</version>
+  <enabled>true</enabled>
+  <ratio>0.75</ratio>
+  <limits>
+    <max>18446744073709551615</max>
+    <min>-9223372036854775808</min>
+    <precise>3.14159265358979323846264338327950288</precise>
+  </limits>
+  <tags>
+    <item>fast</item>
+    <item>offline</item>
+    <item>safe</item>
+  </tags>
+  <owner nil="true"/>
+  <nested>
+    <z>
+      <y>
+        <item>1</item>
+        <item>
+          <item>2</item>
+          <item>
+            <item>3</item>
+            <item>
+              <x>deep</x>
+            </item>
+          </item>
+        </item>
+      </y>
+    </z>
+    <a/>
+  </nested>
+  <empty/>
+</root>

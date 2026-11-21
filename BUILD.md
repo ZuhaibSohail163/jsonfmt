@@ -1,77 +1,112 @@
-# BUILD.md — Building, Releasing & Distributing jsonfmt (Rust + iced)
+# BUILD.md: building, packaging and releasing JSON Formatter
+
+## Prerequisites
+
+- Rust **1.92+** via rustup (`rustup update stable`). `Cargo.lock` is committed; always build
+  with `--locked`.
+- **Linux only** (GUI build): `sudo apt-get install pkg-config libxkbcommon-dev libwayland-dev
+  libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev`. The CLI alone
+  (`cargo build -p jsonfmt-cli`) needs none of these.
 
 ## Local builds
 
 ```bash
-cargo build --release -p jsonfmt-gui
-# binary at target/release/jsonfmt — a single static executable
+cargo build --release --locked                 # both binaries
+cargo build --release --locked -p jsonfmt-cli  # CLI only (no GUI toolchain needed)
 ```
 
-## Installers with cargo-packager
+| Binary | Path | Notes |
+|---|---|---|
+| `jsonfmt` | `target/release/jsonfmt[.exe]` | ~1 MB, no GUI libraries |
+| `jsonfmt-gui` | `target/release/jsonfmt-gui[.exe]` | Windows release builds use the GUI subsystem (no console window) |
 
-[cargo-packager](https://github.com/crabnebula-dev/cargo-packager) turns the binary into native bundles. Install once (`cargo install cargo-packager`) and configure in `Cargo.toml` or `Packager.toml`:
-
-```toml
-[package.metadata.packager]
-product-name = "jsonfmt"
-identifier = "com.yourname.jsonfmt"
-icons = ["assets/icons/*"]
-formats = ["dmg", "app", "nsis", "wix", "deb", "appimage"]
-```
+Quality gates, identical to CI:
 
 ```bash
-cargo packager --release
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo deny check advisories bans licenses sources   # cargo install cargo-deny --locked
+scripts/smoke-cli.sh target/release/jsonfmt          # Bash; PowerShell: scripts/smoke-cli.ps1 -Bin ...
 ```
 
-| OS | Artifacts |
+## Identity (Task 1008)
+
+| Item | Value |
 |---|---|
-| macOS | `.app`, `.dmg` (build both archs and combine with `lipo` for universal, or ship per-arch dmgs) |
-| Windows | `.msi` (WiX), `-setup.exe` (NSIS) |
-| Linux | `.AppImage`, `.deb` |
+| Display name | JSON Formatter |
+| CLI binary / command | `jsonfmt` |
+| GUI binary | `jsonfmt-gui` |
+| Bundle identifier | `io.github.zuhaibsohail163.jsonfmt` |
+| Publisher | Zuhaib Sohail |
+| Version source | `[workspace.package] version` in `Cargo.toml` |
+| Artifact names | `jsonfmt-gui-<ver>-<target>.<dmg\|deb\|AppImage>`, `jsonfmt-gui-<ver>-<target>-setup.exe`, `jsonfmt-cli-<ver>-<target>.<tar.gz\|zip>`, `SHA256SUMS`, `manifest.json` |
 
-## Release pipeline (GitHub Actions)
+These are recorded as decisions to confirm before first publication
+([docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md#decisions-to-confirm)).
 
-Tag a release; CI matrix-builds all platforms and attaches artifacts:
+## Desktop packages with cargo-packager (Task 1044)
+
+Configuration: `[package.metadata.packager]` in `crates/jsonfmt-gui/Cargo.toml`. **Every package
+contains both binaries.**
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+cargo install cargo-packager --locked                     # 0.11.x
+cargo install cargo-about --locked --features cli         # third-party notices
+cargo about generate --workspace about.hbs -o THIRD-PARTY-NOTICES.html
+cargo build --release --locked -p jsonfmt-gui -p jsonfmt-cli
+cargo packager --release -p jsonfmt-gui --formats nsis    # Windows
+cargo packager --release -p jsonfmt-gui --formats app,dmg # macOS
+cargo packager --release -p jsonfmt-gui --formats deb,appimage  # Linux
 ```
 
-See `.github/workflows/release.yml` — plain `cargo build` + `cargo packager` on macOS/Windows/Ubuntu runners, then upload to the GitHub Release. No Node, no webview dependencies.
+| OS | Artifact | CLI inside | PATH |
+|---|---|---|---|
+| Windows | NSIS `…-setup.exe`, per-user install in `%LOCALAPPDATA%\JSON Formatter` | `jsonfmt.exe` next to `jsonfmt-gui.exe` | added to user PATH by the installer, removed by the uninstaller |
+| macOS | `.app` in a `.dmg` | `JSON Formatter.app/Contents/MacOS/jsonfmt` | via Homebrew formula, or a manual symlink |
+| Linux | `.deb` | `/usr/bin/jsonfmt` | yes |
+| Linux | `.AppImage` | inside the image only | use the CLI archive |
 
-### Code signing (before public release)
-- **macOS**: Apple Developer ID cert; sign with `codesign`, notarize with `notarytool` (cargo-packager has signing hooks). Unsigned apps trigger Gatekeeper warnings.
-- **Windows**: Authenticode cert or Azure Trusted Signing. Unsigned installers trigger SmartScreen.
-- **Linux**: no signing required.
+Verified locally: the Windows NSIS installer builds with cargo-packager 0.11.8, and the
+generated script contains `jsonfmt.exe` plus the PATH add/remove sections. Actually
+installing and uninstalling is automated on clean CI runners
+(`scripts/smoke-installer-windows.ps1`, `.deb` checks in `release.yml`). It was not run on the
+development machine, because it modifies the user PATH.
 
-## Terminal launcher (`jsonfmt` command)
+Standalone CLI archives (Task 1090): `scripts/package-cli.sh <target> <binary> <out-dir>`.
 
-The release binary **is** the CLI — argv is parsed with `clap` before the window opens, so `jsonfmt file.json` pre-loads the file, exactly like `code file.py`. To put it on PATH:
+Icons: `assets/icons/` (PNG 32–1024, `icon.ico`, `icon.icns`, `icon-64.rgba` for the window icon)
+are generated by `assets/icons/generate.rs.txt`, a standalone program using the `png` crate.
 
-- **Homebrew**: the cask's `binary` stanza symlinks the app binary into `/opt/homebrew/bin`.
-- **Windows**: NSIS/WiX installer config adds the install dir to `PATH`.
-- **Linux deb**: installs to `/usr/bin/jsonfmt` automatically; AppImage users symlink manually.
+## Release pipeline (Task 1045)
 
-Add the `single-instance` crate so a second `jsonfmt file.json` focuses the running window and loads the file instead of opening a duplicate.
+`.github/workflows/release.yml` runs on tags `vX.Y.Z` / `vX.Y.Z-rc.N`, or manually as a dry run:
 
-## Homebrew distribution
+1. The tag must match the workspace version (`-rc.N` suffixes are allowed and mark a prerelease).
+2. A matrix build for the declared targets runs tests, builds both binaries, generates notices,
+   runs the CLI smoke test, builds the CLI archive and desktop packages, then runs the installer
+   smoke tests (Windows NSIS, Linux `.deb` with Xvfb GUI launch, macOS `.app`).
+3. `SHA256SUMS` + `manifest.json` are generated and independently re-verified (`scripts/checksums.sh`).
+4. A **draft** GitHub release is created. A maintainer publishes it manually after the
+   [release checklist](docs/RELEASE_CHECKLIST.md).
 
-1. Create `homebrew-jsonfmt` repo (the `homebrew-` prefix makes it a tap).
-2. Add `Casks/jsonfmt.rb` (template in `packaging/homebrew/`).
-3. Each release: update `version` + `sha256` (`shasum -a 256 jsonfmt.dmg`).
-4. Users: `brew tap <you>/jsonfmt && brew install --cask jsonfmt`
-5. Automate the bump later with a release-workflow job that commits to the tap repo.
+```bash
+git tag v0.1.0-rc.1 && git push origin v0.1.0-rc.1   # release candidate (draft prerelease)
+```
 
-## WinGet distribution
+## Code signing (Tasks 1054, 1055): requires credentials
 
-1. Templates in `packaging/winget/` (version/installer/locale manifests).
-2. Each release: update `PackageVersion`, `InstallerUrl`, `InstallerSha256`.
-3. Submit with `wingetcreate update <YourPublisher>.jsonfmt -u <msi-url> -v <version> --submit` (first submission is a manual PR to microsoft/winget-pkgs).
+- **macOS:** Apple Developer ID certificate plus notarization. cargo-packager reads
+  `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD` and
+  `APPLE_TEAM_ID`. The workflow has the env block commented out until the secrets exist.
+- **Windows:** an Authenticode certificate (or Azure Trusted Signing) for `jsonfmt.exe`,
+  `jsonfmt-gui.exe` and the installer. Signing affects SmartScreen reputation, but warnings
+  are not guaranteed to disappear.
+- **Linux:** no signing; checksums are published.
 
-## Versioning
+## Distribution (Tasks 1049–1053, 1056)
 
-SemVer, single source of truth in the workspace `Cargo.toml`. Tag `vX.Y.Z` triggers the release workflow.
-
-## CI quality gates (`.github/workflows/ci.yml`)
-
-Every PR: `cargo fmt --check` → `cargo clippy --workspace -- -D warnings` → `cargo test --workspace` → release build smoke check on Linux.
+Templates live in `packaging/` (Homebrew formula + cask, WinGet manifests).
+`scripts/render-packaging.sh <version> <SHA256SUMS>` fills in versions, URLs and hashes for review.
+Publishing to a tap or to winget-pkgs is a manual, approved step. See
+[docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).

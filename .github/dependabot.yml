@@ -1,0 +1,16 @@
+# Weekly dependency update PRs (Task 1069). Cargo.lock is committed and only
+# changes through reviewed PRs; GitHub Actions stay pinned to commit SHAs.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      patch-and-minor:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
