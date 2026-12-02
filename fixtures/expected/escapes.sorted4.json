@@ -1,0 +1,13 @@
+{
+    "backslash": "C:\\Users\\data",
+    "crlf": "a\r\nb",
+    "emoji_pair": "😀",
+    "key": "escaped key",
+    "latin": "café",
+    "line_sep": "x y",
+    "mixed": "\"\\/\n\r\t",
+    "newline": "line1\nline2",
+    "quote": "Ultrabook 14\"",
+    "slash": "a/b",
+    "tab": "col1\tcol2"
+}

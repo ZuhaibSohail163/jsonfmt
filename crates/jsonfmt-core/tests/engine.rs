@@ -141,7 +141,7 @@ fn every_invalid_fixture_fails_with_a_typed_error() {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         let bytes = std::fs::read(&path).unwrap();
-        let result = jsonfmt_core::adapters::fs::decode_input(bytes)
+        let result = jsonfmt_core::infrastructure::fs::decode_input(bytes)
             .and_then(|text| ctx().validate(&ValidateJson { input: text }));
         let err = result.expect_err(&path.display().to_string());
         assert_eq!(

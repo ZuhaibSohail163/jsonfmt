@@ -8,7 +8,7 @@
 /lcov.info
 
 # NOTE: Cargo.lock is committed (application workspace, reproducible builds).
-# NOTE: crates/*/proptest-regressions/ is committed (fuzz crash corpus).
+# NOTE: *.proptest-regressions files (next to the property tests) are committed: crash corpus.
 
 # --- Release / packaging output ----------------------------------------------
 /dist

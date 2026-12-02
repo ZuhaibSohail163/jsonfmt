@@ -19,18 +19,22 @@ pub struct JsonDocument {
 }
 
 impl JsonDocument {
+    /// Wraps an already parsed value.
     pub fn new(value: JsonValue) -> Self {
         Self { value }
     }
 
+    /// The parsed value.
     pub fn value(&self) -> &JsonValue {
         &self.value
     }
 
+    /// Takes ownership of the parsed value.
     pub fn into_value(self) -> JsonValue {
         self.value
     }
 
+    /// Type of the top-level value.
     pub fn kind(&self) -> ValueKind {
         ValueKind::of(&self.value)
     }
@@ -39,15 +43,22 @@ impl JsonDocument {
 /// The JSON type of a value. Used for validation reports and diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ValueKind {
+    /// `{…}`
     Object,
+    /// `[…]`
     Array,
+    /// `"…"`
     String,
+    /// Any JSON number.
     Number,
+    /// `true` or `false`.
     Boolean,
+    /// `null`.
     Null,
 }
 
 impl ValueKind {
+    /// Type of `value`.
     pub fn of(value: &JsonValue) -> Self {
         match value {
             JsonValue::Object(_) => Self::Object,
@@ -59,6 +70,7 @@ impl ValueKind {
         }
     }
 
+    /// Lowercase name, e.g. `"object"` (used in messages).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Object => "object",
@@ -88,6 +100,7 @@ pub enum IndentStyle {
 }
 
 impl IndentStyle {
+    /// Largest accepted number of spaces per level.
     pub const MAX_SPACES: u8 = 16;
 
     /// Builds a space indent, rejecting `0` and values above [`Self::MAX_SPACES`].
@@ -162,6 +175,7 @@ impl fmt::Display for IndentStyle {
 /// Options for pretty-printed JSON.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FormatOptions {
+    /// Indentation per nesting level.
     pub indent: IndentStyle,
     /// Sort object keys recursively by Unicode code point. When `false`, input
     /// order is preserved.
@@ -171,8 +185,11 @@ pub struct FormatOptions {
 /// Conversion targets. JSON pretty/minify are separate commands, not targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum OutputFormat {
+    /// XML 1.0 (docs/SPEC.md §4.2).
     Xml,
+    /// RFC 4180 CSV (docs/SPEC.md §4.3).
     Csv,
+    /// YAML 1.2 (docs/SPEC.md §4.4).
     Yaml,
 }
 
@@ -182,6 +199,7 @@ impl OutputFormat {
     /// so a format can never be offered by one interface and not the other.
     pub const ALL: [OutputFormat; 3] = [OutputFormat::Xml, OutputFormat::Csv, OutputFormat::Yaml];
 
+    /// Lowercase identifier used by the CLI (`--to xml`).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Xml => "xml",
@@ -190,6 +208,7 @@ impl OutputFormat {
         }
     }
 
+    /// Name for messages and the GUI, e.g. `"XML"`.
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Xml => "XML",
@@ -198,6 +217,7 @@ impl OutputFormat {
         }
     }
 
+    /// File extension without the dot, e.g. `"yaml"`.
     pub fn file_extension(self) -> &'static str {
         match self {
             Self::Xml => "xml",
@@ -245,8 +265,10 @@ pub enum CsvFormulaPolicy {
 }
 
 impl CsvFormulaPolicy {
+    /// Every policy, in the order shown in the GUI.
     pub const ALL: [CsvFormulaPolicy; 3] = [Self::Escape, Self::Reject, Self::Off];
 
+    /// Identifier used by the CLI (`--csv-formula escape`).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Escape => "escape",
@@ -286,6 +308,7 @@ pub struct ConvertOptions {
     pub indent: IndentStyle,
     /// Sort object keys recursively (also orders CSV columns).
     pub sort_keys: bool,
+    /// How CSV treats formula-like cells (ignored by XML and YAML).
     pub csv_formula_policy: CsvFormulaPolicy,
 }
 

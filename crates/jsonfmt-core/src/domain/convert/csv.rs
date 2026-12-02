@@ -13,109 +13,111 @@
 
 use std::collections::HashSet;
 
-use super::{PathSeg, render_path};
+use crate::domain::json_path::{PathSeg, render_path};
 use crate::domain::{
     ConvertOptions, CsvFormulaPolicy, DomainError, JsonValue, OutputFormat, ValueKind,
 };
-use crate::ports::FormatConverter;
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct CsvConverter;
-
-impl FormatConverter for CsvConverter {
-    fn target(&self) -> OutputFormat {
-        OutputFormat::Csv
-    }
-
-    fn convert(&self, value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError> {
-        let rows: Vec<&serde_json::Map<String, JsonValue>> = match value {
-            JsonValue::Array(items) => items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| match item {
-                    JsonValue::Object(map) => Ok(map),
-                    other => Err(error(
-                        &[PathSeg::Index(i)],
-                        format!(
-                            "each CSV row must be an object, found {}",
-                            ValueKind::of(other)
-                        ),
-                    )),
-                })
-                .collect::<Result<_, _>>()?,
-            JsonValue::Object(map) => vec![map],
-            other => {
-                return Err(error(
-                    &[],
+/// Converts `value` to CSV (rules in the module docs).
+pub(crate) fn to_csv(value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError> {
+    let rows: Vec<&serde_json::Map<String, JsonValue>> = match value {
+        JsonValue::Array(items) => items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| match item {
+                JsonValue::Object(map) => Ok(map),
+                other => Err(error(
+                    &[PathSeg::Index(i)],
                     format!(
-                        "CSV output needs an array of objects or a single object, found {}",
+                        "each CSV row must be an object, found {}",
                         ValueKind::of(other)
                     ),
-                ));
-            }
-        };
+                )),
+            })
+            .collect::<Result<_, _>>()?,
+        JsonValue::Object(map) => vec![map],
+        other => {
+            return Err(error(
+                &[],
+                format!(
+                    "CSV output needs an array of objects or a single object, found {}",
+                    ValueKind::of(other)
+                ),
+            ));
+        }
+    };
 
-        let mut headers: Vec<&String> = Vec::new();
-        let mut seen: HashSet<&String> = HashSet::new();
-        for row in &rows {
-            for key in row.keys() {
-                if seen.insert(key) {
-                    headers.push(key);
-                }
+    let mut headers: Vec<&String> = Vec::new();
+    let mut seen: HashSet<&String> = HashSet::new();
+    for row in &rows {
+        for key in row.keys() {
+            if seen.insert(key) {
+                headers.push(key);
             }
         }
-        if options.sort_keys {
-            headers.sort();
-        }
-        if headers.is_empty() {
-            return Ok(String::new());
-        }
+    }
+    if options.sort_keys {
+        headers.sort();
+    }
+    if headers.is_empty() {
+        return Ok(String::new());
+    }
 
-        let policy = options.csv_formula_policy;
-        let mut out = String::new();
-        for (i, key) in headers.iter().enumerate() {
-            if i > 0 {
+    let policy = options.csv_formula_policy;
+    // With a single column, an empty field would produce a blank line, which
+    // common CSV readers skip (the record would silently vanish). Such a
+    // field is written as `""`, which RFC 4180 reads as one empty field.
+    let single_column = headers.len() == 1;
+    let mut out = String::new();
+    for (i, key) in headers.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let guarded = guard_formula(key, policy, &[PathSeg::Key(key)], "header")?;
+        push_field(&mut out, &guarded);
+    }
+    if single_column && out.is_empty() {
+        out.push_str("\"\"");
+    }
+    out.push_str("\r\n");
+
+    let single_object = matches!(value, JsonValue::Object(_));
+    for (row_index, row) in rows.iter().enumerate() {
+        let line_start = out.len();
+        for (col, key) in headers.iter().enumerate() {
+            if col > 0 {
                 out.push(',');
             }
-            let guarded = guard_formula(key, policy, &[PathSeg::Key(key)], "header")?;
-            push_field(&mut out, &guarded);
-        }
-        out.push_str("\r\n");
-
-        let single_object = matches!(value, JsonValue::Object(_));
-        for (row_index, row) in rows.iter().enumerate() {
-            for (col, key) in headers.iter().enumerate() {
-                if col > 0 {
-                    out.push(',');
+            let mut path = Vec::with_capacity(2);
+            if !single_object {
+                path.push(PathSeg::Index(row_index));
+            }
+            path.push(PathSeg::Key(key));
+            match row.get(*key) {
+                None | Some(JsonValue::Null) => {}
+                Some(JsonValue::Bool(b)) => out.push_str(if *b { "true" } else { "false" }),
+                Some(JsonValue::Number(n)) => out.push_str(&n.to_string()),
+                Some(JsonValue::String(s)) => {
+                    let guarded = guard_formula(s, policy, &path, "cell")?;
+                    push_field(&mut out, &guarded);
                 }
-                let mut path = Vec::with_capacity(2);
-                if !single_object {
-                    path.push(PathSeg::Index(row_index));
-                }
-                path.push(PathSeg::Key(key));
-                match row.get(*key) {
-                    None | Some(JsonValue::Null) => {}
-                    Some(JsonValue::Bool(b)) => out.push_str(if *b { "true" } else { "false" }),
-                    Some(JsonValue::Number(n)) => out.push_str(&n.to_string()),
-                    Some(JsonValue::String(s)) => {
-                        let guarded = guard_formula(s, policy, &path, "cell")?;
-                        push_field(&mut out, &guarded);
-                    }
-                    Some(nested @ (JsonValue::Array(_) | JsonValue::Object(_))) => {
-                        return Err(error(
-                            &path,
-                            format!(
-                                "nested {} values cannot be stored in a CSV cell",
-                                ValueKind::of(nested)
-                            ),
-                        ));
-                    }
+                Some(nested @ (JsonValue::Array(_) | JsonValue::Object(_))) => {
+                    return Err(error(
+                        &path,
+                        format!(
+                            "nested {} values cannot be stored in a CSV cell",
+                            ValueKind::of(nested)
+                        ),
+                    ));
                 }
             }
-            out.push_str("\r\n");
         }
-        Ok(out)
+        if single_column && out.len() == line_start {
+            out.push_str("\"\"");
+        }
+        out.push_str("\r\n");
     }
+    Ok(out)
 }
 
 fn error(path: &[PathSeg<'_>], reason: String) -> DomainError {
@@ -128,9 +130,9 @@ fn error(path: &[PathSeg<'_>], reason: String) -> DomainError {
 
 /// Characters that make spreadsheet software treat a cell as a formula
 /// (OWASP "CSV Injection").
-pub const FORMULA_TRIGGERS: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
+const FORMULA_TRIGGERS: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
 
-pub fn looks_like_formula(s: &str) -> bool {
+fn looks_like_formula(s: &str) -> bool {
     s.starts_with(FORMULA_TRIGGERS)
 }
 
@@ -177,7 +179,7 @@ mod tests {
             sort_keys: sort,
             ..Default::default()
         };
-        CsvConverter.convert(&v, &opts)
+        to_csv(&v, &opts)
     }
 
     fn conv(s: &str) -> Result<String, DomainError> {
@@ -202,6 +204,26 @@ mod tests {
             out,
             "v\r\n\"a,b\"\r\n\"say \"\"hi\"\"\"\r\n\"line1\nline2\"\r\n\"cr\r\"\r\n pad \r\n"
         );
+    }
+
+    #[test]
+    fn single_column_empty_cells_are_not_blank_lines() {
+        // Regression (found by `csv_round_trips_flat_string_records`): a blank
+        // line is skipped by common CSV readers, losing the row.
+        assert_eq!(
+            conv(r#"[{"a":""},{"a":null},{},{"a":"x"}]"#).unwrap(),
+            "a\r\n\"\"\r\n\"\"\r\n\"\"\r\nx\r\n"
+        );
+        assert_eq!(conv(r#"[{"":1}]"#).unwrap(), "\"\"\r\n1\r\n");
+        // Multi-column rows are unchanged: empty cells stay empty.
+        assert_eq!(conv(r#"[{"a":"","b":null}]"#).unwrap(), "a,b\r\n,\r\n");
+        // Readers now see every record.
+        let out = conv(r#"[{"a":""},{"a":"x"}]"#).unwrap();
+        let rows: Vec<_> = ::csv::Reader::from_reader(out.as_bytes())
+            .records()
+            .map(|r| r.unwrap()[0].to_string())
+            .collect();
+        assert_eq!(rows, ["", "x"]);
     }
 
     #[test]

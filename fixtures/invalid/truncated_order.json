@@ -1,0 +1,17 @@
+{
+  "orderId": "ORD-99412",
+  "customer": {
+    "id": 8821,
+    "name": "Sara Ahmed",
+    "email": "sara@example.com",
+    "vip": true
+  },
+  "items": [
+    {
+      "sku": "LAP-01",
+      "title": "Ultrabook 14\"",
+      "qty": 1,
+      "price": 145000,
+      "tags": [
+        "electronics",
+       

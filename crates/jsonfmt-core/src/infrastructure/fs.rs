@@ -1,5 +1,6 @@
-//! Bounded input reading and safe (atomic) output writing, shared by the CLI
-//! and the GUI (Tasks 1036, 1070, 1074, 1081). Policy: docs/SPEC.md §6-7.
+//! Filesystem and stream adapter: bounded input reading and safe (atomic)
+//! output writing, shared by the CLI and the GUI (Tasks 1036, 1070, 1074,
+//! 1081). Policy: docs/SPEC.md §6-7.
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -167,6 +168,27 @@ mod tests {
             );
             assert_eq!(err.category().exit_code(), 1);
         }
+    }
+
+    #[test]
+    fn stream_read_failures_are_io_errors() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            }
+        }
+        let err = read_input_stream(Broken, &Limits::default()).unwrap_err();
+        assert!(matches!(
+            err,
+            DomainError::Io {
+                operation: IoOperation::Read,
+                path: None,
+                kind: io::ErrorKind::PermissionDenied,
+                ..
+            }
+        ));
+        assert_eq!(err.to_string(), "could not read: permission denied");
     }
 
     #[test]

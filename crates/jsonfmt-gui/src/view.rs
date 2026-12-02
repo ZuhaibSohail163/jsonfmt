@@ -427,6 +427,77 @@ fn output_pane(app: &App) -> iced::widget::Column<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{App, Loaded, Message};
+    use jsonfmt_core::AppContext;
+    use std::sync::Arc;
+
+    /// Builds every top-level section for `app` (the `responsive` closure in
+    /// `panes` runs only at layout time, so the panes are built directly).
+    fn render_all(app: &App) {
+        drop(view(app));
+        drop(toolbar(app));
+        drop(status_bar(app));
+        drop(input_pane(app));
+        drop(output_pane(app));
+    }
+
+    /// Runs `op` the way `effects::run_effect` does: with the input carried by
+    /// the `Process` effect (the full text, even in large-file mode).
+    fn run_op(app: &mut App, op: Operation) {
+        match app.update(Message::Run(op)) {
+            crate::app::Effect::Process {
+                id,
+                op,
+                settings,
+                input,
+            } => {
+                let result = crate::worker::run(&app.ctx, op, settings, input).map(Arc::new);
+                app.update(Message::JobFinished { id, result });
+            }
+            other => panic!("expected Process, got {other:?}"),
+        }
+    }
+
+    /// Smoke test: building the widget tree never panics in any UI state.
+    /// Rendering itself needs a window and is covered by the manual GUI
+    /// smoke test (docs/TESTING.md).
+    #[test]
+    fn view_builds_in_every_ui_state() {
+        let mut app = App::new(AppContext::new());
+        render_all(&app); // empty
+
+        app.update(Message::Pasted(Some("[{\"a\":\"=1\"}]".into())));
+        render_all(&app); // input, unsaved
+
+        app.update(Message::Run(Operation::Format));
+        render_all(&app); // running
+        app.update(Message::Cancel);
+        run_op(&mut app, Operation::Format);
+        render_all(&app); // success + output
+
+        app.update(Message::TargetSelected(OutputFormat::Csv));
+        app.update(Message::CsvFormulaSelected(CsvFormulaPolicy::Reject));
+        render_all(&app); // CSV formula picker visible
+        run_op(&mut app, Operation::Convert);
+        render_all(&app); // error status
+
+        app.update(Message::NewRequested);
+        render_all(&app); // confirmation dialog
+        app.update(Message::ConfirmAccepted);
+
+        let big = format!("[{}1]", "1,".repeat(crate::app::EDITOR_MAX_BYTES / 2 + 10));
+        app.update(Message::FileLoaded(Ok(Loaded {
+            path: "big.json".into(),
+            text: Arc::new(big),
+        })));
+        render_all(&app); // large-input preview
+        run_op(&mut app, Operation::Minify);
+        assert!(app.output.as_ref().unwrap().truncated);
+        render_all(&app); // truncated output
+        app.update(Message::Escape);
+        app.update(Message::ThemeSelected(crate::app::ThemeChoice::Dark));
+        render_all(&app);
+    }
 
     fn ctrl_v(text: Option<&str>) -> KeyPress {
         use iced::keyboard::{Key, Modifiers, key};

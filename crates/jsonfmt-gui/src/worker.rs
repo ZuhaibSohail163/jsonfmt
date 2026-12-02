@@ -106,7 +106,7 @@ mod tests {
     }
 
     fn input(name: &str) -> String {
-        jsonfmt_core::adapters::fs::decode_input(
+        jsonfmt_core::infrastructure::fs::decode_input(
             std::fs::read(fixtures().join("valid").join(name)).unwrap(),
         )
         .unwrap()
@@ -119,8 +119,17 @@ mod tests {
     #[test]
     fn gui_worker_matches_golden_outputs() {
         let ctx = AppContext::new();
-        let names = ["config", "numbers", "people", "unicode"];
-        for stem in names {
+        // Every valid fixture, so new fixtures are covered automatically.
+        let mut names: Vec<String> = std::fs::read_dir(fixtures().join("valid"))
+            .unwrap()
+            .filter_map(|e| {
+                let name = e.unwrap().file_name().to_string_lossy().into_owned();
+                name.strip_suffix(".json").map(str::to_string)
+            })
+            .collect();
+        names.sort();
+        assert!(names.len() >= 7, "{names:?}");
+        for stem in &names {
             let text = input(&format!("{stem}.json"));
             let pretty = Settings::default();
             let sorted4 = Settings {

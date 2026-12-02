@@ -12,33 +12,24 @@
 //! * Characters XML 1.0 cannot represent at all (most C0 controls, U+FFFE,
 //!   U+FFFF) cause a conversion error with the JSON path.
 
-use super::serializer::entries;
-use super::{PathSeg, render_path};
+use crate::domain::json_path::{PathSeg, render_path};
+use crate::domain::serialize::entries;
 use crate::domain::{ConvertOptions, DomainError, JsonValue, OutputFormat};
-use crate::ports::FormatConverter;
 
 const ROOT: &str = "root";
 const ITEM: &str = "item";
 const ENTRY: &str = "entry";
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct XmlConverter;
-
-impl FormatConverter for XmlConverter {
-    fn target(&self) -> OutputFormat {
-        OutputFormat::Xml
-    }
-
-    fn convert(&self, value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError> {
-        let mut w = Writer {
-            out: String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"),
-            unit: options.indent.unit(),
-            sort: options.sort_keys,
-            path: Vec::new(),
-        };
-        w.element(ROOT, None, value, 0)?;
-        Ok(w.out)
-    }
+/// Converts `value` to XML (rules in the module docs).
+pub(crate) fn to_xml(value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError> {
+    let mut w = Writer {
+        out: String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"),
+        unit: options.indent.unit(),
+        sort: options.sort_keys,
+        path: Vec::new(),
+    };
+    w.element(ROOT, None, value, 0)?;
+    Ok(w.out)
 }
 
 struct Writer<'a> {
@@ -202,7 +193,7 @@ mod tests {
 
     fn conv(s: &str) -> Result<String, DomainError> {
         let v: JsonValue = serde_json::from_str(s).unwrap();
-        XmlConverter.convert(&v, &ConvertOptions::default())
+        to_xml(&v, &ConvertOptions::default())
     }
 
     const DECL: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
@@ -274,7 +265,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            XmlConverter.convert(&v, &opts).unwrap(),
+            to_xml(&v, &opts).unwrap(),
             format!("{DECL}<root>\n\t<a>2</a>\n\t<b>1</b>\n</root>")
         );
     }

@@ -3,8 +3,9 @@
 //! * Invariants over generated JSON: format/minify preserve the value and are
 //!   idempotent; XML is always well-formed; YAML round-trips.
 //! * Fuzzing: arbitrary bytes/strings and mutated valid documents must never
-//!   panic. A panic fails the test, and proptest persists the shrunk input in
-//!   `proptest-regressions/`, which is committed as the crash regression corpus.
+//!   panic. A panic fails the test, and proptest appends the failing seed to
+//!   `properties.proptest-regressions` next to this file, which is committed as
+//!   the crash regression corpus and replayed first on every run.
 //!
 //! Budget: 256 cases per property by default; CI raises it with
 //! `PROPTEST_CASES` (see .github/workflows/ci.yml).
@@ -15,7 +16,8 @@ mod common;
 use common::*;
 use jsonfmt_core::{
     AppContext, ConvertJson, ConvertOptions, CsvFormulaPolicy, FormatJson, FormatOptions,
-    IndentStyle, JsonValue, MinifyJson, OutputFormat, ValidateJson, adapters::fs::decode_input,
+    IndentStyle, JsonValue, MinifyJson, OutputFormat, ValidateJson,
+    infrastructure::fs::decode_input,
 };
 use proptest::prelude::*;
 
@@ -145,6 +147,59 @@ proptest! {
                 let _ = ctx().convert(&ConvertJson { input: text.clone(), target, options: ConvertOptions::default() });
             }
             let _ = ctx().minify(&MinifyJson { input: text, sort_keys: true });
+        }
+    }
+}
+
+// Invariants added in Phase 3 (Task 1103). Each one is guaranteed by
+// docs/SPEC.md; lossy conversions are only asserted where loss is excluded.
+proptest! {
+    /// Formatting only changes whitespace: minifying the pretty output gives
+    /// exactly the minified input, byte for byte.
+    #[test]
+    fn minify_of_format_equals_minify(v in arb_json(), indent in arb_indent(), sort in any::<bool>()) {
+        let input = serde_json::to_string(&v).unwrap();
+        let options = FormatOptions { indent, sort_keys: sort };
+        let pretty = ctx().format(&FormatJson { input: input.clone(), options }).unwrap();
+        let via_pretty = ctx().minify(&MinifyJson { input: pretty, sort_keys: sort }).unwrap();
+        let direct = ctx().minify(&MinifyJson { input, sort_keys: sort }).unwrap();
+        prop_assert_eq!(via_pretty, direct);
+    }
+
+    /// `sort_keys` output does not depend on the input member order.
+    #[test]
+    fn sorted_output_is_independent_of_member_order(
+        members in prop::collection::btree_map("[a-zA-Z0-9_é]{1,6}", any::<i32>(), 1..12)
+    ) {
+        let forward: Vec<String> = members.iter().map(|(k, v)| format!("{}:{v}", serde_json::to_string(k).unwrap())).collect();
+        let mut backward = forward.clone();
+        backward.reverse();
+        let a = ctx().minify(&MinifyJson { input: format!("{{{}}}", forward.join(",")), sort_keys: true }).unwrap();
+        let b = ctx().minify(&MinifyJson { input: format!("{{{}}}", backward.join(",")), sort_keys: true }).unwrap();
+        prop_assert_eq!(a, b);
+    }
+
+    /// CSV is lossless for flat records of strings when formula protection is
+    /// off: every cell reads back exactly (missing keys read back as "").
+    #[test]
+    fn csv_round_trips_flat_string_records(
+        rows in prop::collection::vec(
+            prop::collection::btree_map("[a-z]{1,5}", any::<String>(), 1..5),
+            1..6,
+        )
+    ) {
+        let input = serde_json::to_string(&rows).unwrap();
+        let options = ConvertOptions { csv_formula_policy: CsvFormulaPolicy::Off, ..Default::default() };
+        let out = ctx().convert(&ConvertJson { input, target: OutputFormat::Csv, options }).unwrap();
+        let mut reader = csv::ReaderBuilder::new().from_reader(out.as_bytes());
+        let headers: Vec<String> = reader.headers().unwrap().iter().map(String::from).collect();
+        let records: Vec<csv::StringRecord> = reader.records().map(Result::unwrap).collect();
+        prop_assert_eq!(records.len(), rows.len());
+        for (row, record) in rows.iter().zip(&records) {
+            for (i, header) in headers.iter().enumerate() {
+                let expected = row.get(header).map(String::as_str).unwrap_or("");
+                prop_assert_eq!(&record[i], expected);
+            }
         }
     }
 }

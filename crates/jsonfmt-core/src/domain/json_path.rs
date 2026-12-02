@@ -1,19 +1,9 @@
-//! Adapters: concrete implementations of the ports, plus file I/O helpers.
-//! Adapters depend on `domain` and `ports` only, never on each other's
-//! internals (shared helpers below are the exception).
+//! JSON-path rendering for conversion diagnostics (`$`, `$.key`, `$[0]`,
+//! `$["odd key"]`). Used by the converters to say *where* a value cannot be
+//! represented.
 
-mod csv;
-pub mod fs;
-mod json_parser;
-mod serializer;
-mod xml;
-mod yaml;
-
-pub use csv::{CsvConverter, FORMULA_TRIGGERS, looks_like_formula};
-pub use json_parser::{SerdeJsonParser, is_blank};
-pub use serializer::JsonWriter;
-pub use xml::XmlConverter;
-pub use yaml::YamlConverter;
+use super::errors::safe_snippet;
+use super::serialize::write_json_string;
 
 /// One step of a JSON path used in conversion diagnostics.
 #[derive(Debug, Clone, Copy)]
@@ -34,7 +24,7 @@ pub(crate) fn render_path(path: &[PathSeg<'_>]) -> String {
             }
             PathSeg::Key(k) => {
                 out.push('[');
-                serializer::write_json_string(&mut out, &crate::domain::safe_snippet(k));
+                write_json_string(&mut out, &safe_snippet(k));
                 out.push(']');
             }
         }

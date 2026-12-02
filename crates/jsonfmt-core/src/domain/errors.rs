@@ -16,57 +16,94 @@ pub enum DomainError {
     /// JSON syntax error. `line` and `column` are 1-based; `column` counts
     /// Unicode scalar values (characters), not bytes.
     Parse {
+        /// 1-based line of the error.
         line: usize,
+        /// 1-based character column of the error.
         column: usize,
+        /// Parser description, e.g. "trailing comma", possibly followed by the
+        /// unclosed construct for incomplete input.
         message: String,
     },
     /// An object contains the same key twice. Rejected rather than silently
     /// keeping one value (docs/SPEC.md §2.3).
     DuplicateKey {
+        /// The repeated key, after unescaping (`"a"` and `"a"` collide).
         key: String,
+        /// 1-based line of the second occurrence.
         line: usize,
+        /// 1-based character column just after the second occurrence.
         column: usize,
     },
     /// Input bytes are not UTF-8 (including UTF-16 input).
-    InvalidEncoding { message: String },
-    /// Input is larger than `Limits::max_input_bytes`. `size` is `None` when
-    /// reading stopped at the limit (streams), so the true size is unknown.
-    InputTooLarge { size: Option<u64>, max: u64 },
+    InvalidEncoding {
+        /// What was detected, e.g. a UTF-16 byte order mark or the offset of
+        /// the first invalid byte.
+        message: String,
+    },
+    /// Input is larger than `Limits::max_input_bytes`.
+    InputTooLarge {
+        /// Actual size in bytes, or `None` when reading stopped at the limit
+        /// (streams), so the true size is unknown.
+        size: Option<u64>,
+        /// The limit that was exceeded, in bytes.
+        max: u64,
+    },
     /// Arrays/objects are nested deeper than `Limits::max_depth`.
     NestingTooDeep {
+        /// The depth limit.
         max: usize,
+        /// 1-based line of the first bracket beyond the limit.
         line: usize,
+        /// 1-based character column of that bracket.
         column: usize,
     },
     /// The requested output format does not exist in this build.
-    UnsupportedFormat { name: String },
+    UnsupportedFormat {
+        /// The name as given by the user.
+        name: String,
+    },
     /// An option value is out of range or not applicable.
     InvalidOption {
+        /// Option name, e.g. `indent`.
         option: String,
+        /// The rejected value as given.
         value: String,
+        /// What would be accepted.
         reason: String,
     },
     /// The JSON is valid but cannot be represented in the target format.
-    /// `path` is a JSONPath-like location such as `$[3].address`.
     UnsupportedConversion {
+        /// Target format.
         format: OutputFormat,
+        /// JSONPath-like location of the value, e.g. `$[3].address`.
         path: String,
+        /// Why the value cannot be represented.
         reason: String,
     },
     /// A file or stream operation failed.
     Io {
+        /// Whether reading or writing failed.
         operation: IoOperation,
+        /// The file involved, if any (`None` for stdin/stdout without a path).
         path: Option<PathBuf>,
+        /// The underlying error kind, for programmatic handling.
         kind: io::ErrorKind,
+        /// Short, portable description (see [`DomainError::io`]).
         message: String,
     },
     /// The output file exists and overwriting was not permitted.
-    OutputExists { path: PathBuf },
+    OutputExists {
+        /// The existing destination.
+        path: PathBuf,
+    },
 }
 
+/// Direction of a failed I/O operation in [`DomainError::Io`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IoOperation {
+    /// Reading input (file or stream).
     Read,
+    /// Writing output (file or stream).
     Write,
 }
 
@@ -100,6 +137,7 @@ impl ErrorCategory {
         }
     }
 
+    /// Human-readable category name, e.g. "conversion error".
     pub fn as_str(self) -> &'static str {
         match self {
             Self::InvalidInput => "invalid input",
@@ -112,6 +150,7 @@ impl ErrorCategory {
 }
 
 impl DomainError {
+    /// Stable classification of this error (drives CLI exit codes).
     pub fn category(&self) -> ErrorCategory {
         match self {
             Self::EmptyInput
@@ -135,6 +174,8 @@ impl DomainError {
         }
     }
 
+    /// Builds an [`DomainError::Io`] with a short, portable description of
+    /// `error` (e.g. "permission denied" rather than an OS-specific text).
     pub fn io(operation: IoOperation, path: Option<PathBuf>, error: &io::Error) -> Self {
         Self::Io {
             operation,
@@ -273,5 +314,155 @@ pub fn human_bytes(bytes: u64) -> String {
         format!("{:.1} KiB", bytes as f64 / KIB as f64)
     } else {
         format!("{bytes} bytes")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The user-visible wording is part of the CLI/GUI contract; pin it.
+    #[test]
+    fn every_variant_has_a_stable_message() {
+        let io_err = |operation, path: Option<&str>, message: &str| DomainError::Io {
+            operation,
+            path: path.map(PathBuf::from),
+            kind: io::ErrorKind::Other,
+            message: message.into(),
+        };
+        let cases: Vec<(DomainError, &str)> = vec![
+            (
+                DomainError::EmptyInput,
+                "input is empty; expected a JSON value",
+            ),
+            (
+                DomainError::Parse {
+                    line: 2,
+                    column: 5,
+                    message: "trailing comma".into(),
+                },
+                "invalid JSON at line 2, column 5: trailing comma",
+            ),
+            (
+                DomainError::InvalidEncoding {
+                    message: "invalid UTF-8 at byte offset 3".into(),
+                },
+                "invalid text encoding: invalid UTF-8 at byte offset 3",
+            ),
+            (
+                DomainError::InputTooLarge {
+                    size: Some(3 * 1024 * 1024),
+                    max: 2 * 1024 * 1024,
+                },
+                "input is 3 MiB which exceeds the 2 MiB size limit",
+            ),
+            (
+                DomainError::InputTooLarge {
+                    size: None,
+                    max: 64 * 1024 * 1024,
+                },
+                "input exceeds the 64 MiB size limit",
+            ),
+            (
+                DomainError::NestingTooDeep {
+                    max: 100,
+                    line: 1,
+                    column: 101,
+                },
+                "nesting depth exceeds the limit of 100 at line 1, column 101",
+            ),
+            (
+                DomainError::UnsupportedFormat {
+                    name: "toml".into(),
+                },
+                "unsupported output format \"toml\" (supported: xml, csv, yaml)",
+            ),
+            (
+                DomainError::InvalidOption {
+                    option: "indent".into(),
+                    value: "0".into(),
+                    reason: "use 1-16".into(),
+                },
+                "invalid value \"0\" for indent: use 1-16",
+            ),
+            (
+                DomainError::UnsupportedConversion {
+                    format: OutputFormat::Csv,
+                    path: "$[0].a".into(),
+                    reason: "nested".into(),
+                },
+                "cannot convert to CSV at $[0].a: nested",
+            ),
+            (
+                io_err(IoOperation::Read, Some("in.json"), "boom"),
+                "could not read 'in.json': boom",
+            ),
+            (
+                io_err(IoOperation::Write, None, "boom"),
+                "could not write: boom",
+            ),
+            (
+                DomainError::OutputExists {
+                    path: "out.json".into(),
+                },
+                "output file 'out.json' already exists and overwriting was not permitted",
+            ),
+        ];
+        for (err, expected) in cases {
+            assert_eq!(err.to_string(), expected);
+        }
+        let dup = DomainError::DuplicateKey {
+            key: "a\nb".into(),
+            line: 1,
+            column: 9,
+        };
+        assert!(
+            dup.to_string()
+                .starts_with("duplicate object key \"a\\nb\" at line 1, column 9")
+        );
+    }
+
+    #[test]
+    fn io_errors_get_short_portable_descriptions() {
+        let cases = [
+            (io::ErrorKind::NotFound, "no such file or directory"),
+            (io::ErrorKind::PermissionDenied, "permission denied"),
+            (io::ErrorKind::AlreadyExists, "file already exists"),
+            (io::ErrorKind::IsADirectory, "is a directory"),
+        ];
+        for (kind, text) in cases {
+            let err = DomainError::io(IoOperation::Read, None, &io::Error::from(kind));
+            assert_eq!(err.to_string(), format!("could not read: {text}"));
+            assert_eq!(err.category(), ErrorCategory::Io);
+        }
+        let other = DomainError::io(IoOperation::Write, None, &io::Error::other("disk full"));
+        assert_eq!(other.to_string(), "could not write: disk full");
+    }
+
+    #[test]
+    fn categories_have_names_and_byte_sizes_format() {
+        let names: Vec<&str> = [
+            ErrorCategory::InvalidInput,
+            ErrorCategory::Usage,
+            ErrorCategory::Io,
+            ErrorCategory::Conversion,
+            ErrorCategory::Limit,
+        ]
+        .iter()
+        .map(|c| c.as_str())
+        .collect();
+        assert_eq!(
+            names,
+            [
+                "invalid input",
+                "usage error",
+                "I/O error",
+                "conversion error",
+                "limit exceeded"
+            ]
+        );
+        assert_eq!(human_bytes(1536), "1.5 KiB");
+        assert_eq!(human_bytes(1024 * 1024 + 512 * 1024), "1.5 MiB");
+        assert_eq!(human_bytes(1023), "1023 bytes");
     }
 }

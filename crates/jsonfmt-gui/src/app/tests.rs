@@ -5,8 +5,9 @@
 
 use super::*;
 use crate::worker;
-use iced::widget::text_editor::{Edit, Motion};
-use jsonfmt_core::{ValidationReport, ValueKind};
+use iced::widget::text_editor::{Action, Edit, Motion};
+use iced::window;
+use jsonfmt_core::{CsvFormulaPolicy, IndentStyle, ValidationReport, ValueKind};
 
 fn app() -> App {
     App::new(AppContext::new())
@@ -384,7 +385,8 @@ fn real_save_round_trip_through_core_writer() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("out.json");
     std::fs::write(&path, "old").unwrap();
-    let err = jsonfmt_core::adapters::fs::write_output_file(&path, b"new", false).unwrap_err();
+    let err =
+        jsonfmt_core::infrastructure::fs::write_output_file(&path, b"new", false).unwrap_err();
     assert!(matches!(err, DomainError::OutputExists { .. }));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
 }

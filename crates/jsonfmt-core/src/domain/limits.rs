@@ -16,11 +16,18 @@ pub struct Limits {
 impl Limits {
     /// 64 MiB. Comfortably above the 50 MB benchmark fixture (Task 1076).
     pub const DEFAULT_MAX_INPUT_BYTES: u64 = 64 * 1024 * 1024;
+    /// Default nesting limit.
     pub const DEFAULT_MAX_DEPTH: usize = 100;
     /// serde_json's own recursion guard rejects the 128th nested level; staying
     /// below it guarantees our documented error is the one users see.
     pub const MAX_SUPPORTED_DEPTH: usize = 127;
 
+    /// Validated custom limits.
+    ///
+    /// # Errors
+    ///
+    /// [`DomainError::InvalidOption`] when `max_input_bytes` is 0 or `max_depth` is
+    /// outside `1..=MAX_SUPPORTED_DEPTH`.
     pub fn new(max_input_bytes: u64, max_depth: usize) -> Result<Self, DomainError> {
         if max_input_bytes == 0 {
             return Err(DomainError::InvalidOption {

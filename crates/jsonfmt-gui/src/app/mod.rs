@@ -1,207 +1,28 @@
-//! Application state, messages and the state machine (Tasks 1030, 1031, 1073,
-//! 1074). `update` is pure: it mutates state and returns an [`Effect`]
-//! describing any side effect. `main.rs` turns effects into iced tasks.
-//! This keeps every transition unit-testable without a window (Task 1039).
+//! The GUI state machine (Tasks 1030, 1031, 1073, 1074). `App::update` is
+//! pure: it mutates state and returns an [`Effect`] describing any side
+//! effect; `effects::run_effect` turns effects into iced tasks. This keeps
+//! every transition unit-testable without a window (Task 1039).
+//!
+//! * `state`: value types (status, confirmations, jobs, output) and limits.
+//! * `message`: [`Message`] and [`Effect`].
+//! * this module: [`App`] and all transitions.
+
+mod message;
+mod state;
+
+pub use message::{Effect, Message};
+pub use state::*;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iced::widget::text_editor::{self, Action};
-use iced::window;
+use iced::widget::text_editor;
 use jsonfmt_core::{
-    AppContext, CommandOutput, CsvFormulaPolicy, DomainError, IndentStyle, OutputFormat,
-    human_bytes, with_trailing_newline,
+    AppContext, CommandOutput, DomainError, OutputFormat, human_bytes, with_trailing_newline,
 };
 
 use crate::worker::{Operation, Settings};
-
-/// Files larger than this open in read-only "large file" mode: the editor
-/// shows a preview, operations use the full text (Task 1040).
-pub const EDITOR_MAX_BYTES: usize = 2 * 1024 * 1024;
-/// Size of the read-only preview shown for large inputs.
-pub const INPUT_PREVIEW_BYTES: usize = 64 * 1024;
-/// Outputs larger than this are previewed; Save/Copy still use the full text.
-pub const OUTPUT_PREVIEW_BYTES: usize = 1024 * 1024;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ThemeChoice {
-    #[default]
-    System,
-    Light,
-    Dark,
-}
-
-impl ThemeChoice {
-    pub const ALL: [ThemeChoice; 3] = [Self::System, Self::Light, Self::Dark];
-
-    /// `None` lets iced follow the OS color scheme; iced falls back to a
-    /// readable default theme when the OS preference cannot be detected.
-    pub fn theme(self) -> Option<iced::Theme> {
-        match self {
-            Self::System => None,
-            Self::Light => Some(iced::Theme::Light),
-            Self::Dark => Some(iced::Theme::Dark),
-        }
-    }
-}
-
-impl std::fmt::Display for ThemeChoice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::System => "System theme",
-            Self::Light => "Light",
-            Self::Dark => "Dark",
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StatusLevel {
-    Info,
-    Success,
-    Error,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Status {
-    pub level: StatusLevel,
-    pub text: String,
-}
-
-/// A file read from disk, ready to become the input.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Loaded {
-    pub path: PathBuf,
-    pub text: Arc<String>,
-}
-
-/// A pending yes/no question.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Confirm {
-    DiscardForOpen,
-    DiscardForNew,
-    DiscardForClose(window::Id),
-    Overwrite(PathBuf),
-    /// Toolbar Paste would replace an input that has unsaved edits.
-    ReplaceWithPaste(Arc<String>),
-}
-
-impl Confirm {
-    pub fn prompt(&self) -> (String, &'static str) {
-        match self {
-            Self::DiscardForOpen => (
-                "The input has unsaved edits. Discard them and open another file?".into(),
-                "Discard and open",
-            ),
-            Self::DiscardForNew => (
-                "The input has unsaved edits. Discard them?".into(),
-                "Discard",
-            ),
-            Self::DiscardForClose(_) => (
-                "The input has unsaved edits. Quit and discard them?".into(),
-                "Quit without saving",
-            ),
-            Self::Overwrite(p) => (
-                format!("'{}' already exists. Replace it?", p.display()),
-                "Replace",
-            ),
-            Self::ReplaceWithPaste(text) => (
-                format!(
-                    "The input has unsaved edits. Replace the whole input with the clipboard text ({})?",
-                    human_bytes(text.len() as u64)
-                ),
-                "Replace input",
-            ),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Running {
-    pub id: u64,
-    pub op: Operation,
-    /// Input revision the job was started from.
-    pub revision: u64,
-    pub started: Instant,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Output {
-    pub full: Arc<String>,
-    pub label: String,
-    pub extension: &'static str,
-    /// Input revision this output was produced from.
-    pub revision: u64,
-    pub truncated: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LargeInput {
-    pub text: Arc<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Message {
-    InputAction(Action),
-    OutputAction(Action),
-    Run(Operation),
-    JobFinished {
-        id: u64,
-        result: Result<Arc<CommandOutput>, DomainError>,
-    },
-    Cancel,
-    IndentSelected(IndentStyle),
-    SortKeysToggled(bool),
-    TargetSelected(OutputFormat),
-    CsvFormulaSelected(CsvFormulaPolicy),
-    ThemeSelected(ThemeChoice),
-    OpenRequested,
-    OpenPicked(Option<PathBuf>),
-    FileLoaded(Result<Loaded, DomainError>),
-    SaveRequested,
-    SavePicked(Option<PathBuf>),
-    Saved {
-        path: PathBuf,
-        result: Result<(), DomainError>,
-    },
-    CopyOutput,
-    PasteRequested,
-    Pasted(Option<String>),
-    NewRequested,
-    CloseRequested(window::Id),
-    ConfirmAccepted,
-    ConfirmDismissed,
-    KeyPressed(iced::keyboard::Key, iced::keyboard::Modifiers),
-    Escape,
-    Enter,
-    DismissStatus,
-}
-
-/// A side effect requested by `update`, executed by `main.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Effect {
-    None,
-    Process {
-        id: u64,
-        op: Operation,
-        settings: Settings,
-        input: String,
-    },
-    OpenDialog,
-    ReadFile(PathBuf),
-    SaveDialog {
-        suggested_name: String,
-    },
-    WriteFile {
-        path: PathBuf,
-        contents: Arc<String>,
-        overwrite: bool,
-    },
-    CopyToClipboard(Arc<String>),
-    ReadClipboard,
-    CloseWindow(window::Id),
-}
 
 pub struct App {
     pub ctx: AppContext,

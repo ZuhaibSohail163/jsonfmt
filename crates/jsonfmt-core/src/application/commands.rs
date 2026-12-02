@@ -1,46 +1,59 @@
 //! Commands: one struct per user intent (Task 1010). Each command carries all
-//! the data its handler needs; policy (limits, adapters) lives in `AppContext`.
+//! the data its use case needs; policy (limits, adapters) lives in `AppContext`.
 
-use super::entities::{ConvertOptions, FormatOptions, OutputFormat, ValidationReport};
+use crate::domain::{ConvertOptions, FormatOptions, OutputFormat, ValidationReport};
 
 /// Pretty-print JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormatJson {
+    /// JSON text to format (a leading UTF-8 BOM is ignored).
     pub input: String,
+    /// Indentation and key order.
     pub options: FormatOptions,
 }
 
 /// Remove all insignificant whitespace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MinifyJson {
+    /// JSON text to minify.
     pub input: String,
+    /// Sort object keys recursively instead of keeping input order.
     pub sort_keys: bool,
 }
 
 /// Check that input is a single valid JSON value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidateJson {
+    /// JSON text to validate.
     pub input: String,
 }
 
 /// Convert JSON into another format.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConvertJson {
+    /// JSON text to convert.
     pub input: String,
+    /// Output format.
     pub target: OutputFormat,
+    /// Indentation, key order and CSV formula policy.
     pub options: ConvertOptions,
 }
 
 /// Any command, for dispatch through `AppContext::dispatch`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// Pretty-print; output is [`CommandOutput::Text`].
     Format(FormatJson),
+    /// Minify; output is [`CommandOutput::Text`].
     Minify(MinifyJson),
+    /// Validate; output is [`CommandOutput::Valid`].
     Validate(ValidateJson),
+    /// Convert; output is [`CommandOutput::Text`].
     Convert(ConvertJson),
 }
 
 impl Command {
+    /// The JSON text this command operates on.
     pub fn input(&self) -> &str {
         match self {
             Self::Format(c) => &c.input,
@@ -93,6 +106,7 @@ pub enum CommandOutput {
 }
 
 impl CommandOutput {
+    /// The produced text, or `None` for a validation result.
     pub fn text(&self) -> Option<&str> {
         match self {
             Self::Text(t) => Some(t),
@@ -100,10 +114,51 @@ impl CommandOutput {
         }
     }
 
+    /// Like [`CommandOutput::text`], taking ownership.
     pub fn into_text(self) -> Option<String> {
         match self {
             Self::Text(t) => Some(t),
             Self::Valid(_) => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::ValueKind;
+
+    #[test]
+    fn command_contracts() {
+        let c: Command = FormatJson {
+            input: "{}".into(),
+            options: FormatOptions::default(),
+        }
+        .into();
+        assert_eq!(c.input(), "{}");
+        assert_eq!(c.name(), "format");
+        let c: Command = MinifyJson {
+            input: "[]".into(),
+            sort_keys: true,
+        }
+        .into();
+        assert_eq!(c.name(), "minify");
+        let c: Command = ValidateJson { input: "1".into() }.into();
+        assert_eq!(c.name(), "validate");
+        let c: Command = ConvertJson {
+            input: "[]".into(),
+            target: OutputFormat::Csv,
+            options: ConvertOptions::default(),
+        }
+        .into();
+        assert_eq!(c.name(), "convert");
+        assert_eq!(CommandOutput::Text("x".into()).text(), Some("x"));
+        assert_eq!(
+            CommandOutput::Valid(ValidationReport {
+                kind: ValueKind::Null
+            })
+            .text(),
+            None
+        );
     }
 }

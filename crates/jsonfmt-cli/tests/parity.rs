@@ -112,7 +112,7 @@ fn cli_output_equals_core_output_for_all_fixtures() {
             let path = entry.unwrap().path();
             let bytes = std::fs::read(&path).unwrap();
             for (args, build) in cases() {
-                let core = jsonfmt_core::adapters::fs::decode_input(bytes.clone())
+                let core = jsonfmt_core::infrastructure::fs::decode_input(bytes.clone())
                     .and_then(|text| ctx.dispatch(build(text)));
                 let out = Command::new(env!("CARGO_BIN_EXE_jsonfmt"))
                     .args(&args)

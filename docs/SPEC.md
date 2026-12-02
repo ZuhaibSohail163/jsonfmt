@@ -169,6 +169,7 @@ Every row value must be a string, number, boolean or `null`.
 | Quoting | RFC 4180: fields containing `,` `"` CR or LF are quoted, `"` doubled |
 | Record separator | CRLF (RFC 4180), including after the last record |
 | `[]` or objects with no keys | empty output |
+| Single column, empty cell (missing, `null` or `""`) | written as `""` so the line is never blank, because many CSV readers skip blank lines and would lose the row. With two or more columns, empty cells stay empty. Since v0.2.0 prep (Phase 3). |
 
 **Rejected (exit 4):** top-level primitives (`$`), non-object rows (`$[1]`), and nested
 arrays/objects in a cell (`$[0].address`). There is no implicit flattening.

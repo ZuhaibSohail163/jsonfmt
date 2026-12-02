@@ -18,10 +18,12 @@ use std::fmt;
 
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 
-use crate::domain::{DomainError, JsonDocument, JsonValue, Limits};
-use crate::ports::JsonParser;
+use crate::application::ports::JsonParser;
+use crate::domain::{DomainError, JsonDocument, JsonValue, Limits, is_json_blank};
 
 #[derive(Debug, Clone, Copy, Default)]
+/// [`JsonParser`] backed by serde_json, with depth, size and duplicate-key
+/// checks. Production code gets it via `AppContext::new()`.
 pub struct SerdeJsonParser;
 
 impl JsonParser for SerdeJsonParser {
@@ -29,7 +31,7 @@ impl JsonParser for SerdeJsonParser {
         // RFC 8259 §8.1: parsers MAY ignore a leading byte order mark.
         let input = input.strip_prefix('\u{FEFF}').unwrap_or(input);
         limits.check_size(input.len() as u64)?;
-        if is_blank(input) {
+        if is_json_blank(input) {
             return Err(DomainError::EmptyInput);
         }
         check_depth(input, limits.max_depth)?;
@@ -38,14 +40,6 @@ impl JsonParser for SerdeJsonParser {
         check_duplicate_keys(input)?;
         Ok(JsonDocument::new(value))
     }
-}
-
-/// True when `input` contains only the four JSON whitespace characters.
-/// Other Unicode whitespace (e.g. U+00A0) is a syntax error, not "empty".
-pub fn is_blank(input: &str) -> bool {
-    input
-        .bytes()
-        .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
 }
 
 fn check_depth(input: &str, max_depth: usize) -> Result<(), DomainError> {

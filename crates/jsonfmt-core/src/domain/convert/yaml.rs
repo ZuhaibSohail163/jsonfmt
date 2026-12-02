@@ -10,24 +10,15 @@
 //! * numbers keep their exact JSON text (valid YAML 1.2 core schema numbers);
 //! * indentation uses spaces only (`tab` maps to two spaces).
 
-use super::serializer::entries;
-use crate::domain::{ConvertOptions, DomainError, JsonValue, OutputFormat};
-use crate::ports::FormatConverter;
+use crate::domain::serialize::entries;
+use crate::domain::{ConvertOptions, DomainError, JsonValue};
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct YamlConverter;
-
-impl FormatConverter for YamlConverter {
-    fn target(&self) -> OutputFormat {
-        OutputFormat::Yaml
-    }
-
-    fn convert(&self, value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError> {
-        let mut out = String::new();
-        let width = options.indent.space_width();
-        write_node(&mut out, value, 0, width, options.sort_keys);
-        Ok(out)
-    }
+/// Converts `value` to YAML (rules in the module docs).
+pub(crate) fn to_yaml(value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError> {
+    let mut out = String::new();
+    let width = options.indent.space_width();
+    write_node(&mut out, value, 0, width, options.sort_keys);
+    Ok(out)
 }
 
 fn spaces(out: &mut String, n: usize) {
@@ -128,9 +119,7 @@ mod tests {
 
     fn conv(s: &str) -> String {
         let v: JsonValue = serde_json::from_str(s).unwrap();
-        YamlConverter
-            .convert(&v, &ConvertOptions::default())
-            .unwrap()
+        to_yaml(&v, &ConvertOptions::default()).unwrap()
     }
 
     #[test]
@@ -167,17 +156,11 @@ mod tests {
             indent: IndentStyle::Spaces(4),
             ..Default::default()
         };
-        assert_eq!(
-            YamlConverter.convert(&v, &four).unwrap(),
-            "\"a\":\n    \"b\": 1"
-        );
+        assert_eq!(to_yaml(&v, &four).unwrap(), "\"a\":\n    \"b\": 1");
         let tab = ConvertOptions {
             indent: IndentStyle::Tab,
             ..Default::default()
         };
-        assert_eq!(
-            YamlConverter.convert(&v, &tab).unwrap(),
-            "\"a\":\n  \"b\": 1"
-        );
+        assert_eq!(to_yaml(&v, &tab).unwrap(), "\"a\":\n  \"b\": 1");
     }
 }

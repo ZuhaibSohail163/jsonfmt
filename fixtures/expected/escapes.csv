@@ -1,0 +1,5 @@
+quote,backslash,slash,newline,crlf,tab,latin,emoji_pair,line_sep,key,mixed
+"Ultrabook 14""",C:\Users\data,a/b,"line1
+line2","a
+b",col1	col2,café,😀,x y,escaped key,"""\/
+	"

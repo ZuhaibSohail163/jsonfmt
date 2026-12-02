@@ -8,26 +8,25 @@
 //! * strings are re-escaped minimally (`"`, `\`, control characters); other
 //!   characters, including non-ASCII, are written literally. `é` in the
 //!   input therefore becomes `é`: the same JSON string, different bytes.
+//!
+//! These are pure functions; `infrastructure::adapters::JsonWriter` exposes
+//! them through the `JsonSerializer` port.
 
-use crate::domain::{FormatOptions, JsonValue};
-use crate::ports::JsonSerializer;
+use super::entities::{FormatOptions, JsonValue};
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct JsonWriter;
+/// Pretty-prints `value` with the given indentation and key order.
+pub(crate) fn to_pretty(value: &JsonValue, options: &FormatOptions) -> String {
+    let mut out = String::new();
+    let unit = options.indent.unit();
+    write_value(&mut out, value, Some(&unit), 0, options.sort_keys);
+    out
+}
 
-impl JsonSerializer for JsonWriter {
-    fn pretty(&self, value: &JsonValue, options: &FormatOptions) -> String {
-        let mut out = String::new();
-        let unit = options.indent.unit();
-        write_value(&mut out, value, Some(&unit), 0, options.sort_keys);
-        out
-    }
-
-    fn compact(&self, value: &JsonValue, sort_keys: bool) -> String {
-        let mut out = String::new();
-        write_value(&mut out, value, None, 0, sort_keys);
-        out
-    }
+/// Serializes `value` without insignificant whitespace.
+pub(crate) fn to_compact(value: &JsonValue, sort_keys: bool) -> String {
+    let mut out = String::new();
+    write_value(&mut out, value, None, 0, sort_keys);
+    out
 }
 
 /// Object entries in output order.
@@ -139,7 +138,7 @@ mod tests {
     }
 
     fn pretty(s: &str, indent: IndentStyle, sort_keys: bool) -> String {
-        JsonWriter.pretty(&v(s), &FormatOptions { indent, sort_keys })
+        to_pretty(&v(s), &FormatOptions { indent, sort_keys })
     }
 
     #[test]
@@ -159,14 +158,14 @@ mod tests {
     #[test]
     fn recursive_sort_and_order_preservation() {
         let input = r#"{"z":1,"a":{"y":1,"b":2},"m":[{"d":1,"c":2}]}"#;
-        assert_eq!(JsonWriter.compact(&v(input), false), input);
+        assert_eq!(to_compact(&v(input), false), input);
         assert_eq!(
-            JsonWriter.compact(&v(input), true),
+            to_compact(&v(input), true),
             r#"{"a":{"b":2,"y":1},"m":[{"c":2,"d":1}],"z":1}"#
         );
         // Code point order: uppercase before lowercase, ASCII before non-ASCII.
         assert_eq!(
-            JsonWriter.compact(&v(r#"{"é":1,"b":2,"B":3,"10":4,"9":5}"#), true),
+            to_compact(&v(r#"{"é":1,"b":2,"B":3,"10":4,"9":5}"#), true),
             r#"{"10":4,"9":5,"B":3,"b":2,"é":1}"#
         );
     }
@@ -175,7 +174,7 @@ mod tests {
     fn top_level_primitives() {
         for s in ["1", "\"x\"", "true", "null", "[]", "{}"] {
             assert_eq!(pretty(s, IndentStyle::default(), false), s);
-            assert_eq!(JsonWriter.compact(&v(s), false), s);
+            assert_eq!(to_compact(&v(s), false), s);
         }
     }
 
@@ -183,7 +182,7 @@ mod tests {
     fn string_escaping() {
         let input = r#""q\"b\\s\/n\nt\tc\u0001eé 😀""#;
         assert_eq!(
-            JsonWriter.compact(&v(input), false),
+            to_compact(&v(input), false),
             "\"q\\\"b\\\\s/n\\nt\\tc\\u0001eé 😀\""
         );
     }
@@ -193,7 +192,7 @@ mod tests {
         let input = "[1.0,1e5,1E-05,-0,123456789012345678901234567890,0.30000000000000004]";
         // Digits are kept exactly; only the exponent marker is normalized.
         assert_eq!(
-            JsonWriter.compact(&v(input), false),
+            to_compact(&v(input), false),
             "[1.0,1e+5,1e-05,-0,123456789012345678901234567890,0.30000000000000004]"
         );
     }

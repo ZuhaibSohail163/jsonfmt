@@ -1,17 +1,16 @@
-//! `AppContext`: the composition root and dispatcher shared by the GUI and
-//! the CLI (Task 1019). It builds the real adapters once and routes each
-//! command to its handler, so both front ends go through one code path.
+//! `AppContext`: the dispatcher shared by the GUI and the CLI (Task 1019).
+//! It holds the ports and limits and routes each command to its use case, so
+//! both front ends go through one code path. The production wiring
+//! (`AppContext::new`) lives in the crate's composition root, `composition.rs`,
+//! which keeps this layer free of infrastructure imports.
 
 use std::fmt;
 use std::sync::Arc;
 
-use super::handlers;
-use crate::adapters::{CsvConverter, JsonWriter, SerdeJsonParser, XmlConverter, YamlConverter};
-use crate::domain::{
-    Command, CommandOutput, ConvertJson, DomainError, FormatJson, Limits, MinifyJson, OutputFormat,
-    ValidateJson, ValidationReport,
-};
-use crate::ports::{FormatConverter, JsonParser, JsonSerializer};
+use super::commands::{Command, CommandOutput, ConvertJson, FormatJson, MinifyJson, ValidateJson};
+use super::ports::{FormatConverter, JsonParser, JsonSerializer};
+use super::use_cases as handlers;
+use crate::domain::{DomainError, Limits, OutputFormat, ValidationReport};
 
 struct Inner {
     parser: Box<dyn JsonParser>,
@@ -36,32 +35,9 @@ impl fmt::Debug for AppContext {
     }
 }
 
-impl Default for AppContext {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl AppContext {
-    /// Real adapters and default limits. Both front ends use exactly this.
-    pub fn new() -> Self {
-        Self::with_limits(Limits::default())
-    }
-
-    pub fn with_limits(limits: Limits) -> Self {
-        Self::from_parts(
-            Box::new(SerdeJsonParser),
-            Box::new(JsonWriter),
-            vec![
-                Box::new(XmlConverter),
-                Box::new(CsvConverter),
-                Box::new(YamlConverter),
-            ],
-            limits,
-        )
-    }
-
-    /// Custom wiring, mainly for tests with fake ports.
+    /// Custom wiring from explicit ports, for tests with fakes or for
+    /// alternative adapters. Production code uses `AppContext::new()`.
     pub fn from_parts(
         parser: Box<dyn JsonParser>,
         serializer: Box<dyn JsonSerializer>,
@@ -78,6 +54,7 @@ impl AppContext {
         }
     }
 
+    /// The resource limits every command is checked against.
     pub fn limits(&self) -> &Limits {
         &self.inner.limits
     }
@@ -92,6 +69,11 @@ impl AppContext {
         targets
     }
 
+    /// Runs any command. This is the single entry point both front ends use.
+    ///
+    /// # Errors
+    ///
+    /// Every failure is a [`DomainError`]; nothing panics on user input.
     pub fn dispatch(&self, command: Command) -> Result<CommandOutput, DomainError> {
         match command {
             Command::Format(c) => self.format(&c).map(CommandOutput::Text),
@@ -101,21 +83,43 @@ impl AppContext {
         }
     }
 
+    /// Pretty-prints `cmd.input`.
+    ///
+    /// # Errors
+    ///
+    /// Empty, oversized, too deeply nested or invalid input (including duplicate keys).
     pub fn format(&self, cmd: &FormatJson) -> Result<String, DomainError> {
         let i = &self.inner;
         handlers::handle_format_json(cmd, i.parser.as_ref(), i.serializer.as_ref(), &i.limits)
     }
 
+    /// Removes all insignificant whitespace from `cmd.input`.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`AppContext::format`].
     pub fn minify(&self, cmd: &MinifyJson) -> Result<String, DomainError> {
         let i = &self.inner;
         handlers::handle_minify_json(cmd, i.parser.as_ref(), i.serializer.as_ref(), &i.limits)
     }
 
+    /// Checks that `cmd.input` is exactly one valid JSON value.
+    ///
+    /// # Errors
+    ///
+    /// The first problem found, with line and column where available.
     pub fn validate(&self, cmd: &ValidateJson) -> Result<ValidationReport, DomainError> {
         let i = &self.inner;
         handlers::handle_validate_json(cmd, i.parser.as_ref(), &i.limits)
     }
 
+    /// Converts `cmd.input` to `cmd.target` (docs/SPEC.md §4).
+    ///
+    /// # Errors
+    ///
+    /// Input errors as for [`AppContext::format`], plus
+    /// [`DomainError::UnsupportedConversion`] for values the target cannot hold and
+    /// [`DomainError::UnsupportedFormat`] for targets without a registered converter.
     pub fn convert(&self, cmd: &ConvertJson) -> Result<String, DomainError> {
         let i = &self.inner;
         handlers::handle_convert_json(cmd, i.parser.as_ref(), &i.converters, &i.limits)

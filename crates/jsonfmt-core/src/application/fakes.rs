@@ -1,12 +1,12 @@
 //! Test doubles for the ports (Task 1020). They return canned results and
-//! record every call so tests can assert on what the handlers did.
+//! record every call so tests can assert on what the use cases did.
 
 use std::sync::{Arc, Mutex};
 
+use crate::application::ports::{FormatConverter, JsonParser, JsonSerializer};
 use crate::domain::{
     ConvertOptions, DomainError, FormatOptions, JsonDocument, JsonValue, Limits, OutputFormat,
 };
-use crate::ports::{FormatConverter, JsonParser, JsonSerializer};
 
 #[derive(Debug)]
 pub struct FakeJsonParser {

@@ -12,7 +12,7 @@ pub fn fixtures_dir() -> PathBuf {
 
 pub fn read_fixture(rel: &str) -> String {
     let bytes = std::fs::read(fixtures_dir().join(rel)).unwrap();
-    jsonfmt_core::adapters::fs::decode_input(bytes).unwrap()
+    jsonfmt_core::infrastructure::fs::decode_input(bytes).unwrap()
 }
 
 pub fn valid_fixture_names() -> Vec<String> {

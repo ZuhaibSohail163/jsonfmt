@@ -1,19 +1,11 @@
-//! Command handlers. Every handler follows the same checklist:
+//! Use cases, one per command. Every use case follows the same checklist:
 //! validate the input, parse through the parser port, execute through the
 //! serializer/converter ports, return a typed result. Handlers never panic
 //! on user input.
 
-use crate::domain::{
-    ConvertJson, DomainError, FormatJson, JsonDocument, Limits, MinifyJson, ValidateJson,
-    ValidationReport,
-};
-use crate::ports::{FormatConverter, JsonParser, JsonSerializer};
-
-fn is_json_blank(input: &str) -> bool {
-    input
-        .bytes()
-        .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
-}
+use super::commands::{ConvertJson, FormatJson, MinifyJson, ValidateJson};
+use super::ports::{FormatConverter, JsonParser, JsonSerializer};
+use crate::domain::{DomainError, JsonDocument, Limits, ValidationReport, is_json_blank};
 
 fn parse_checked(
     input: &str,
@@ -29,7 +21,7 @@ fn parse_checked(
 }
 
 /// Task 1015: validate, parse, serialize pretty.
-pub fn handle_format_json(
+pub(crate) fn handle_format_json(
     cmd: &FormatJson,
     parser: &dyn JsonParser,
     serializer: &dyn JsonSerializer,
@@ -40,7 +32,7 @@ pub fn handle_format_json(
 }
 
 /// Task 1016: validate, parse, serialize compact.
-pub fn handle_minify_json(
+pub(crate) fn handle_minify_json(
     cmd: &MinifyJson,
     parser: &dyn JsonParser,
     serializer: &dyn JsonSerializer,
@@ -51,7 +43,7 @@ pub fn handle_minify_json(
 }
 
 /// Task 1017: succeeds for every valid top-level JSON value.
-pub fn handle_validate_json(
+pub(crate) fn handle_validate_json(
     cmd: &ValidateJson,
     parser: &dyn JsonParser,
     limits: &Limits,
@@ -61,7 +53,7 @@ pub fn handle_validate_json(
 }
 
 /// Task 1018: picks the converter registered for `cmd.target`.
-pub fn handle_convert_json(
+pub(crate) fn handle_convert_json(
     cmd: &ConvertJson,
     parser: &dyn JsonParser,
     converters: &[Box<dyn FormatConverter>],
@@ -80,8 +72,8 @@ pub fn handle_convert_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::fakes::{FakeConverter, FakeJsonParser, FakeSerializer};
     use crate::domain::{ConvertOptions, FormatOptions, JsonValue, OutputFormat, ValueKind};
-    use crate::service_layer::fakes::{FakeConverter, FakeJsonParser, FakeSerializer};
 
     fn doc(s: &str) -> JsonDocument {
         JsonDocument::new(serde_json::from_str::<JsonValue>(s).unwrap())

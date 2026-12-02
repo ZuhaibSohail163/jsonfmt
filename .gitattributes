@@ -39,7 +39,8 @@
 
 # Test fixtures are compared byte-for-byte (they include UTF-16, invalid UTF-8,
 # CRLF and no-final-newline cases on purpose). Never normalize them.
-fixtures/** -text
+# `-whitespace`: their trailing CRs and spaces are test data, not errors for `git diff --check`.
+fixtures/** -text -whitespace
 
 # Binary files: no line-ending conversion, no textual diff.
 *.png      binary
