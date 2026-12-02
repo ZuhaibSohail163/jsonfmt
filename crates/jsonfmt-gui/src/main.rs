@@ -13,8 +13,10 @@
 
 mod app;
 mod effects;
+mod highlight;
 mod launch;
 mod shortcuts;
+mod tree;
 mod view;
 mod worker;
 

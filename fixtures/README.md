@@ -8,9 +8,9 @@ marks `fixtures/**` as `-text`, so Git never converts line endings or encodings.
 
 | Directory | Used by | Contract |
 |---|---|---|
-| `valid/` | `jsonfmt-core/tests/engine.rs` (goldens, round trips, XML/YAML checks), `jsonfmt-cli/tests/parity.rs`, `jsonfmt-gui/src/worker.rs` | must validate; each file gets golden outputs in `expected/` |
+| `valid/` | `jsonfmt-core/tests/engine.rs` (goldens, round trips, XML/YAML checks), `jsonfmt-core/tests/generation.rs` (schema validation, TypeScript compile), `jsonfmt-cli/tests/parity.rs`, `jsonfmt-gui/src/worker.rs` | must validate; each file gets golden outputs in `expected/` |
 | `invalid/` | `engine.rs::every_invalid_fixture_fails_with_a_typed_error`, `cli.rs::every_invalid_fixture_exits_one`, `parity.rs` | must be rejected with category *invalid input* (CLI exit 1) |
-| `expected/` | golden outputs `<name>.{pretty.json,sorted4.json,min.json,xml,yaml,csv}` | regenerate only for intended changes: `UPDATE_GOLDEN=1 cargo test -p jsonfmt-core --test engine golden`, then review `git diff` |
+| `expected/` | golden outputs `<name>.{pretty.json,sorted4.json,min.json,xml,yaml,csv,ts,schema.json}` (`.ts`/`.schema.json`: TypeScript and JSON Schema generation, v0.2.0) | regenerate only for intended changes: `UPDATE_GOLDEN=1 cargo test -p jsonfmt-core --test engine golden`, then review `git diff` |
 | `regression/` | named tests for specific reported bugs | never edited; one file per incident |
 
 Adding a file to `valid/` or `invalid/` automatically adds it to every test above. A new `valid/`

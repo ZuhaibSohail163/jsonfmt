@@ -10,7 +10,8 @@ use std::process::Command;
 
 use jsonfmt_core::{
     AppContext, Command as CoreCommand, ConvertJson, ConvertOptions, CsvFormulaPolicy, FormatJson,
-    FormatOptions, IndentStyle, MinifyJson, OutputFormat, with_trailing_newline,
+    FormatOptions, IndentStyle, JsonPathQuery, MinifyJson, OutputFormat, QueryJson, QueryOptions,
+    with_trailing_newline,
 };
 
 fn fixtures() -> PathBuf {
@@ -100,6 +101,27 @@ fn cases() -> Vec<(Vec<String>, Builder)> {
             })
         }),
     ));
+    // JSONPath queries (Task 1059): values and normalized paths.
+    for (query, paths) in [("$..*", false), ("$..[0]", true), ("$[*]", true)] {
+        let mut args = vec!["query".to_string()];
+        if paths {
+            args.push("--paths".into());
+        }
+        args.push(query.into());
+        v.push((
+            args,
+            Box::new(move |input| {
+                CoreCommand::Query(QueryJson {
+                    input,
+                    query: JsonPathQuery::parse(query).unwrap(),
+                    options: QueryOptions {
+                        with_paths: paths,
+                        ..Default::default()
+                    },
+                })
+            }),
+        ));
+    }
     v
 }
 

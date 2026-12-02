@@ -3,11 +3,16 @@
 //! serializer/converter ports, return a typed result. Handlers never panic
 //! on user input.
 
-use super::commands::{ConvertJson, FormatJson, MinifyJson, ValidateJson};
+use super::commands::{ConvertJson, FormatJson, MinifyJson, QueryJson, ValidateJson};
 use super::ports::{FormatConverter, JsonParser, JsonSerializer};
-use crate::domain::{DomainError, JsonDocument, Limits, ValidationReport, is_json_blank};
+use crate::domain::diff::{diff_values, render as render_diff};
+use crate::domain::query::run_query;
+use crate::domain::{
+    DiffOptions, DiffReport, DomainError, JsonDocument, Limits, QueryReport, ValidationReport,
+    is_json_blank,
+};
 
-fn parse_checked(
+pub(crate) fn parse_checked(
     input: &str,
     parser: &dyn JsonParser,
     limits: &Limits,
@@ -67,6 +72,34 @@ pub(crate) fn handle_convert_json(
         })?;
     let doc = parse_checked(&cmd.input, parser, limits)?;
     converter.convert(doc.value(), &cmd.options)
+}
+
+/// Task 1060: structural comparison of two parsed documents, rendered.
+pub(crate) fn handle_compare(
+    left: &JsonDocument,
+    right: &JsonDocument,
+    options: &DiffOptions,
+) -> DiffReport {
+    render_diff(&diff_values(left.value(), right.value()), options)
+}
+
+/// A query can select the same data repeatedly (`$..*`), so its rendered
+/// result is bounded separately from the input: four times the input limit.
+pub(crate) const QUERY_OUTPUT_FACTOR: u64 = 4;
+
+/// Task 1059: parse, evaluate the (already validated) JSONPath query, render.
+pub(crate) fn handle_query_json(
+    cmd: &QueryJson,
+    parser: &dyn JsonParser,
+    limits: &Limits,
+) -> Result<QueryReport, DomainError> {
+    let doc = parse_checked(&cmd.input, parser, limits)?;
+    run_query(
+        &cmd.query,
+        doc.value(),
+        &cmd.options,
+        limits.max_input_bytes.saturating_mul(QUERY_OUTPUT_FACTOR),
+    )
 }
 
 #[cfg(test)]
@@ -301,5 +334,44 @@ mod tests {
         let bad_parser = FakeJsonParser::returning(Err(parse_error()));
         assert_eq!(run("x", &bad_parser), Err(parse_error()));
         assert_eq!(run("", &ok_parser), Err(DomainError::EmptyInput));
+    }
+
+    // --- query ----------------------------------------------------------
+
+    fn query_cmd(input: &str, query: &str) -> QueryJson {
+        QueryJson {
+            input: input.into(),
+            query: crate::domain::JsonPathQuery::parse(query).unwrap(),
+            options: crate::domain::QueryOptions::default(),
+        }
+    }
+
+    #[test]
+    fn query_evaluates_the_parsed_document() {
+        let parser = FakeJsonParser::returning(Ok(doc(r#"{"a":[1,2]}"#)));
+        let report =
+            handle_query_json(&query_cmd("ignored", "$.a[*]"), &parser, &limits()).unwrap();
+        assert_eq!(report.matches, 2);
+        assert_eq!(report.text, "[\n  1,\n  2\n]");
+        assert_eq!(parser.calls(), vec!["ignored".to_string()]);
+    }
+
+    #[test]
+    fn query_propagates_input_errors_and_bounds_output() {
+        let bad = FakeJsonParser::returning(Err(parse_error()));
+        assert_eq!(
+            handle_query_json(&query_cmd("x", "$"), &bad, &limits()),
+            Err(parse_error())
+        );
+        let ok = FakeJsonParser::returning(Ok(doc("1")));
+        assert_eq!(
+            handle_query_json(&query_cmd(" ", "$"), &ok, &limits()),
+            Err(DomainError::EmptyInput)
+        );
+        // Output is limited to QUERY_OUTPUT_FACTOR × the input limit.
+        let big = FakeJsonParser::returning(Ok(doc(&format!("[\"{}\"]", "x".repeat(100)))));
+        let tiny = Limits::new(10, 10).unwrap();
+        let err = handle_query_json(&query_cmd("[1]", "$"), &big, &tiny).unwrap_err();
+        assert!(matches!(err, DomainError::QueryLimit { .. }), "{err}");
     }
 }

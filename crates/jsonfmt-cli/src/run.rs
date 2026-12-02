@@ -1,16 +1,17 @@
-//! Subcommand workflows (Tasks 1064, 1081, 1092): build a core command from
+//! Subcommand workflows (Tasks 1064, 1081, 1092; 1059 query, 1060 diff): build a core command from
 //! the parsed arguments, run it through the shared `AppContext`, and route the
 //! result. Input/output lives in `io`, error reporting in `failure`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use jsonfmt_core::infrastructure::fs::write_output_file;
 use jsonfmt_core::{
-    AppContext, Command, CommandOutput, ConvertJson, ConvertOptions, FormatJson, FormatOptions,
-    MinifyJson, OutputFormat, ValidateJson, with_trailing_newline,
+    AppContext, Command, ConvertJson, ConvertOptions, DiffFormat, DiffOptions, FormatJson,
+    FormatOptions, JsonPathQuery, MinifyJson, OutputFormat, QueryJson, QueryOptions, ValidateJson,
+    with_trailing_newline,
 };
 
-use crate::args::{Cli, CommandArgs, InputArg, OutputArgs};
+use crate::args::{Cli, CommandArgs, DiffArgs, InputArg, OutputArgs};
 use crate::failure::Failure;
 use crate::io::{Source, Streams, check_destination, read_source, write_stdout};
 
@@ -52,7 +53,39 @@ pub fn run(cli: Cli, ctx: &AppContext, streams: &mut Streams<'_>) -> u8 {
                 })
             })
         }
+        CommandArgs::Query(a) => {
+            // Parse the query first: a bad query is a usage error and costs no I/O.
+            let query = match JsonPathQuery::parse(&a.query) {
+                Ok(q) => q,
+                Err(error) => {
+                    let f = Failure::domain(None, error);
+                    f.report(streams.stderr);
+                    return f.exit_code();
+                }
+            };
+            let options = QueryOptions {
+                indent: a.indent,
+                sort_keys: a.sort_keys,
+                with_paths: a.paths,
+            };
+            transform(ctx, streams, &a.input, &a.output, |input| {
+                Command::Query(QueryJson {
+                    input,
+                    query,
+                    options,
+                })
+            })
+        }
         CommandArgs::Validate(a) => return validate(ctx, streams, &a.inputs, a.quiet),
+        CommandArgs::Diff(a) => {
+            return match diff(ctx, streams, &a) {
+                Ok(code) => code,
+                Err(f) => {
+                    f.report(streams.stderr);
+                    f.exit_code()
+                }
+            };
+        }
     };
     match result {
         Ok(()) => 0,
@@ -99,17 +132,69 @@ fn transform(
 
     let text = read_source(&source, streams, ctx.limits())?;
     let output_text = match ctx.dispatch(build(text)) {
-        Ok(CommandOutput::Text(t)) => t,
-        Ok(CommandOutput::Valid(_)) => String::new(),
+        Ok(output) => output.into_text().unwrap_or_default(),
         Err(error) => return Err(Failure::domain(Some(source.name()), error)),
     };
-    let bytes = with_trailing_newline(&output_text);
+    emit(streams, destination, output.force, &output_text)
+}
 
+/// Writes a result to the destination file (atomically) or to stdout, with
+/// exactly one trailing newline.
+fn emit(
+    streams: &mut Streams<'_>,
+    destination: Option<&Path>,
+    force: bool,
+    text: &str,
+) -> Result<(), Failure> {
+    let bytes = with_trailing_newline(text);
     match destination {
-        Some(dest) => write_output_file(dest, bytes.as_bytes(), output.force)
+        Some(dest) => write_output_file(dest, bytes.as_bytes(), force)
             .map_err(|error| Failure::domain(None, error)),
         None => write_stdout(streams.stdout, bytes.as_bytes()),
     }
+}
+
+/// Exit status of `diff` when the documents differ (not an error; docs/CLI.md §3).
+pub const DIFFERENCES_FOUND: u8 = 6;
+
+/// diff (Task 1060): read and parse both documents (errors name the file),
+/// compare, write the report. Exit 0 when equal, [`DIFFERENCES_FOUND`] otherwise.
+fn diff(ctx: &AppContext, streams: &mut Streams<'_>, a: &DiffArgs) -> Result<u8, Failure> {
+    let left = Source::from_arg(Some(&a.left));
+    let right = Source::from_arg(Some(&a.right));
+    if matches!(left, Source::Stdin { .. }) && matches!(right, Source::Stdin { .. }) {
+        return Err(Failure::Usage(
+            "standard input (\"-\") can only be given once".into(),
+        ));
+    }
+    if a.indent.is_some() && a.format == DiffFormat::Text {
+        return Err(Failure::Usage(
+            "--indent only applies to --format json-patch".into(),
+        ));
+    }
+    let destination = a.output.output.as_deref().filter(|p| p.as_os_str() != "-");
+    if let Some(dest) = destination {
+        check_destination(&left, dest, a.output.force)?;
+        check_destination(&right, dest, a.output.force)?;
+    }
+    let mut parse = |source: &Source| {
+        let text = read_source(source, streams, ctx.limits())?;
+        ctx.parse(&text)
+            .map_err(|error| Failure::domain(Some(source.name()), error))
+    };
+    let left_doc = parse(&left)?;
+    let right_doc = parse(&right)?;
+    let options = DiffOptions {
+        format: a.format,
+        indent: a.indent.unwrap_or_default(),
+    };
+    let report = ctx.compare(&left_doc, &right_doc, &options);
+    emit(streams, destination, a.output.force, &report.text)?;
+    Ok(if report.is_identical() {
+        0
+    } else {
+        DIFFERENCES_FOUND
+    })
 }
 
 /// Validates every input (batch, read-only). Exit status is that of the

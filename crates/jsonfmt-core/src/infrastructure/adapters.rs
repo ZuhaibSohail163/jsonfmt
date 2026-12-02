@@ -8,7 +8,8 @@
 
 use crate::application::ports::{FormatConverter, JsonSerializer};
 use crate::domain::{
-    ConvertOptions, DomainError, FormatOptions, JsonValue, OutputFormat, convert, serialize,
+    ConvertOptions, DomainError, FormatOptions, JsonValue, OutputFormat, convert, generate,
+    serialize,
 };
 
 /// [`JsonSerializer`] that writes pretty or compact JSON (docs/SPEC.md §2-3).
@@ -68,6 +69,36 @@ impl FormatConverter for YamlConverter {
     }
 }
 
+/// [`FormatConverter`] that generates TypeScript declarations from the
+/// document as a sample (docs/SPEC.md §4.5).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TypeScriptGenerator;
+
+impl FormatConverter for TypeScriptGenerator {
+    fn target(&self) -> OutputFormat {
+        OutputFormat::TypeScript
+    }
+
+    fn convert(&self, value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError> {
+        generate::to_typescript(value, options)
+    }
+}
+
+/// [`FormatConverter`] that generates a JSON Schema (draft 2020-12) from the
+/// document as a sample (docs/SPEC.md §4.6).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct JsonSchemaGenerator;
+
+impl FormatConverter for JsonSchemaGenerator {
+    fn target(&self) -> OutputFormat {
+        OutputFormat::JsonSchema
+    }
+
+    fn convert(&self, value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError> {
+        generate::to_json_schema(value, options)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +108,22 @@ mod tests {
         assert_eq!(XmlConverter.target(), OutputFormat::Xml);
         assert_eq!(CsvConverter.target(), OutputFormat::Csv);
         assert_eq!(YamlConverter.target(), OutputFormat::Yaml);
+        assert_eq!(TypeScriptGenerator.target(), OutputFormat::TypeScript);
+        assert_eq!(JsonSchemaGenerator.target(), OutputFormat::JsonSchema);
+    }
+
+    #[test]
+    fn generators_forward_to_the_domain_algorithms() {
+        let v: JsonValue = serde_json::from_str(r#"{"a":1}"#).unwrap();
+        let opts = ConvertOptions::default();
+        assert_eq!(
+            TypeScriptGenerator.convert(&v, &opts),
+            generate::to_typescript(&v, &opts)
+        );
+        assert_eq!(
+            JsonSchemaGenerator.convert(&v, &opts),
+            generate::to_json_schema(&v, &opts)
+        );
     }
 
     #[test]

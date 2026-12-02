@@ -1,14 +1,18 @@
-//! Widgets only: no JSON logic and no state changes (Tasks 1032-1034, 1038).
+//! Widgets only: no JSON logic and no state changes (Tasks 1032-1034, 1038;
+//! 1059-1062 query bar, compare, tree view, syntax highlighting).
 
 use iced::widget::text_editor::{Binding, KeyPress};
 use iced::widget::{
-    button, center, checkbox, column, container, opaque, pick_list, responsive, row, rule, space,
-    stack, text, text_editor, tooltip,
+    button, center, checkbox, column, container, opaque, pick_list, responsive, row, rule,
+    scrollable, space, stack, text, text_editor, text_input, tooltip,
 };
 use iced::{Alignment, Element, Font, Length, Size};
-use jsonfmt_core::{CsvFormulaPolicy, IndentStyle, OutputFormat, human_bytes};
+use jsonfmt_core::domain::TokenKind;
+use jsonfmt_core::{CsvFormulaPolicy, IndentStyle, OutputFormat, ValueKind, human_bytes};
 
-use crate::app::{App, Message, StatusLevel, ThemeChoice};
+use crate::app::{App, Message, RightPane, StatusLevel, ThemeChoice};
+use crate::highlight::{self, Highlight, Highlighter, Language};
+use crate::tree::{self, ROW_HEIGHT, Row, RowKind, TreeView};
 use crate::worker::Operation;
 
 /// Below this width the panes stack vertically instead of side by side.
@@ -81,8 +85,65 @@ fn action<'a>(
     with_tip(b, tip)
 }
 
+/// Tools row: JSONPath query (Task 1059; Enter in the box runs it), compare
+/// (Task 1060) and tree view (Task 1061).
+fn query_bar(app: &App) -> Element<'_, Message> {
+    let can_run = app.running.is_none() && !app.loading_file && !app.input_is_empty();
+    let enable_tip = |tip: &'static str| {
+        if app.input_is_empty() {
+            "Type, paste or open JSON to enable"
+        } else {
+            tip
+        }
+    };
+    row![
+        text("JSONPath").size(14),
+        text_input("$.items[*].name   (RFC 9535; Enter runs)", &app.query_text)
+            .on_input(Message::QueryChanged)
+            .on_submit(Message::RunQuery)
+            .font(Font::MONOSPACE)
+            .width(Length::Fill),
+        checkbox(app.query_paths)
+            .label("Show paths")
+            .on_toggle(Message::QueryPathsToggled),
+        action(
+            "Run query",
+            Message::RunQuery,
+            can_run,
+            enable_tip("Select values with the JSONPath query; results replace the output"),
+            button::primary
+        ),
+        rule::vertical(1),
+        action(
+            "Compare with file…",
+            Message::CompareFileRequested,
+            can_run,
+            enable_tip("Structural diff of the input against another JSON file"),
+            button::secondary
+        ),
+        action(
+            "Compare with clipboard",
+            Message::CompareClipboardRequested,
+            can_run,
+            enable_tip("Structural diff of the input against JSON on the clipboard"),
+            button::secondary
+        ),
+        action(
+            "Tree view",
+            Message::ShowTree,
+            can_run,
+            enable_tip("Show the input as an expandable tree (read-only)"),
+            button::secondary
+        ),
+    ]
+    .spacing(8)
+    .height(Length::Shrink)
+    .align_y(Alignment::Center)
+    .into()
+}
+
 pub fn view(app: &App) -> Element<'_, Message> {
-    let main = column![toolbar(app), status_bar(app), panes(app)]
+    let main = column![toolbar(app), query_bar(app), status_bar(app), panes(app)]
         .spacing(8)
         .padding(10);
     match &app.confirm {
@@ -382,12 +443,36 @@ fn input_pane(app: &App) -> iced::widget::Column<'_, Message> {
             .on_action(Message::InputAction)
             .key_binding(editor_binding(dialog_open))
             .font(Font::MONOSPACE)
-            .height(Length::Fill),
+            .height(Length::Fill)
+            .highlight_with::<Highlighter>(Language::Json, highlight::format),
     );
     input_col
 }
 
+/// "Text | Tree" switch for the right pane.
+fn pane_switch(app: &App) -> Element<'_, Message> {
+    let tab = |label: &'static str, pane: RightPane| {
+        let selected = app.right_pane == pane;
+        button(text(label).size(13))
+            .padding([2, 10])
+            .style(if selected {
+                button::primary
+            } else {
+                button::secondary
+            })
+            .on_press_maybe((!selected).then_some(Message::ShowPane(pane)))
+    };
+    row![tab("Text", RightPane::Output), tab("Tree", RightPane::Tree)]
+        .spacing(2)
+        .into()
+}
+
 fn output_pane(app: &App) -> iced::widget::Column<'_, Message> {
+    if app.right_pane == RightPane::Tree
+        && let Some(tree) = &app.tree
+    {
+        return tree_pane(app, tree);
+    }
     let dialog_open = app.confirm.is_some();
     let output_title = match &app.output {
         None => "Output".to_string(),
@@ -404,7 +489,12 @@ fn output_pane(app: &App) -> iced::widget::Column<'_, Message> {
             )
         }
     };
-    let mut output_col = column![text(output_title).size(14)].spacing(6);
+    let header = row![
+        text(output_title).size(14).width(Length::Fill),
+        pane_switch(app)
+    ]
+    .align_y(Alignment::Center);
+    let mut output_col = column![header].spacing(6);
     if app.output.as_ref().is_some_and(|o| o.truncated) {
         output_col = output_col.push(
             text("Preview only. Save or Copy uses the full output.")
@@ -412,22 +502,135 @@ fn output_pane(app: &App) -> iced::widget::Column<'_, Message> {
                 .style(text::warning),
         );
     }
+    let language = app.output.as_ref().map_or(Language::Plain, |o| o.language);
     output_col = output_col.push(
         text_editor(&app.output_view)
             .placeholder("Results appear here.")
             .on_action(Message::OutputAction)
             .key_binding(editor_binding(dialog_open))
             .font(Font::MONOSPACE)
-            .height(Length::Fill),
+            .height(Length::Fill)
+            .highlight_with::<Highlighter>(language, highlight::format),
     );
 
     output_col
 }
 
+/// The read-only tree of the input (Task 1061). Only rows inside the
+/// viewport are built; spacers stand in for the rest, so a tree with
+/// hundreds of thousands of visible rows still renders a few dozen widgets.
+fn tree_pane<'a>(app: &'a App, tree: &'a TreeView) -> iced::widget::Column<'a, Message> {
+    let stale = if app.tree_is_stale() {
+        " · out of date (input changed; press Tree view to refresh)"
+    } else {
+        ""
+    };
+    let header = row![
+        text(format!("Tree · {} rows{stale}", tree.rows().len()))
+            .size(14)
+            .width(Length::Fill),
+        button(text("Collapse all").size(13))
+            .padding([2, 10])
+            .style(button::secondary)
+            .on_press(Message::TreeCollapseAll),
+        pane_switch(app),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    let rows = tree.rows();
+    let range = tree.visible_range();
+    let above = range.start as f32 * ROW_HEIGHT;
+    let below = (rows.len() - range.end) as f32 * ROW_HEIGHT;
+    let mut body = column![space().height(above)].width(Length::Fill);
+    for row in &rows[range] {
+        body = body.push(tree_row(row));
+    }
+    body = body.push(space().height(below));
+    let list = scrollable(body)
+        .on_scroll(|v| Message::TreeScrolled {
+            offset: v.absolute_offset().y,
+            height: v.bounds().height,
+        })
+        .height(Length::Fill)
+        .width(Length::Fill);
+    column![
+        header,
+        container(list).style(container::bordered_box).padding(4)
+    ]
+    .spacing(6)
+}
+
+/// Colored text for a token class, readable in light and dark themes.
+fn colored<'a>(content: String, class: TokenKind) -> iced::widget::Text<'a> {
+    text(content)
+        .font(Font::MONOSPACE)
+        .size(14)
+        .style(move |theme: &iced::Theme| text::Style {
+            color: Some(highlight::color(
+                Highlight::Token(class),
+                theme.extended_palette().is_dark,
+            )),
+        })
+}
+
+fn tree_row(row: &Row) -> Element<'_, Message> {
+    let indent = space().width(row.depth as f32 * 18.0);
+    let content: Element<'_, Message> = match &row.row {
+        RowKind::More { remaining } => button(
+            text(format!(
+                "Show {} more ({remaining} not shown)",
+                remaining.min(&tree::CHUNK)
+            ))
+            .size(13),
+        )
+        .padding([0, 4])
+        .style(button::text)
+        .on_press(Message::TreeShowMore(row.id.clone()))
+        .into(),
+        RowKind::Node {
+            expandable,
+            expanded,
+        } => {
+            let toggle: Element<'_, Message> = if *expandable {
+                button(text(if *expanded { "▾" } else { "▸" }).font(Font::MONOSPACE))
+                    .padding([0, 4])
+                    .style(button::text)
+                    .on_press(Message::TreeToggle(row.id.clone()))
+                    .into()
+            } else {
+                space().width(22).into()
+            };
+            let value_class = match row.kind {
+                ValueKind::String => TokenKind::String,
+                ValueKind::Number => TokenKind::Number,
+                ValueKind::Boolean => TokenKind::Boolean,
+                ValueKind::Null => TokenKind::Null,
+                ValueKind::Object | ValueKind::Array => TokenKind::Punctuation,
+            };
+            row![
+                toggle,
+                colored(row.label.clone(), TokenKind::Key),
+                text(": ").font(Font::MONOSPACE).size(14),
+                colored(row.preview.clone(), value_class),
+                text(format!("  {}", row.kind))
+                    .size(12)
+                    .style(text::secondary),
+            ]
+            .align_y(Alignment::Center)
+            .into()
+        }
+    };
+    container(row![indent, content].align_y(Alignment::Center))
+        .height(ROW_HEIGHT)
+        .align_y(Alignment::Center)
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{App, Loaded, Message};
+    use crate::app::{App, Loaded, Message, RightPane, TaskError};
     use jsonfmt_core::AppContext;
     use std::sync::Arc;
 
@@ -436,6 +639,7 @@ mod tests {
     fn render_all(app: &App) {
         drop(view(app));
         drop(toolbar(app));
+        drop(query_bar(app));
         drop(status_bar(app));
         drop(input_pane(app));
         drop(output_pane(app));
@@ -452,7 +656,10 @@ mod tests {
                 input,
             } => {
                 let result = crate::worker::run(&app.ctx, op, settings, input).map(Arc::new);
-                app.update(Message::JobFinished { id, result });
+                app.update(Message::JobFinished {
+                    id,
+                    result: result.map_err(TaskError::from),
+                });
             }
             other => panic!("expected Process, got {other:?}"),
         }
@@ -522,6 +729,77 @@ mod tests {
         }
         // While a dialog is open the editor ignores it entirely.
         assert_eq!(editor_binding(true)(ctrl_v(None)), None);
+    }
+
+    /// Smoke test for the v0.2.0 states: query results, comparison output,
+    /// tree view (in both themes), and the pane switch.
+    #[test]
+    fn view_builds_query_comparison_and_tree_states() {
+        let mut app = App::new(AppContext::new());
+        let doc = format!(
+            "{{\"items\":[{}],\"meta\":{{\"n\":null}}}}",
+            (0..3000)
+                .map(|i| format!("{{\"id\":{i}}}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        app.update(Message::Pasted(Some(doc)));
+
+        app.update(Message::QueryChanged("$.items[0]".into()));
+        if let crate::app::Effect::Query {
+            id,
+            query,
+            options,
+            input,
+        } = app.update(Message::RunQuery)
+        {
+            let result = crate::worker::run_query(&app.ctx, query, options, input).map(Arc::new);
+            app.update(Message::JobFinished {
+                id,
+                result: result.map_err(TaskError::from),
+            });
+        }
+        render_all(&app); // JSON-highlighted query result
+
+        if let crate::app::Effect::Compare {
+            id,
+            left,
+            right,
+            right_name,
+        } = app.update(Message::CompareClipboard(Some("{\"items\":[]}".into())))
+        {
+            let result = crate::worker::compare(&app.ctx, &left, &right, &right_name).map(Arc::new);
+            app.update(Message::CompareFinished { id, result });
+        }
+        render_all(&app); // diff-highlighted comparison
+
+        if let crate::app::Effect::BuildTree { id, input } = app.update(Message::ShowTree) {
+            let result = crate::worker::parse(&app.ctx, &input).map(Arc::new);
+            app.update(Message::TreeBuilt {
+                id,
+                result: result.map_err(TaskError::from),
+            });
+        }
+        assert_eq!(app.right_pane, RightPane::Tree);
+        app.update(Message::TreeToggle(vec![0]));
+        let tree = app.tree.as_ref().unwrap();
+        assert!(tree.rows().len() > tree::CHUNK, "items expanded");
+        assert!(
+            tree.visible_range().len() < 100,
+            "only the viewport is built: {}",
+            tree.visible_range().len()
+        );
+        render_all(&app);
+        drop(tree_pane(&app, tree));
+        app.update(Message::ThemeSelected(crate::app::ThemeChoice::Dark));
+        render_all(&app);
+        app.update(Message::TreeScrolled {
+            offset: 400.0 * ROW_HEIGHT,
+            height: 600.0,
+        });
+        render_all(&app);
+        app.update(Message::ShowPane(RightPane::Output));
+        render_all(&app);
     }
 
     #[test]

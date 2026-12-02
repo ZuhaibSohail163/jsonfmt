@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use iced::window;
-use jsonfmt_core::human_bytes;
+use jsonfmt_core::{DomainError, human_bytes};
 
+use crate::highlight::Language;
 use crate::worker::Operation;
 
 /// Files larger than this open in read-only "large file" mode: the editor
@@ -111,10 +112,34 @@ impl Confirm {
     }
 }
 
+/// What a background job is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    /// Format, minify, validate or convert.
+    Transform(Operation),
+    /// JSONPath query (Task 1059).
+    Query,
+    /// Structural comparison with a second document (Task 1060).
+    Compare,
+    /// Parsing the input for the tree view (Task 1061).
+    Tree,
+}
+
+impl Activity {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Transform(op) => op.label(),
+            Self::Query => "Query",
+            Self::Compare => "Compare",
+            Self::Tree => "Tree view",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Running {
     pub id: u64,
-    pub op: Operation,
+    pub op: Activity,
     /// Input revision the job was started from.
     pub revision: u64,
     pub started: Instant,
@@ -125,6 +150,8 @@ pub struct Output {
     pub full: Arc<String>,
     pub label: String,
     pub extension: &'static str,
+    /// How the output pane highlights the text (Task 1062).
+    pub language: Language,
     /// Input revision this output was produced from.
     pub revision: u64,
     pub truncated: bool,
@@ -133,6 +160,62 @@ pub struct Output {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LargeInput {
     pub text: Arc<String>,
+}
+
+/// What the right-hand pane shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RightPane {
+    /// The output text of the last operation.
+    #[default]
+    Output,
+    /// The tree view of the input (Task 1061).
+    Tree,
+}
+
+/// Why a background task produced no result (ADR 0010, Task 1100). This is a
+/// presentation type: engine errors keep their `DomainError` (and category)
+/// unchanged, while a crashed worker thread, which only a bug can cause, is
+/// reported as what it is instead of being disguised as an I/O error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskError {
+    /// The engine rejected the input, or a file operation failed.
+    Domain(DomainError),
+    /// Like `Domain`, for one of several documents (comparisons): `name` is
+    /// "input", a file name or "clipboard text".
+    Document { name: String, error: DomainError },
+    /// The worker thread for this task stopped without a result.
+    Crashed(&'static str),
+}
+
+impl TaskError {
+    /// The engine error, if this is one (`None` for a crashed worker).
+    #[cfg(test)]
+    pub fn domain(&self) -> Option<&DomainError> {
+        match self {
+            Self::Domain(e) | Self::Document { error: e, .. } => Some(e),
+            Self::Crashed(_) => None,
+        }
+    }
+}
+
+impl From<DomainError> for TaskError {
+    fn from(error: DomainError) -> Self {
+        Self::Domain(error)
+    }
+}
+
+impl std::fmt::Display for TaskError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Domain(e) => write!(f, "{e}"),
+            Self::Document { name, error } => write!(f, "{name}: {error}"),
+            Self::Crashed(task) => write!(
+                f,
+                "internal error: the background {task} task stopped unexpectedly. \
+                 This is a bug; your input was not changed. Please try again."
+            ),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -169,6 +252,14 @@ mod tests {
             assert!(prompt.contains(prompt_part), "{prompt}");
             assert_eq!(accept, action);
         }
+    }
+
+    #[test]
+    fn activities_have_labels() {
+        assert_eq!(Activity::Transform(Operation::Minify).label(), "Minify");
+        assert_eq!(Activity::Query.label(), "Query");
+        assert_eq!(Activity::Compare.label(), "Compare");
+        assert_eq!(Activity::Tree.label(), "Tree view");
     }
 
     #[test]

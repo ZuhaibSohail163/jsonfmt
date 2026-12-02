@@ -96,6 +96,20 @@ pub enum DomainError {
         /// The existing destination.
         path: PathBuf,
     },
+    /// A JSONPath query is not valid RFC 9535 syntax (or uses an unsupported
+    /// function).
+    InvalidQuery {
+        /// 1-based character position of the problem in the query.
+        position: usize,
+        /// What is wrong.
+        message: String,
+    },
+    /// A query was stopped because it needed too much work or output
+    /// (docs/SPEC.md §4.7).
+    QueryLimit {
+        /// Which bound was reached.
+        message: String,
+    },
 }
 
 /// Direction of a failed I/O operation in [`DomainError::Io`].
@@ -157,10 +171,14 @@ impl DomainError {
             | Self::Parse { .. }
             | Self::DuplicateKey { .. }
             | Self::InvalidEncoding { .. } => ErrorCategory::InvalidInput,
-            Self::UnsupportedFormat { .. } | Self::InvalidOption { .. } => ErrorCategory::Usage,
+            Self::UnsupportedFormat { .. }
+            | Self::InvalidOption { .. }
+            | Self::InvalidQuery { .. } => ErrorCategory::Usage,
             Self::Io { .. } | Self::OutputExists { .. } => ErrorCategory::Io,
             Self::UnsupportedConversion { .. } => ErrorCategory::Conversion,
-            Self::InputTooLarge { .. } | Self::NestingTooDeep { .. } => ErrorCategory::Limit,
+            Self::InputTooLarge { .. } | Self::NestingTooDeep { .. } | Self::QueryLimit { .. } => {
+                ErrorCategory::Limit
+            }
         }
     }
 
@@ -296,6 +314,12 @@ impl fmt::Display for DomainError {
                 "output file '{}' already exists and overwriting was not permitted",
                 path.display()
             ),
+            Self::InvalidQuery { position, message } => write!(
+                f,
+                "invalid JSONPath query at position {position}: {}",
+                safe_snippet(message)
+            ),
+            Self::QueryLimit { message } => write!(f, "query stopped: {message}"),
         }
     }
 }
@@ -375,7 +399,7 @@ mod tests {
                 DomainError::UnsupportedFormat {
                     name: "toml".into(),
                 },
-                "unsupported output format \"toml\" (supported: xml, csv, yaml)",
+                "unsupported output format \"toml\" (supported: xml, csv, yaml, typescript, json-schema)",
             ),
             (
                 DomainError::InvalidOption {
@@ -406,6 +430,19 @@ mod tests {
                     path: "out.json".into(),
                 },
                 "output file 'out.json' already exists and overwriting was not permitted",
+            ),
+            (
+                DomainError::InvalidQuery {
+                    position: 3,
+                    message: "expected ]".into(),
+                },
+                "invalid JSONPath query at position 3: expected ]",
+            ),
+            (
+                DomainError::QueryLimit {
+                    message: "the query selects more than 5,000,000 nodes".into(),
+                },
+                "query stopped: the query selects more than 5,000,000 nodes",
             ),
         ];
         for (err, expected) in cases {

@@ -34,10 +34,12 @@ pub mod domain;
 pub mod infrastructure;
 
 pub use application::{
-    AppContext, Command, CommandOutput, ConvertJson, FormatJson, MinifyJson, ValidateJson,
+    AppContext, Command, CommandOutput, ConvertJson, FormatJson, MinifyJson, QueryJson,
+    ValidateJson,
 };
 pub use domain::{
-    ConvertOptions, CsvFormulaPolicy, DomainError, ErrorCategory, FormatOptions, IndentStyle,
-    IoOperation, JsonDocument, JsonValue, Limits, OutputFormat, ValidationReport, ValueKind,
-    human_bytes, with_trailing_newline,
+    ConvertOptions, CsvFormulaPolicy, DiffFormat, DiffOptions, DiffReport, DomainError,
+    ErrorCategory, FormatOptions, IndentStyle, IoOperation, JsonDocument, JsonPathQuery, JsonValue,
+    Limits, OutputFormat, QueryOptions, QueryReport, ValidationReport, ValueKind, human_bytes,
+    with_trailing_newline,
 };

@@ -79,6 +79,15 @@ fn golden_outputs_for_every_valid_fixture() {
         if let Ok(csv) = convert(&input, OutputFormat::Csv) {
             check_golden(&format!("{stem}.csv"), &csv);
         }
+        // Type generation accepts every valid document (Task 1058).
+        check_golden(
+            &format!("{stem}.ts"),
+            &convert(&input, OutputFormat::TypeScript).unwrap(),
+        );
+        check_golden(
+            &format!("{stem}.schema.json"),
+            &convert(&input, OutputFormat::JsonSchema).unwrap(),
+        );
     }
 }
 

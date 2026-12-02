@@ -18,10 +18,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iced::widget::text_editor;
+use jsonfmt_core::domain::outline;
 use jsonfmt_core::{
-    AppContext, CommandOutput, DomainError, OutputFormat, human_bytes, with_trailing_newline,
+    AppContext, CommandOutput, DiffReport, DomainError, JsonDocument, JsonPathQuery, OutputFormat,
+    QueryOptions, human_bytes, with_trailing_newline,
 };
 
+use crate::highlight::Language;
+use crate::tree::TreeView;
 use crate::worker::{Operation, Settings};
 
 pub struct App {
@@ -41,6 +45,16 @@ pub struct App {
     pub confirm: Option<Confirm>,
     pub targets: Vec<OutputFormat>,
     pub loading_file: bool,
+    /// Text of the JSONPath query box (Task 1059).
+    pub query_text: String,
+    /// Show normalized paths with query results.
+    pub query_paths: bool,
+    /// Tree view of the input, once built (Task 1061).
+    pub tree: Option<TreeView>,
+    /// Whether the right pane shows the output text or the tree.
+    pub right_pane: RightPane,
+    /// Name of the second document of the running comparison (Task 1060).
+    pub compare_with: Option<String>,
 }
 
 impl std::fmt::Debug for App {
@@ -79,7 +93,19 @@ impl App {
             confirm: None,
             targets,
             loading_file: false,
+            query_text: String::new(),
+            query_paths: false,
+            tree: None,
+            right_pane: RightPane::Output,
+            compare_with: None,
         }
+    }
+
+    /// The tree was built from an older input revision.
+    pub fn tree_is_stale(&self) -> bool {
+        self.tree
+            .as_ref()
+            .is_some_and(|t| t.revision != self.input_revision)
     }
 
     pub fn input_is_empty(&self) -> bool {
@@ -146,9 +172,13 @@ impl App {
                     | Message::Enter
                     | Message::KeyPressed(..)
                     | Message::JobFinished { .. }
+                    | Message::TreeBuilt { .. }
+                    | Message::CompareFinished { .. }
+                    | Message::CompareFileLoaded(_)
                     | Message::FileLoaded(_)
                     | Message::Saved { .. }
                     | Message::OutputAction(_)
+                    | Message::TreeScrolled { .. }
                     | Message::CloseRequested(_)
             )
         {
@@ -178,6 +208,100 @@ impl App {
                 Effect::None
             }
             Message::Run(op) => self.start(op),
+            Message::QueryChanged(text) => {
+                self.query_text = text;
+                Effect::None
+            }
+            Message::QueryPathsToggled(on) => {
+                self.query_paths = on;
+                Effect::None
+            }
+            Message::RunQuery => self.start_query(),
+            Message::ShowTree => self.start_tree(),
+            Message::TreeBuilt { id, result } => {
+                self.finish_tree(id, result);
+                Effect::None
+            }
+            Message::TreeToggle(id) => {
+                if let Some(tree) = &mut self.tree {
+                    tree.toggle(&id);
+                }
+                Effect::None
+            }
+            Message::TreeShowMore(id) => {
+                if let Some(tree) = &mut self.tree {
+                    tree.show_more(&id);
+                }
+                Effect::None
+            }
+            Message::TreeCollapseAll => {
+                if let Some(tree) = &mut self.tree {
+                    tree.collapse_all();
+                }
+                Effect::None
+            }
+            Message::TreeScrolled { offset, height } => {
+                if let Some(tree) = &mut self.tree {
+                    tree.scrolled(offset, height);
+                }
+                Effect::None
+            }
+            Message::ShowPane(pane) => {
+                if pane == RightPane::Tree && (self.tree.is_none() || self.tree_is_stale()) {
+                    return self.start_tree();
+                }
+                self.right_pane = pane;
+                Effect::None
+            }
+            Message::CompareFileRequested => {
+                if self.can_compare() {
+                    Effect::CompareDialog
+                } else {
+                    Effect::None
+                }
+            }
+            Message::ComparePicked(None) => Effect::None,
+            Message::ComparePicked(Some(path)) => {
+                self.set_status(StatusLevel::Info, format!("Reading {}…", path.display()));
+                Effect::ReadCompareFile(path)
+            }
+            Message::CompareFileLoaded(result) => match result {
+                Ok(loaded) => {
+                    let name = loaded.path.file_name().map_or_else(
+                        || loaded.path.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    );
+                    self.start_compare(name, loaded.text.as_ref().clone())
+                }
+                Err(e) => {
+                    self.set_status(
+                        StatusLevel::Error,
+                        format!("Could not open the comparison file: {e}"),
+                    );
+                    Effect::None
+                }
+            },
+            Message::CompareClipboardRequested => {
+                if self.can_compare() {
+                    Effect::ReadClipboardForCompare
+                } else {
+                    Effect::None
+                }
+            }
+            Message::CompareClipboard(None) => {
+                self.set_status(
+                    StatusLevel::Error,
+                    "The clipboard is empty, holds no text, or could not be read.",
+                );
+                Effect::None
+            }
+            Message::CompareClipboard(Some(text)) => {
+                self.start_compare("clipboard text".into(), text)
+            }
+            Message::CompareFinished { id, result } => {
+                self.finish_compare(id, result);
+                Effect::None
+            }
             Message::JobFinished { id, result } => {
                 self.finish(id, result);
                 Effect::None
@@ -250,7 +374,7 @@ impl App {
                     Ok(()) => {
                         self.set_status(StatusLevel::Success, format!("Saved {}.", path.display()))
                     }
-                    Err(DomainError::OutputExists { .. }) => {
+                    Err(TaskError::Domain(DomainError::OutputExists { .. })) => {
                         self.confirm = Some(Confirm::Overwrite(path))
                     }
                     Err(e) => self.set_status(
@@ -362,41 +486,87 @@ impl App {
         }
     }
 
-    fn start(&mut self, op: Operation) -> Effect {
+    /// Checks that a job can start and registers it as running. Returns the
+    /// job id, or `None` (with an explanatory status) when it cannot start.
+    fn begin(&mut self, activity: Activity) -> Option<u64> {
         if self.loading_file {
             self.set_status(
                 StatusLevel::Info,
                 "Please wait until the file has finished loading.",
             );
-            return Effect::None;
+            return None;
         }
         if self.input_is_empty() {
             self.set_status(StatusLevel::Info, "Type, paste or open some JSON first.");
-            return Effect::None;
+            return None;
         }
         let id = self.next_job_id;
         self.next_job_id += 1;
         // A newer request supersedes any running one; its result will be ignored.
         self.running = Some(Running {
             id,
-            op,
+            op: activity,
             revision: self.input_revision,
             started: Instant::now(),
         });
-        self.set_status(StatusLevel::Info, format!("{}…", op.label()));
-        Effect::Process {
-            id,
-            op,
-            settings: self.settings,
-            input: self.current_input(),
+        self.set_status(StatusLevel::Info, format!("{}…", activity.label()));
+        Some(id)
+    }
+
+    fn start(&mut self, op: Operation) -> Effect {
+        match self.begin(Activity::Transform(op)) {
+            Some(id) => Effect::Process {
+                id,
+                op,
+                settings: self.settings,
+                input: self.current_input(),
+            },
+            None => Effect::None,
         }
     }
 
-    fn finish(&mut self, id: u64, result: Result<Arc<CommandOutput>, DomainError>) {
-        let Some(job) = self.running.as_ref().filter(|j| j.id == id).cloned() else {
-            // Cancelled or superseded: never touch state with an old result.
-            return;
+    /// Validates the query on the UI thread (cheap, bounded length) so a typo
+    /// is reported at once, then evaluates it on a worker thread.
+    fn start_query(&mut self) -> Effect {
+        // Surrounding blanks are a typing artifact in a text box; RFC 9535
+        // itself does not allow them (the CLI is strict).
+        let text = self.query_text.trim();
+        if text.is_empty() {
+            self.set_status(
+                StatusLevel::Info,
+                "Type a JSONPath query first, for example $.items[*].name",
+            );
+            return Effect::None;
+        }
+        let query = match JsonPathQuery::parse(text) {
+            Ok(q) => q,
+            Err(e) => {
+                self.set_status(StatusLevel::Error, e.to_string());
+                return Effect::None;
+            }
         };
+        match self.begin(Activity::Query) {
+            Some(id) => Effect::Query {
+                id,
+                query,
+                options: QueryOptions {
+                    indent: self.settings.indent,
+                    sort_keys: self.settings.sort_keys,
+                    with_paths: self.query_paths,
+                },
+                input: self.current_input(),
+            },
+            None => Effect::None,
+        }
+    }
+
+    /// Accepts the result of job `id` if it is still the current job and the
+    /// input has not changed since it started; otherwise explains and returns
+    /// `None`. Every background job goes through this, so no stale result can
+    /// ever replace newer state (Task 1073).
+    fn accept(&mut self, id: u64) -> Option<Running> {
+        // Cancelled or superseded: never touch state with an old result.
+        let job = self.running.as_ref().filter(|j| j.id == id).cloned()?;
         self.running = None;
         if job.revision != self.input_revision {
             self.set_status(
@@ -406,8 +576,15 @@ impl App {
                     job.op.label().to_lowercase()
                 ),
             );
-            return;
+            return None;
         }
+        Some(job)
+    }
+
+    fn finish(&mut self, id: u64, result: Result<Arc<CommandOutput>, TaskError>) {
+        let Some(job) = self.accept(id) else {
+            return;
+        };
         let elapsed = format_duration(job.started.elapsed());
         match result {
             Err(e) => self.set_status(StatusLevel::Error, e.to_string()),
@@ -419,28 +596,152 @@ impl App {
                     );
                 }
                 CommandOutput::Text(text) => {
-                    let (label, extension) = match job.op {
-                        Operation::Convert => (
-                            self.settings_label_for_convert(),
-                            self.settings.target.file_extension(),
-                        ),
-                        _ => ("JSON".to_string(), "json"),
+                    let (label, extension, language) = match job.op {
+                        Activity::Transform(Operation::Convert) => {
+                            let target = self.settings.target;
+                            let language = if target == OutputFormat::JsonSchema {
+                                Language::Json
+                            } else {
+                                Language::Plain
+                            };
+                            (
+                                self.settings_label_for_convert(),
+                                target.file_extension(),
+                                language,
+                            )
+                        }
+                        _ => ("JSON".to_string(), "json", Language::Json),
                     };
-                    self.set_output(Arc::new(text.clone()), label, extension);
-                    let note = if self.output.as_ref().is_some_and(|o| o.truncated) {
-                        format!(
-                            " Showing the first {}; Save or Copy uses the full output.",
-                            human_bytes(OUTPUT_PREVIEW_BYTES as u64)
-                        )
-                    } else {
-                        String::new()
-                    };
+                    self.set_output(Arc::new(text.clone()), label, extension, language);
+                    let note = self.truncation_note();
                     self.set_status(
                         StatusLevel::Success,
                         format!("{} done in {elapsed}.{note}", job.op.label()),
                     );
                 }
+                CommandOutput::Query(report) => {
+                    let matches = plural(report.matches, "match", "matches");
+                    self.set_output(
+                        Arc::new(report.text.clone()),
+                        format!("JSONPath query · {matches}"),
+                        "json",
+                        Language::Json,
+                    );
+                    let note = self.truncation_note();
+                    self.set_status(
+                        StatusLevel::Success,
+                        format!("Query found {matches} in {elapsed}.{note}"),
+                    );
+                }
             },
+        }
+    }
+
+    /// Builds the tree view from the input on a worker thread (Task 1061).
+    fn start_tree(&mut self) -> Effect {
+        match self.begin(Activity::Tree) {
+            Some(id) => Effect::BuildTree {
+                id,
+                input: self.current_input(),
+            },
+            None => Effect::None,
+        }
+    }
+
+    fn finish_tree(&mut self, id: u64, result: Result<Arc<JsonDocument>, TaskError>) {
+        let Some(job) = self.accept(id) else {
+            return;
+        };
+        match result {
+            Err(e) => self.set_status(StatusLevel::Error, e.to_string()),
+            Ok(doc) => {
+                let summary = format!(
+                    "top-level {} with {}",
+                    doc.kind(),
+                    plural(outline::child_count(doc.value()), "child", "children")
+                );
+                self.tree = Some(TreeView::new(doc, job.revision));
+                self.right_pane = RightPane::Tree;
+                self.set_status(
+                    StatusLevel::Success,
+                    format!(
+                        "Tree view of the input: {summary} (built in {}).",
+                        format_duration(job.started.elapsed())
+                    ),
+                );
+            }
+        }
+    }
+
+    /// A comparison needs a first document (the input) and no running job.
+    fn can_compare(&mut self) -> bool {
+        if self.running.is_some() || self.loading_file {
+            return false;
+        }
+        if self.input_is_empty() {
+            self.set_status(
+                StatusLevel::Info,
+                "Type, paste or open the first document, then compare it with another.",
+            );
+            return false;
+        }
+        true
+    }
+
+    /// Compares the input (left) with `right` on a worker thread (Task 1060).
+    fn start_compare(&mut self, right_name: String, right: String) -> Effect {
+        match self.begin(Activity::Compare) {
+            Some(id) => {
+                self.compare_with = Some(right_name.clone());
+                Effect::Compare {
+                    id,
+                    left: self.current_input(),
+                    right,
+                    right_name,
+                }
+            }
+            None => Effect::None,
+        }
+    }
+
+    fn finish_compare(&mut self, id: u64, result: Result<Arc<DiffReport>, TaskError>) {
+        let Some(job) = self.accept(id) else {
+            return;
+        };
+        let name = self
+            .compare_with
+            .take()
+            .unwrap_or_else(|| "the other document".into());
+        match result {
+            Err(failure) => self.set_status(StatusLevel::Error, failure.to_string()),
+            Ok(report) => {
+                let summary = report.summary();
+                self.set_output(
+                    Arc::new(report.text.clone()),
+                    format!("Comparison with {name} · {summary}"),
+                    "diff.txt",
+                    Language::Diff,
+                );
+                let note = self.truncation_note();
+                self.set_status(
+                    StatusLevel::Success,
+                    format!(
+                        "Compared the input with {name}: {summary} ({}).{note}",
+                        format_duration(job.started.elapsed())
+                    ),
+                );
+            }
+        }
+    }
+
+    fn truncation_note(&self) -> String {
+        if self.output.as_ref().is_some_and(|o| o.truncated) {
+            format!(
+                " Showing the first {}; Save or Copy uses the full output.",
+                human_bytes(OUTPUT_PREVIEW_BYTES as u64)
+            )
+        } else {
+            String::new()
         }
     }
 
@@ -448,7 +749,13 @@ impl App {
         self.settings.target.display_name().to_string()
     }
 
-    fn set_output(&mut self, full: Arc<String>, label: String, extension: &'static str) {
+    fn set_output(
+        &mut self,
+        full: Arc<String>,
+        label: String,
+        extension: &'static str,
+        language: Language,
+    ) {
         let preview = prefix_at_char_boundary(&full, OUTPUT_PREVIEW_BYTES);
         let truncated = preview.len() < full.len();
         self.output_view = text_editor::Content::with_text(preview);
@@ -456,9 +763,12 @@ impl App {
             full,
             label,
             extension,
+            language,
             revision: self.input_revision,
             truncated,
         });
+        // New output is what the user asked to see.
+        self.right_pane = RightPane::Output;
     }
 
     fn load(&mut self, loaded: Loaded) {
@@ -526,6 +836,9 @@ impl App {
         self.output_view = text_editor::Content::new();
         self.running = None;
         self.status = None;
+        self.tree = None;
+        self.right_pane = RightPane::Output;
+        self.compare_with = None;
     }
 
     fn write_output(&mut self, path: PathBuf, overwrite: bool) -> Effect {
@@ -569,6 +882,11 @@ pub fn prefix_at_char_boundary(s: &str, max_bytes: usize) -> &str {
         end -= 1;
     }
     &s[..end]
+}
+
+/// `1 match`, `3 matches`.
+pub fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 fn format_duration(d: Duration) -> String {

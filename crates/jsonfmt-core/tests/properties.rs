@@ -15,8 +15,8 @@ mod common;
 
 use common::*;
 use jsonfmt_core::{
-    AppContext, ConvertJson, ConvertOptions, CsvFormulaPolicy, FormatJson, FormatOptions,
-    IndentStyle, JsonValue, MinifyJson, OutputFormat, ValidateJson,
+    AppContext, ConvertJson, ConvertOptions, CsvFormulaPolicy, DiffFormat, DiffOptions, FormatJson,
+    FormatOptions, IndentStyle, JsonValue, MinifyJson, OutputFormat, ValidateJson,
     infrastructure::fs::decode_input,
 };
 use proptest::prelude::*;
@@ -201,5 +201,109 @@ proptest! {
                 prop_assert_eq!(&record[i], expected);
             }
         }
+    }
+}
+
+// Invariants added in Phase 4 (Task 1058): type generation.
+proptest! {
+    /// A generated JSON Schema is valid draft 2020-12 (checked by an
+    /// independent validator) and accepts the sample it was generated from.
+    /// TypeScript generation succeeds for every JSON value.
+    #[test]
+    fn generated_schema_accepts_its_sample(v in arb_json(), sort in any::<bool>()) {
+        let input = serde_json::to_string(&v).unwrap();
+        let options = ConvertOptions { sort_keys: sort, ..Default::default() };
+        let text = ctx().convert(&ConvertJson { input: input.clone(), target: OutputFormat::JsonSchema, options }).unwrap();
+        let schema: JsonValue = serde_json::from_str(&text).unwrap();
+        prop_assert!(jsonschema::meta::is_valid(&schema), "{}", text);
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        prop_assert!(validator.is_valid(&v), "{}", text);
+        let ts = ctx().convert(&ConvertJson { input, target: OutputFormat::TypeScript, options }).unwrap();
+        prop_assert_eq!(ts.matches("export interface Root {").count() + ts.matches("export type Root =").count(), 1);
+    }
+}
+
+// Invariants added in Phase 4 (Task 1060): structural diff.
+
+/// Minimal RFC 6902 applier (add/remove/replace) used to check that the
+/// JSON Patch output transforms the left document into the right one.
+fn apply_patch(doc: &mut JsonValue, patch: &JsonValue) {
+    for op in patch.as_array().unwrap() {
+        let pointer = op["path"].as_str().unwrap();
+        let steps: Vec<String> = if pointer.is_empty() {
+            Vec::new()
+        } else {
+            pointer[1..]
+                .split('/')
+                .map(|s| s.replace("~1", "/").replace("~0", "~"))
+                .collect()
+        };
+        if steps.is_empty() {
+            assert_eq!(op["op"], "replace");
+            *doc = op["value"].clone();
+            continue;
+        }
+        let (last, parents) = steps.split_last().unwrap();
+        let mut target = &mut *doc;
+        for s in parents {
+            target = match target {
+                JsonValue::Object(m) => m.get_mut(s).unwrap(),
+                JsonValue::Array(a) => &mut a[s.parse::<usize>().unwrap()],
+                _ => panic!("bad path {pointer}"),
+            };
+        }
+        match (op["op"].as_str().unwrap(), target) {
+            ("add" | "replace", JsonValue::Object(m)) => {
+                m.insert(last.clone(), op["value"].clone());
+            }
+            ("remove", JsonValue::Object(m)) => {
+                m.shift_remove(last).unwrap();
+            }
+            ("add", JsonValue::Array(a)) => a.insert(last.parse().unwrap(), op["value"].clone()),
+            ("replace", JsonValue::Array(a)) => {
+                a[last.parse::<usize>().unwrap()] = op["value"].clone()
+            }
+            ("remove", JsonValue::Array(a)) => {
+                a.remove(last.parse().unwrap());
+            }
+            (o, _) => panic!("unexpected op {o} at {pointer}"),
+        }
+    }
+}
+
+fn arb_document_pair() -> impl Strategy<Value = (JsonValue, JsonValue)> {
+    // Independent documents, plus a mutated copy so that pairs are often similar.
+    prop_oneof![
+        (arb_json(), arb_json()),
+        (arb_json(), arb_json()).prop_map(|(a, b)| {
+            let mut c = a.clone();
+            if let (JsonValue::Object(m), JsonValue::Object(n)) = (&mut c, &b) {
+                for (k, v) in n.iter().take(3) {
+                    m.insert(k.clone(), v.clone());
+                }
+            }
+            (a, c)
+        }),
+    ]
+}
+
+proptest! {
+    /// The JSON Patch rendering of a comparison turns the left document into
+    /// the right one; comparing a document with itself finds nothing; and
+    /// swapping the sides swaps added and removed counts.
+    #[test]
+    fn diff_patch_transforms_left_into_right((left, right) in arb_document_pair()) {
+        let ctx = ctx();
+        let l = ctx.parse(&serde_json::to_string(&left).unwrap()).unwrap();
+        let r = ctx.parse(&serde_json::to_string(&right).unwrap()).unwrap();
+        let patch_options = DiffOptions { format: DiffFormat::JsonPatch, ..Default::default() };
+        let report = ctx.compare(&l, &r, &patch_options);
+        let mut patched = l.value().clone();
+        apply_patch(&mut patched, &serde_json::from_str(&report.text).unwrap());
+        prop_assert!(semantically_equal(&patched, r.value()), "{}", report.text);
+        prop_assert!(ctx.compare(&l, &l, &patch_options).is_identical());
+        let back = ctx.compare(&r, &l, &patch_options);
+        prop_assert_eq!((back.added, back.removed, back.changed), (report.removed, report.added, report.changed));
+        prop_assert_eq!(report.is_identical(), semantically_equal(l.value(), r.value()));
     }
 }

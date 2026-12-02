@@ -5,7 +5,8 @@
 use crate::application::AppContext;
 use crate::domain::Limits;
 use crate::infrastructure::{
-    CsvConverter, JsonWriter, SerdeJsonParser, XmlConverter, YamlConverter,
+    CsvConverter, JsonSchemaGenerator, JsonWriter, SerdeJsonParser, TypeScriptGenerator,
+    XmlConverter, YamlConverter,
 };
 
 impl AppContext {
@@ -32,6 +33,8 @@ impl AppContext {
                 Box::new(XmlConverter),
                 Box::new(CsvConverter),
                 Box::new(YamlConverter),
+                Box::new(TypeScriptGenerator),
+                Box::new(JsonSchemaGenerator),
             ],
             limits,
         )

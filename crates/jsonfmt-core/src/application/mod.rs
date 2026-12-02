@@ -16,7 +16,10 @@ mod context;
 #[cfg(test)]
 mod fakes;
 pub mod ports;
+pub mod update;
 mod use_cases;
 
-pub use commands::{Command, CommandOutput, ConvertJson, FormatJson, MinifyJson, ValidateJson};
+pub use commands::{
+    Command, CommandOutput, ConvertJson, FormatJson, MinifyJson, QueryJson, ValidateJson,
+};
 pub use context::AppContext;

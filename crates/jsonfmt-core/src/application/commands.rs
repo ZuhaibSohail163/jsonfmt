@@ -1,7 +1,10 @@
 //! Commands: one struct per user intent (Task 1010). Each command carries all
 //! the data its use case needs; policy (limits, adapters) lives in `AppContext`.
 
-use crate::domain::{ConvertOptions, FormatOptions, OutputFormat, ValidationReport};
+use crate::domain::{
+    ConvertOptions, FormatOptions, JsonPathQuery, OutputFormat, QueryOptions, QueryReport,
+    ValidationReport,
+};
 
 /// Pretty-print JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +42,18 @@ pub struct ConvertJson {
     pub options: ConvertOptions,
 }
 
+/// Select parts of a document with an RFC 9535 JSONPath query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryJson {
+    /// JSON text to query.
+    pub input: String,
+    /// The parsed query (parse it with [`JsonPathQuery::parse`] before reading
+    /// input, so a bad query fails fast).
+    pub query: JsonPathQuery,
+    /// Result rendering.
+    pub options: QueryOptions,
+}
+
 /// Any command, for dispatch through `AppContext::dispatch`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -50,6 +65,8 @@ pub enum Command {
     Validate(ValidateJson),
     /// Convert; output is [`CommandOutput::Text`].
     Convert(ConvertJson),
+    /// Query; output is [`CommandOutput::Query`].
+    Query(QueryJson),
 }
 
 impl Command {
@@ -60,6 +77,7 @@ impl Command {
             Self::Minify(c) => &c.input,
             Self::Validate(c) => &c.input,
             Self::Convert(c) => &c.input,
+            Self::Query(c) => &c.input,
         }
     }
 
@@ -70,6 +88,7 @@ impl Command {
             Self::Minify(_) => "minify",
             Self::Validate(_) => "validate",
             Self::Convert(_) => "convert",
+            Self::Query(_) => "query",
         }
     }
 }
@@ -94,6 +113,11 @@ impl From<ConvertJson> for Command {
         Self::Convert(c)
     }
 }
+impl From<QueryJson> for Command {
+    fn from(c: QueryJson) -> Self {
+        Self::Query(c)
+    }
+}
 
 /// Successful result of a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +127,8 @@ pub enum CommandOutput {
     Text(String),
     /// Validation succeeded.
     Valid(ValidationReport),
+    /// Query result: rendered matches and their count.
+    Query(QueryReport),
 }
 
 impl CommandOutput {
@@ -110,6 +136,7 @@ impl CommandOutput {
     pub fn text(&self) -> Option<&str> {
         match self {
             Self::Text(t) => Some(t),
+            Self::Query(r) => Some(&r.text),
             Self::Valid(_) => None,
         }
     }
@@ -118,6 +145,7 @@ impl CommandOutput {
     pub fn into_text(self) -> Option<String> {
         match self {
             Self::Text(t) => Some(t),
+            Self::Query(r) => Some(r.text),
             Self::Valid(_) => None,
         }
     }

@@ -15,7 +15,9 @@ path = "src/main.rs"
 
 [dependencies]
 jsonfmt-core.workspace = true
-iced.workspace = true
+# `advanced` exposes the text highlighter types used by the JSON syntax
+# highlighting (Task 1062); it adds no crates.
+iced = { workspace = true, features = ["advanced"] }
 # Native open/save dialogs. Default features use the XDG desktop portal on
 # Linux, so no GTK development packages are required to build.
 rfd = "0.18"

@@ -4,6 +4,7 @@
 //! renderer is needed.
 
 use super::*;
+use crate::highlight::Language;
 use crate::worker;
 use iced::widget::text_editor::{Action, Edit, Motion};
 use iced::window;
@@ -35,7 +36,10 @@ fn expect_process(effect: Effect) -> (u64, Operation, Settings, String) {
 fn complete(app: &mut App, effect: Effect) {
     let (id, op, settings, input) = expect_process(effect);
     let result = worker::run(&app.ctx, op, settings, input).map(Arc::new);
-    app.update(Message::JobFinished { id, result });
+    app.update(Message::JobFinished {
+        id,
+        result: result.map_err(TaskError::from),
+    });
 }
 
 fn status(app: &App) -> (StatusLevel, String) {
@@ -275,7 +279,7 @@ fn failed_open_keeps_current_input() {
     let err = DomainError::InvalidEncoding {
         message: "input looks like UTF-16".into(),
     };
-    a.update(Message::FileLoaded(Err(err)));
+    a.update(Message::FileLoaded(Err(err.into())));
     assert_eq!(a.input.text(), "[1]");
     let (level, text) = status(&a);
     assert_eq!(level, StatusLevel::Error);
@@ -335,7 +339,7 @@ fn save_flow_writes_full_output_with_newline_and_confirms_overwrite() {
     // The file exists: ask before replacing it.
     a.update(Message::Saved {
         path: path.clone(),
-        result: Err(DomainError::OutputExists { path: path.clone() }),
+        result: Err(DomainError::OutputExists { path: path.clone() }.into()),
     });
     assert_eq!(a.confirm, Some(Confirm::Overwrite(path.clone())));
     assert_eq!(
@@ -362,7 +366,7 @@ fn declining_overwrite_writes_nothing() {
     let path = PathBuf::from("out.json");
     a.update(Message::Saved {
         path: path.clone(),
-        result: Err(DomainError::OutputExists { path }),
+        result: Err(DomainError::OutputExists { path }.into()),
     });
     assert_eq!(a.update(Message::Escape), Effect::None);
     assert!(a.confirm.is_none());
@@ -757,4 +761,373 @@ fn ctrl_v_outside_the_editor_does_not_paste_twice() {
         a.update(Message::KeyPressed(Key::Character("v".into()), shift)),
         Effect::None
     );
+}
+
+// --- JSONPath query (Task 1059) ---------------------------------------------
+
+fn run_query_effect(app: &mut App, effect: Effect) {
+    match effect {
+        Effect::Query {
+            id,
+            query,
+            options,
+            input,
+        } => {
+            let result = worker::run_query(&app.ctx, query, options, input).map(Arc::new);
+            app.update(Message::JobFinished {
+                id,
+                result: result.map_err(TaskError::from),
+            });
+        }
+        other => panic!("expected Query, got {other:?}"),
+    }
+}
+
+#[test]
+fn query_runs_on_a_worker_and_shows_matches() {
+    let mut a = app();
+    type_text(&mut a, r#"{"items":[{"name":"a"},{"name":"b"}]}"#);
+    a.update(Message::QueryChanged("  $.items[*].name ".into()));
+    let effect = a.update(Message::RunQuery);
+    assert_eq!(a.running.as_ref().unwrap().op, Activity::Query);
+    if let Effect::Query { query, options, .. } = &effect {
+        assert_eq!(
+            query.as_str(),
+            "$.items[*].name",
+            "surrounding blanks are trimmed"
+        );
+        assert!(!options.with_paths);
+    }
+    run_query_effect(&mut a, effect);
+    let out = a.output.as_ref().unwrap();
+    assert_eq!(out.full.as_str(), "[\n  \"a\",\n  \"b\"\n]");
+    assert_eq!(out.label, "JSONPath query · 2 matches");
+    assert_eq!(out.extension, "json");
+    let (level, text) = status(&a);
+    assert_eq!(level, StatusLevel::Success);
+    assert!(text.starts_with("Query found 2 matches in"), "{text}");
+}
+
+#[test]
+fn query_options_follow_toolbar_settings_and_paths_toggle() {
+    let mut a = app();
+    type_text(&mut a, r#"{"a":{"y":1,"x":2}}"#);
+    a.update(Message::SortKeysToggled(true));
+    a.update(Message::IndentSelected(IndentStyle::Spaces(4)));
+    a.update(Message::QueryPathsToggled(true));
+    a.update(Message::QueryChanged("$.a".into()));
+    let effect = a.update(Message::RunQuery);
+    run_query_effect(&mut a, effect);
+    assert_eq!(
+        a.output.as_ref().unwrap().full.as_str(),
+        "[\n    {\n        \"path\": \"$['a']\",\n        \"value\": {\n            \"x\": 2,\n            \"y\": 1\n        }\n    }\n]"
+    );
+    assert!(a.output.as_ref().unwrap().label.ends_with("1 match"));
+}
+
+#[test]
+fn invalid_or_empty_queries_never_start_a_job() {
+    let mut a = app();
+    type_text(&mut a, "[1]");
+    assert_eq!(a.update(Message::RunQuery), Effect::None);
+    assert_eq!(status(&a).0, StatusLevel::Info);
+    a.update(Message::QueryChanged("$.a[".into()));
+    assert_eq!(a.update(Message::RunQuery), Effect::None);
+    let (level, text) = status(&a);
+    assert_eq!(level, StatusLevel::Error);
+    assert!(
+        text.starts_with("invalid JSONPath query at position 5"),
+        "{text}"
+    );
+    assert!(a.running.is_none());
+    // No input: explained, nothing runs.
+    let mut empty = app();
+    empty.update(Message::QueryChanged("$".into()));
+    assert_eq!(empty.update(Message::RunQuery), Effect::None);
+}
+
+#[test]
+fn query_with_no_match_and_invalid_input() {
+    let mut a = app();
+    type_text(&mut a, "[1]");
+    a.update(Message::QueryChanged("$.missing".into()));
+    let effect = a.update(Message::RunQuery);
+    run_query_effect(&mut a, effect);
+    assert_eq!(a.output.as_ref().unwrap().full.as_str(), "[]");
+    assert!(status(&a).1.starts_with("Query found 0 matches"));
+
+    let mut b = app();
+    type_text(&mut b, "[1,");
+    b.update(Message::QueryChanged("$".into()));
+    let effect = b.update(Message::RunQuery);
+    run_query_effect(&mut b, effect);
+    let (level, text) = status(&b);
+    assert_eq!(level, StatusLevel::Error);
+    assert!(text.contains("invalid JSON"), "{text}");
+    assert!(b.output.is_none());
+}
+
+#[test]
+fn editing_during_a_query_discards_its_result() {
+    let mut a = app();
+    type_text(&mut a, "[1]");
+    a.update(Message::QueryChanged("$[0]".into()));
+    let effect = a.update(Message::RunQuery);
+    type_text(&mut a, " ");
+    run_query_effect(&mut a, effect);
+    assert!(a.output.is_none());
+    assert!(status(&a).1.contains("result discarded"));
+}
+
+// --- tree view (Task 1061) ----------------------------------------------------
+
+fn build_tree(app: &mut App) {
+    match app.update(Message::ShowTree) {
+        Effect::BuildTree { id, input } => {
+            let result = worker::parse(&app.ctx, &input).map(Arc::new);
+            app.update(Message::TreeBuilt {
+                id,
+                result: result.map_err(TaskError::from),
+            });
+        }
+        other => panic!("expected BuildTree, got {other:?}"),
+    }
+}
+
+#[test]
+fn tree_view_is_built_off_thread_and_shown_in_the_right_pane() {
+    let mut a = app();
+    type_text(&mut a, r#"{"user":{"name":"Ann","tags":["x"]},"n":1}"#);
+    build_tree(&mut a);
+    assert_eq!(a.right_pane, RightPane::Tree);
+    let tree = a.tree.as_ref().unwrap();
+    assert_eq!(tree.rows().len(), 3, "root + 2 members");
+    let (level, text) = status(&a);
+    assert_eq!(level, StatusLevel::Success);
+    assert!(
+        text.starts_with("Tree view of the input: top-level object with 2 children"),
+        "{text}"
+    );
+
+    a.update(Message::TreeToggle(vec![0]));
+    assert_eq!(a.tree.as_ref().unwrap().rows().len(), 5);
+    a.update(Message::TreeShowMore(vec![]));
+    a.update(Message::TreeScrolled {
+        offset: 0.0,
+        height: 300.0,
+    });
+    a.update(Message::TreeCollapseAll);
+    assert_eq!(a.tree.as_ref().unwrap().rows().len(), 3);
+
+    // Switching panes keeps the tree; switching back needs no rebuild.
+    a.update(Message::ShowPane(RightPane::Output));
+    assert_eq!(a.right_pane, RightPane::Output);
+    assert_eq!(a.update(Message::ShowPane(RightPane::Tree)), Effect::None);
+    assert_eq!(a.right_pane, RightPane::Tree);
+}
+
+#[test]
+fn tree_interaction_never_modifies_the_input() {
+    let mut a = app();
+    let json = r#"{"a":[1,{"b":null}]}"#;
+    type_text(&mut a, json);
+    let (revision, dirty) = (a.input_revision, a.input_dirty);
+    build_tree(&mut a);
+    for id in [vec![0], vec![0, 1], vec![0, 1], vec![], vec![]] {
+        a.update(Message::TreeToggle(id));
+    }
+    a.update(Message::TreeCollapseAll);
+    assert_eq!(a.input.text(), json);
+    assert_eq!((a.input_revision, a.input_dirty), (revision, dirty));
+    assert!(!a.tree_is_stale());
+}
+
+#[test]
+fn stale_tree_is_rebuilt_on_request_and_invalid_input_is_reported() {
+    let mut a = app();
+    type_text(&mut a, "[1]");
+    build_tree(&mut a);
+    type_text(&mut a, ",2]");
+    assert!(a.tree_is_stale());
+    a.update(Message::ShowPane(RightPane::Output));
+    // The input is now invalid: asking for the tree rebuilds it and fails.
+    let effect = a.update(Message::ShowPane(RightPane::Tree));
+    assert!(matches!(effect, Effect::BuildTree { .. }), "{effect:?}");
+    if let Effect::BuildTree { id, input } = effect {
+        let result = worker::parse(&a.ctx, &input).map(Arc::new);
+        a.update(Message::TreeBuilt {
+            id,
+            result: result.map_err(TaskError::from),
+        });
+    }
+    let (level, text) = status(&a);
+    assert_eq!(level, StatusLevel::Error);
+    assert!(text.contains("invalid JSON"), "{text}");
+    // Empty input never starts a job.
+    let mut empty = app();
+    assert_eq!(empty.update(Message::ShowTree), Effect::None);
+    assert!(empty.tree.is_none());
+}
+
+#[test]
+fn new_document_clears_the_tree() {
+    let mut a = app();
+    type_text(&mut a, "[1]");
+    build_tree(&mut a);
+    a.update(Message::NewRequested);
+    a.update(Message::ConfirmAccepted);
+    assert!(a.tree.is_none());
+    assert_eq!(a.right_pane, RightPane::Output);
+}
+
+// --- structural comparison (Task 1060) ------------------------------------------
+
+fn run_compare(app: &mut App, effect: Effect) {
+    match effect {
+        Effect::Compare {
+            id,
+            left,
+            right,
+            right_name,
+        } => {
+            let result = worker::compare(&app.ctx, &left, &right, &right_name).map(Arc::new);
+            app.update(Message::CompareFinished { id, result });
+        }
+        other => panic!("expected Compare, got {other:?}"),
+    }
+}
+
+#[test]
+fn compare_with_clipboard_shows_a_readable_diff() {
+    let mut a = app();
+    type_text(&mut a, r#"{"a":1,"b":[1,2]}"#);
+    assert_eq!(
+        a.update(Message::CompareClipboardRequested),
+        Effect::ReadClipboardForCompare
+    );
+    let effect = a.update(Message::CompareClipboard(Some(
+        r#"{"b":[1],"a":2,"c":true}"#.into(),
+    )));
+    assert_eq!(a.running.as_ref().unwrap().op, Activity::Compare);
+    run_compare(&mut a, effect);
+    let out = a.output.as_ref().unwrap();
+    assert_eq!(
+        out.full.as_str(),
+        "~ $['a']: 1 → 2\n- $['b'][1]: 2\n+ $['c']: true\n3 differences (1 added, 1 removed, 1 changed)."
+    );
+    assert_eq!(
+        out.label,
+        "Comparison with clipboard text · 3 differences (1 added, 1 removed, 1 changed)"
+    );
+    assert_eq!(out.language, Language::Diff);
+    assert_eq!(out.extension, "diff.txt");
+    let (level, text) = status(&a);
+    assert_eq!(level, StatusLevel::Success);
+    assert!(
+        text.starts_with("Compared the input with clipboard text: 3 differences"),
+        "{text}"
+    );
+}
+
+#[test]
+fn compare_with_file_uses_the_file_name() {
+    let mut a = app();
+    type_text(&mut a, "[1]");
+    assert_eq!(
+        a.update(Message::CompareFileRequested),
+        Effect::CompareDialog
+    );
+    assert_eq!(a.update(Message::ComparePicked(None)), Effect::None);
+    let path = PathBuf::from("dir").join("other.json");
+    assert_eq!(
+        a.update(Message::ComparePicked(Some(path.clone()))),
+        Effect::ReadCompareFile(path.clone())
+    );
+    let effect = a.update(Message::CompareFileLoaded(Ok(Loaded {
+        path,
+        text: Arc::new("[1]".into()),
+    })));
+    run_compare(&mut a, effect);
+    assert!(
+        status(&a)
+            .1
+            .starts_with("Compared the input with other.json: no differences")
+    );
+    assert!(
+        a.output
+            .as_ref()
+            .unwrap()
+            .full
+            .starts_with("No differences")
+    );
+}
+
+#[test]
+fn compare_errors_name_the_document() {
+    let mut a = app();
+    type_text(&mut a, "[1]");
+    let effect = a.update(Message::CompareClipboard(Some("[1,".into())));
+    run_compare(&mut a, effect);
+    let (level, text) = status(&a);
+    assert_eq!(level, StatusLevel::Error);
+    assert!(text.starts_with("clipboard text: invalid JSON"), "{text}");
+
+    let mut b = app();
+    type_text(&mut b, "{");
+    let effect = b.update(Message::CompareClipboard(Some("[]".into())));
+    run_compare(&mut b, effect);
+    assert!(
+        status(&b).1.starts_with("input: invalid JSON"),
+        "{}",
+        status(&b).1
+    );
+
+    let mut c = app();
+    type_text(&mut c, "[]");
+    c.update(Message::CompareFileLoaded(Err(
+        jsonfmt_core::DomainError::EmptyInput.into(),
+    )));
+    assert!(
+        status(&c)
+            .1
+            .starts_with("Could not open the comparison file")
+    );
+    c.update(Message::CompareClipboard(None));
+    assert_eq!(status(&c).0, StatusLevel::Error);
+}
+
+#[test]
+fn compare_needs_an_input_and_discards_stale_results() {
+    let mut a = app();
+    assert_eq!(a.update(Message::CompareFileRequested), Effect::None);
+    assert_eq!(a.update(Message::CompareClipboardRequested), Effect::None);
+    assert_eq!(status(&a).0, StatusLevel::Info);
+
+    type_text(&mut a, "[1]");
+    let effect = a.update(Message::CompareClipboard(Some("[2]".into())));
+    type_text(&mut a, " ");
+    run_compare(&mut a, effect);
+    assert!(a.output.is_none());
+    assert!(status(&a).1.contains("result discarded"));
+}
+
+#[test]
+fn outputs_carry_the_language_used_for_highlighting() {
+    let mut a = app();
+    type_text(&mut a, r#"[{"a":1}]"#);
+    let effect = a.update(Message::Run(Operation::Format));
+    complete(&mut a, effect);
+    assert_eq!(a.output.as_ref().unwrap().language, Language::Json);
+    for (target, language) in [
+        (OutputFormat::Xml, Language::Plain),
+        (OutputFormat::Csv, Language::Plain),
+        (OutputFormat::Yaml, Language::Plain),
+        (OutputFormat::TypeScript, Language::Plain),
+        (OutputFormat::JsonSchema, Language::Json),
+    ] {
+        a.update(Message::TargetSelected(target));
+        let effect = a.update(Message::Run(Operation::Convert));
+        complete(&mut a, effect);
+        assert_eq!(a.output.as_ref().unwrap().language, language, "{target}");
+    }
 }

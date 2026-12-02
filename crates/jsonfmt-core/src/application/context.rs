@@ -7,10 +7,15 @@
 use std::fmt;
 use std::sync::Arc;
 
-use super::commands::{Command, CommandOutput, ConvertJson, FormatJson, MinifyJson, ValidateJson};
+use super::commands::{
+    Command, CommandOutput, ConvertJson, FormatJson, MinifyJson, QueryJson, ValidateJson,
+};
 use super::ports::{FormatConverter, JsonParser, JsonSerializer};
 use super::use_cases as handlers;
-use crate::domain::{DomainError, Limits, OutputFormat, ValidationReport};
+use crate::domain::{
+    DiffOptions, DiffReport, DomainError, JsonDocument, Limits, OutputFormat, QueryReport,
+    ValidationReport,
+};
 
 struct Inner {
     parser: Box<dyn JsonParser>,
@@ -80,7 +85,42 @@ impl AppContext {
             Command::Minify(c) => self.minify(&c).map(CommandOutput::Text),
             Command::Validate(c) => self.validate(&c).map(CommandOutput::Valid),
             Command::Convert(c) => self.convert(&c).map(CommandOutput::Text),
+            Command::Query(c) => self.query(&c).map(CommandOutput::Query),
         }
+    }
+
+    /// Runs a JSONPath query (docs/SPEC.md §4.7).
+    ///
+    /// # Errors
+    ///
+    /// Input errors as for [`AppContext::format`], plus
+    /// [`DomainError::QueryLimit`] when evaluation or output exceeds its bounds.
+    pub fn query(&self, cmd: &QueryJson) -> Result<QueryReport, DomainError> {
+        let i = &self.inner;
+        handlers::handle_query_json(cmd, i.parser.as_ref(), &i.limits)
+    }
+
+    /// Compares two parsed documents structurally (docs/SPEC.md §4.8,
+    /// Task 1060). Parse each side with [`AppContext::parse`] first, so input
+    /// errors name the document they belong to. Never fails.
+    pub fn compare(
+        &self,
+        left: &JsonDocument,
+        right: &JsonDocument,
+        options: &DiffOptions,
+    ) -> DiffReport {
+        handlers::handle_compare(left, right, options)
+    }
+
+    /// Parses `input` within the limits, for read-only views of the document
+    /// (the GUI tree view, Task 1061) and for comparisons.
+    ///
+    /// # Errors
+    ///
+    /// Same input errors as [`AppContext::validate`].
+    pub fn parse(&self, input: &str) -> Result<JsonDocument, DomainError> {
+        let i = &self.inner;
+        handlers::parse_checked(input, i.parser.as_ref(), &i.limits)
     }
 
     /// Pretty-prints `cmd.input`.

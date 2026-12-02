@@ -25,6 +25,20 @@ const GUI: &str = "jsonfmt-gui";
 
 /// Crates that would mean a GUI/windowing stack is linked.
 const GUI_CRATE_PREFIXES: [&str; 6] = ["iced", "winit", "wgpu", "rfd", "softbuffer", "tiny-skia"];
+/// HTTP and TLS client crates. No workspace member may depend on one until a
+/// network transport for update checks is added (deferred to v0.3.0: Task 1063,
+/// decision D18, docs/SPEC.md §10);
+/// this keeps "the applications never contact the network" an enforced rule.
+const NETWORK_CRATE_PREFIXES: [&str; 8] = [
+    "ureq",
+    "reqwest",
+    "hyper",
+    "rustls",
+    "native-tls",
+    "openssl",
+    "curl",
+    "isahc",
+];
 /// JSON/format libraries the front ends must reach only through the core.
 const FORMAT_CRATES: [&str; 5] = [
     "serde_json",
@@ -132,6 +146,15 @@ fn crate_rule_violations(g: &Graph) -> Vec<String> {
             v.push(format!(
                 "{CLI} must stay headless but links GUI crate `{name}`"
             ));
+        }
+    }
+    for member in &g.members {
+        for name in g.closure(member) {
+            if starts_with_any(&name, &NETWORK_CRATE_PREFIXES) {
+                v.push(format!(
+                    "{member} depends on network crate `{name}`; network access needs an approved transport (docs/SPEC.md §10)"
+                ));
+            }
         }
     }
     for front in [CLI, GUI] {
@@ -242,6 +265,10 @@ fn crate_checker_detects_violations() {
         ("must depend on jsonfmt-core", vec![(CLI, &["clap"])]),
         ("must not depend on each other", vec![(GUI, &[CORE, CLI])]),
         ("cycle", vec![(CORE, &["x"]), ("x", &[CORE])]),
+        (
+            "depends on network crate `rustls`",
+            vec![(GUI, &[CORE, "iced", "ureq"]), ("ureq", &["rustls"])],
+        ),
     ];
     for (expected, extra) in cases {
         let mut edges = healthy();

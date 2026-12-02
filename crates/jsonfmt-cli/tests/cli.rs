@@ -67,7 +67,15 @@ fn s(p: &Path) -> &str {
 fn help_and_version_exit_zero_on_stdout() {
     let o = jsonfmt(&["--help"], None);
     assert_eq!(code(&o), 0);
-    for word in ["format", "minify", "validate", "convert", "Exit status"] {
+    for word in [
+        "format",
+        "minify",
+        "validate",
+        "convert",
+        "query",
+        "diff",
+        "Exit status",
+    ] {
         assert!(stdout(&o).contains(word), "help missing {word}");
     }
     let o = jsonfmt(&["--version"], None);
@@ -421,4 +429,274 @@ fn regression_order_document_with_escaped_quote() {
         "{}",
         stdout(&o)
     );
+}
+
+// --- type generation (Task 1058) --------------------------------------------------
+
+#[test]
+fn type_generation_targets_match_golden_files_and_aliases() {
+    for (args, golden) in [
+        (&["convert", "--to", "typescript"][..], "people.ts"),
+        (&["convert", "-t", "ts"], "people.ts"),
+        (&["convert", "--to", "json-schema"], "people.schema.json"),
+        (&["convert", "-t", "schema"], "people.schema.json"),
+    ] {
+        let mut full = args.to_vec();
+        let input = fixture("valid/people.json");
+        full.push(s(&input));
+        let o = jsonfmt(&full, None);
+        assert_eq!(code(&o), 0, "{args:?}: {}", stderr(&o));
+        let expected = fs::read_to_string(fixture(&format!("expected/{golden}"))).unwrap();
+        // Like every output: exactly one trailing newline.
+        let expected = if expected.ends_with('\n') {
+            expected
+        } else {
+            format!("{expected}\n")
+        };
+        assert_eq!(stdout(&o), expected, "{args:?}");
+    }
+}
+
+#[test]
+fn type_generation_options_and_errors() {
+    // --indent applies; --csv-formula does not.
+    let o = jsonfmt(
+        &["convert", "--to", "ts", "--indent", "tab"],
+        Some(br#"{"a":1}"#),
+    );
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(stdout(&o).contains("export interface Root {\n\ta: number;\n}"));
+    let o = jsonfmt(
+        &["convert", "--to", "schema", "--csv-formula", "off"],
+        Some(b"{}"),
+    );
+    assert_eq!(code(&o), 2);
+    // Invalid input keeps the usual exit status and message.
+    let o = jsonfmt(&["convert", "--to", "typescript"], Some(b"{\"a\":"));
+    assert_eq!(code(&o), 1);
+    assert!(o.stdout.is_empty());
+    assert!(stderr(&o).contains("invalid JSON"), "{}", stderr(&o));
+    // Unknown targets list every supported one.
+    let o = jsonfmt(&["convert", "--to", "toml"], Some(b"{}"));
+    assert_eq!(code(&o), 2);
+    assert!(
+        stderr(&o).contains("typescript, json-schema"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+// --- JSONPath query (Task 1059) ----------------------------------------------------
+
+const STORE: &[u8] = br#"{"store":{"book":[
+  {"title":"Sayings","price":8.95},
+  {"title":"Sword","price":12.99},
+  {"title":"Moby","price":8.99,"isbn":"0-553"}]}}"#;
+
+#[test]
+fn query_prints_matches_as_a_json_array() {
+    let o = jsonfmt(&["query", "$.store.book[?@.price < 10].title"], Some(STORE));
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert_eq!(stdout(&o), "[\n  \"Sayings\",\n  \"Moby\"\n]\n");
+    assert!(o.stderr.is_empty());
+
+    let o = jsonfmt(&["query", "--paths", "$..isbn"], Some(STORE));
+    assert_eq!(
+        stdout(&o),
+        "[\n  {\n    \"path\": \"$['store']['book'][2]['isbn']\",\n    \"value\": \"0-553\"\n  }\n]\n"
+    );
+
+    // No match is a successful, empty result.
+    let o = jsonfmt(&["query", "$.store.music"], Some(STORE));
+    assert_eq!((code(&o), stdout(&o).as_str()), (0, "[]\n"));
+
+    // Options shared with format.
+    let o = jsonfmt(&["query", "-i", "4", "-s", "$.store.book[1]"], Some(STORE));
+    assert_eq!(
+        stdout(&o),
+        "[\n    {\n        \"price\": 12.99,\n        \"title\": \"Sword\"\n    }\n]\n"
+    );
+}
+
+#[test]
+fn query_reads_files_and_writes_outputs_safely() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.json");
+    fs::write(&input, STORE).unwrap();
+    let out = dir.path().join("out.json");
+    let o = jsonfmt(&["query", "$..price", s(&input), "-o", s(&out)], None);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(o.stdout.is_empty());
+    assert_eq!(
+        fs::read_to_string(&out).unwrap(),
+        "[\n  8.95,\n  12.99,\n  8.99\n]\n"
+    );
+    // Existing output is protected exactly as for other commands.
+    let o = jsonfmt(&["query", "$", s(&input), "-o", s(&out)], None);
+    assert_eq!(code(&o), 3);
+    assert!(stderr(&o).contains("--force"));
+}
+
+#[test]
+fn invalid_queries_are_usage_errors_and_read_no_input() {
+    for (query, message) in [
+        ("store.book", "must start with $"),
+        (".items[] | .id", "must start with $"), // jq syntax is not supported (D19)
+        ("$.items[*] | .id", "unexpected character"),
+        ("$.store[", "query ended"),
+        ("$[?@.price <]", "in a filter expression"),
+        ("$[?match(@.title, 'S.*')]", "not supported"),
+        ("$ ", "whitespace"),
+    ] {
+        // stdin is a terminal-less null device: a valid query would try to read it.
+        let o = jsonfmt(&["query", query, "does-not-exist.json"], None);
+        assert_eq!(code(&o), 2, "{query}: {}", stderr(&o));
+        assert!(
+            stderr(&o).contains("invalid JSONPath query at position"),
+            "{query}: {}",
+            stderr(&o)
+        );
+        assert!(stderr(&o).contains(message), "{query}: {}", stderr(&o));
+        assert!(o.stdout.is_empty());
+    }
+    // Input errors keep their own exit status.
+    let o = jsonfmt(&["query", "$"], Some(b"[1,"));
+    assert_eq!(code(&o), 1);
+    let o = jsonfmt(&["query", "$", "does-not-exist.json"], None);
+    assert_eq!(code(&o), 3);
+}
+
+// --- structural diff (Task 1060) ----------------------------------------------------
+
+fn two_files(left: &str, right: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let (l, r) = (dir.path().join("left.json"), dir.path().join("right.json"));
+    fs::write(&l, left).unwrap();
+    fs::write(&r, right).unwrap();
+    (dir, l, r)
+}
+
+#[test]
+fn diff_reports_differences_with_exit_six() {
+    let (_dir, l, r) = two_files(
+        r#"{"name":"Ann","age":30,"tags":["a","b"],"addr":{"city":"Oslo"}}"#,
+        r#"{"age":31,"name":"Ann","tags":["a"],"addr":{"city":"Bergen","zip":"5003"},"email":null}"#,
+    );
+    let o = jsonfmt(&["diff", s(&l), s(&r)], None);
+    assert_eq!(code(&o), 6, "{}", stderr(&o));
+    assert!(o.stderr.is_empty());
+    assert_eq!(
+        stdout(&o),
+        "~ $['age']: 30 → 31
+- $['tags'][1]: \"b\"
+~ $['addr']['city']: \"Oslo\" → \"Bergen\"
++ $['addr']['zip']: \"5003\"
++ $['email']: null
+5 differences (2 added, 1 removed, 2 changed).
+"
+    );
+}
+
+#[test]
+fn diff_of_equal_documents_exits_zero() {
+    // Member order and number spelling do not matter; formatting never does.
+    let (_dir, l, r) = two_files(
+        "{\"a\": 1, \"b\": [1.0, null]}",
+        "{\n  \"b\": [1, null],\n  \"a\": 1e0\n}\n",
+    );
+    let o = jsonfmt(&["diff", s(&l), s(&r)], None);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert_eq!(
+        stdout(&o),
+        "No differences: the documents are structurally equal.\n"
+    );
+    let o = jsonfmt(&["diff", "--format", "json-patch", s(&l), s(&r)], None);
+    assert_eq!((code(&o), stdout(&o).as_str()), (0, "[]\n"));
+}
+
+#[test]
+fn diff_json_patch_and_stdin() {
+    let (_dir, l, _r) = two_files(r#"{"a":[1,2,3]}"#, "");
+    let o = jsonfmt(
+        &["diff", "--format", "json-patch", "-i", "tab", s(&l), "-"],
+        Some(br#"{"a":[1,5]}"#),
+    );
+    assert_eq!(code(&o), 6, "{}", stderr(&o));
+    assert!(
+        o.stderr.is_empty(),
+        "differences are a result, not a diagnostic"
+    );
+    let patch: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(
+        patch,
+        serde_json::json!([
+            {"op": "replace", "path": "/a/1", "value": 5, "old": 2},
+            {"op": "remove", "path": "/a/2", "old": 3}
+        ])
+    );
+    assert!(stdout(&o).contains("\n\t{"), "tab indentation");
+}
+
+#[test]
+fn diff_errors_name_the_document_and_keep_exit_codes() {
+    let (_dir, l, r) = two_files("[1]", "[1,");
+    let o = jsonfmt(&["diff", s(&l), s(&r)], None);
+    assert_eq!(code(&o), 1);
+    assert!(
+        stderr(&o).contains("right.json: invalid JSON"),
+        "{}",
+        stderr(&o)
+    );
+    assert!(o.stdout.is_empty());
+    let o = jsonfmt(&["diff", s(&l), "missing.json"], None);
+    assert_eq!(code(&o), 3);
+    let o = jsonfmt(&["diff", "-", "-"], Some(b"[]"));
+    assert_eq!(code(&o), 2);
+    assert!(stderr(&o).contains("only be given once"));
+    let o = jsonfmt(&["diff", "-i", "4", s(&l), s(&l)], None);
+    assert_eq!(code(&o), 2, "--indent needs json-patch");
+    let o = jsonfmt(&["diff", "--format", "html", s(&l), s(&l)], None);
+    assert_eq!(code(&o), 2);
+    let o = jsonfmt(&["diff", s(&l)], None);
+    assert_eq!(code(&o), 2, "two documents are required");
+}
+
+#[test]
+fn diff_output_file_is_protected() {
+    let (dir, l, r) = two_files("[1]", "[2]");
+    let out = dir.path().join("report.txt");
+    let o = jsonfmt(&["diff", s(&l), s(&r), "-o", s(&out)], None);
+    assert_eq!(code(&o), 6);
+    assert!(o.stdout.is_empty());
+    assert!(
+        fs::read_to_string(&out)
+            .unwrap()
+            .starts_with("~ $[0]: 1 → 2")
+    );
+    let o = jsonfmt(&["diff", s(&l), s(&r), "-o", s(&out)], None);
+    assert_eq!(code(&o), 3, "existing output needs --force");
+    let o = jsonfmt(&["diff", s(&l), s(&r), "-o", s(&l)], None);
+    assert_eq!(code(&o), 2, "never overwrite an input without --force");
+    assert!(stderr(&o).contains("is the input file"));
+    assert_eq!(fs::read_to_string(&l).unwrap(), "[1]");
+}
+
+/// D16: exit status 6 is "documents differ", distinct from every error
+/// status (1-5), and errors still win over differences.
+#[test]
+fn diff_exit_status_contract() {
+    let (_dir, l, r) = two_files("[1]", "[2]");
+    let differ = jsonfmt(&["diff", s(&l), s(&r)], None);
+    assert_eq!(code(&differ), 6);
+    assert!(!differ.stdout.is_empty() && differ.stderr.is_empty());
+    for category in [1, 2, 3, 4, 5] {
+        assert_ne!(code(&differ), category);
+    }
+    // An unreadable right side is an I/O error (3) even though the left exists.
+    let o = jsonfmt(&["diff", s(&l), "missing.json"], None);
+    assert_eq!(code(&o), 3);
+    assert!(o.stdout.is_empty() && !o.stderr.is_empty());
+    // --help documents the status.
+    let help = jsonfmt(&["--help"], None);
+    assert!(stdout(&help).contains("6  documents differ (diff only; not an error)"));
 }

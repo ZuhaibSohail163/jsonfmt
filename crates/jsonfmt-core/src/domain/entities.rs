@@ -183,6 +183,8 @@ pub struct FormatOptions {
 }
 
 /// Conversion targets. JSON pretty/minify are separate commands, not targets.
+/// TypeScript and JSON Schema are generation targets: they describe the
+/// document's structure instead of re-encoding its data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum OutputFormat {
     /// XML 1.0 (docs/SPEC.md §4.2).
@@ -191,13 +193,25 @@ pub enum OutputFormat {
     Csv,
     /// YAML 1.2 (docs/SPEC.md §4.4).
     Yaml,
+    /// TypeScript declarations inferred from the document as a sample
+    /// (docs/SPEC.md §4.5).
+    TypeScript,
+    /// JSON Schema (draft 2020-12) inferred from the document as a sample
+    /// (docs/SPEC.md §4.6).
+    JsonSchema,
 }
 
 impl OutputFormat {
     /// Every conversion target shipped in this build. The GUI and the CLI both
     /// derive their format lists from this (via `AppContext::supported_targets`),
     /// so a format can never be offered by one interface and not the other.
-    pub const ALL: [OutputFormat; 3] = [OutputFormat::Xml, OutputFormat::Csv, OutputFormat::Yaml];
+    pub const ALL: [OutputFormat; 5] = [
+        OutputFormat::Xml,
+        OutputFormat::Csv,
+        OutputFormat::Yaml,
+        OutputFormat::TypeScript,
+        OutputFormat::JsonSchema,
+    ];
 
     /// Lowercase identifier used by the CLI (`--to xml`).
     pub fn as_str(self) -> &'static str {
@@ -205,6 +219,8 @@ impl OutputFormat {
             Self::Xml => "xml",
             Self::Csv => "csv",
             Self::Yaml => "yaml",
+            Self::TypeScript => "typescript",
+            Self::JsonSchema => "json-schema",
         }
     }
 
@@ -214,16 +230,26 @@ impl OutputFormat {
             Self::Xml => "XML",
             Self::Csv => "CSV",
             Self::Yaml => "YAML",
+            Self::TypeScript => "TypeScript",
+            Self::JsonSchema => "JSON Schema",
         }
     }
 
-    /// File extension without the dot, e.g. `"yaml"`.
+    /// File extension without the leading dot, e.g. `"yaml"` or `"schema.json"`.
     pub fn file_extension(self) -> &'static str {
         match self {
             Self::Xml => "xml",
             Self::Csv => "csv",
             Self::Yaml => "yaml",
+            Self::TypeScript => "ts",
+            Self::JsonSchema => "schema.json",
         }
+    }
+
+    /// True for targets that generate types from the document treated as a
+    /// sample, rather than converting its data (docs/SPEC.md §4.5–4.6).
+    pub fn is_type_generator(self) -> bool {
+        matches!(self, Self::TypeScript | Self::JsonSchema)
     }
 }
 
@@ -241,6 +267,8 @@ impl FromStr for OutputFormat {
             "xml" => Ok(Self::Xml),
             "csv" => Ok(Self::Csv),
             "yaml" | "yml" => Ok(Self::Yaml),
+            "typescript" | "ts" => Ok(Self::TypeScript),
+            "json-schema" | "jsonschema" | "schema" => Ok(Self::JsonSchema),
             _ => Err(DomainError::UnsupportedFormat {
                 name: s.to_string(),
             }),
@@ -304,7 +332,8 @@ impl FromStr for CsvFormulaPolicy {
 /// Options shared by every converter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ConvertOptions {
-    /// Indentation for XML and YAML output. CSV has no indentation.
+    /// Indentation for XML, YAML, TypeScript and JSON Schema output. CSV has
+    /// no indentation.
     pub indent: IndentStyle,
     /// Sort object keys recursively (also orders CSV columns).
     pub sort_keys: bool,

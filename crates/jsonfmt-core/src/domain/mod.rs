@@ -1,22 +1,34 @@
 //! Domain layer: the JSON value model, value objects (options, formats,
-//! limits), errors, and the pure processing rules: serialization and the
-//! XML/CSV/YAML conversions. Nothing here performs I/O, and nothing imports
-//! `application`, `infrastructure`, iced or clap (enforced by
-//! `tests/architecture.rs`).
+//! limits), errors, and the pure processing rules: serialization, the
+//! XML/CSV/YAML conversions, TypeScript/JSON Schema generation, JSONPath
+//! queries, structural comparison, and the outline and token classification
+//! behind the GUI tree view and syntax highlighting. Nothing here performs
+//! I/O, and nothing imports `application`, `infrastructure`, iced or clap
+//! (enforced by `tests/architecture.rs`).
 
 pub(crate) mod convert;
+pub(crate) mod diff;
 mod entities;
 mod errors;
+pub(crate) mod generate;
 pub(crate) mod json_path;
 mod limits;
+pub(crate) mod number;
+pub mod outline;
+pub(crate) mod query;
 pub(crate) mod serialize;
+mod syntax;
+pub mod update;
 
+pub use diff::{DiffFormat, DiffKind, DiffOptions, DiffReport, DiffStep, Difference};
 pub use entities::{
     ConvertOptions, CsvFormulaPolicy, FormatOptions, IndentStyle, JsonDocument, JsonValue,
     OutputFormat, ValidationReport, ValueKind,
 };
 pub use errors::{DomainError, ErrorCategory, IoOperation, human_bytes, safe_snippet};
 pub use limits::Limits;
+pub use query::{JsonPathQuery, QueryOptions, QueryReport};
+pub use syntax::{Token, TokenKind, tokenize_line};
 
 /// True when `input` contains only the four JSON whitespace characters
 /// (space, tab, LF, CR). Such input is "empty" ([`DomainError::EmptyInput`]);

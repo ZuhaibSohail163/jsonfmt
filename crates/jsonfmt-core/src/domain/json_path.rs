@@ -32,6 +32,26 @@ pub(crate) fn render_path(path: &[PathSeg<'_>]) -> String {
     out
 }
 
+/// Appends `['name']` with RFC 9535 §2.7 normalized-path escaping (used by
+/// query results and comparison paths, e.g. `$['a\'b'][0]`).
+pub(crate) fn push_normalized_name(out: &mut String, name: &str) {
+    out.push_str("['");
+    for c in name.chars() {
+        match c {
+            '\'' => out.push_str("\\'"),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push_str("']");
+}
+
 fn is_identifier(s: &str) -> bool {
     let mut chars = s.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')

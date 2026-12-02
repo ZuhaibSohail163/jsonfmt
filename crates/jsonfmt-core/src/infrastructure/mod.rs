@@ -15,5 +15,7 @@ mod adapters;
 pub mod fs;
 mod json_parser;
 
-pub use adapters::{CsvConverter, JsonWriter, XmlConverter, YamlConverter};
+pub use adapters::{
+    CsvConverter, JsonSchemaGenerator, JsonWriter, TypeScriptGenerator, XmlConverter, YamlConverter,
+};
 pub use json_parser::SerdeJsonParser;
