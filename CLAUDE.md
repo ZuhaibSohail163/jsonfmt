@@ -25,6 +25,10 @@ Before changing behavior, read the contract it falls under: [docs/SPEC.md](docs/
   `jsonfmt-gui`, and no direct dependency on serde_json or format crates there.
 - The GUI's `App::update` stays pure and returns an `Effect`; I/O and work happen in
   `effects.rs` / `worker::off_thread`, never on the UI thread.
+- No HTTP/TLS crate in any workspace member (enforced): the applications never contact the
+  network. Update checking is deferred to v0.3.0 (D18); its port has no adapter (SPEC.md §10).
+- GUI background results use `TaskError` (`app/state.rs`): engine errors stay `DomainError`,
+  a crashed worker is `TaskError::Crashed` (ADR 0010). Never disguise a bug as a domain error.
 - Add a trait only when something is actually substituted (as the ports are, by fakes). Don't
   add DI frameworks, new layers or new crates without an ADR.
 - These rules are enforced by `crates/jsonfmt-core/tests/architecture.rs`. If it fails, fix the
@@ -55,6 +59,7 @@ Before changing behavior, read the contract it falls under: [docs/SPEC.md](docs/
 | Build | `cargo build-all` · release: `cargo build --workspace --release --locked` |
 | **Full local gate** | `pwsh scripts/check.ps1` (Windows) or `bash scripts/check.sh` |
 | Coverage | `cargo llvm-cov --workspace --locked --summary-only` |
+| Opt-in checks | TypeScript compile: `cargo test -p jsonfmt-core --test generation -- --ignored` (needs Deno) · JSONPath compliance suite: `JSONFMT_CTS=cts.json cargo test -p jsonfmt-core --test jsonpath_cts -- --ignored` |
 
 The aliases live in `.cargo/config.toml`. Always build with `--locked`.
 

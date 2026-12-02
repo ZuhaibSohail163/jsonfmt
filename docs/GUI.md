@@ -16,21 +16,85 @@ for the few intentional presentation differences).
 ## Layout
 
 ```
-┌───────────────────────────────────────────────────────────────────────────────┐
-│ [Format] [Minify] [Validate] [Convert] [to XML ▾]   [Indent: 2 ▾] [☐ Sort keys] │
-│ [Open…] [Paste (replace)] [New] [Save output…] [Copy output]    [System theme ▾] │
-│ ✓ Format done in 7 ms.                                              [Dismiss]   │
-├──────────────────────────────────────┬────────────────────────────────────────┤
-│ Input · people.json (unsaved edits)  │ Output · JSON · 342 bytes               │
-│ editable text                        │ read-only, selectable                   │
-└──────────────────────────────────────┴────────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────────────────────────────┐
+│ [Format] [Minify] [Validate] [Convert] [to XML ▾]       [Indent: 2 ▾] [☐ Sort keys] │
+│ [Open…] [Paste (replace)] [New] [Save output…] [Copy output]      [System theme ▾] │
+│ JSONPath [$.items[*].name] ☐ Show paths [Run query] │ [Compare with file…] [Compare with clipboard] [Tree view] │
+│ ✓ Format done in 7 ms.                                                [Dismiss]   │
+├──────────────────────────────────────┬────────────────────────────────────────────┤
+│ Input · people.json (unsaved edits)  │ Output · JSON · 342 bytes      [Text][Tree] │
+│ editable, syntax-highlighted text    │ read-only text, or the read-only tree       │
+└──────────────────────────────────────┴────────────────────────────────────────────┘
 ```
 
 - Below 760 px of width the panes stack vertically. The minimum window size is 480×360.
 - The "CSV formulas" picker appears only when CSV is the selected target.
+- The tools row does not wrap (iced rows never do). It fits the default 1100 px window; on
+  narrower windows its controls are compressed, so widen the window if labels are cut off.
 - Unavailable actions are disabled, and their tooltip says why (e.g. "Type, paste or open JSON
   to enable", "Run an operation to produce output first").
 - The output header shows "out of date (input changed)" after you edit the input.
+
+## Type generation and JSONPath queries (Tasks 1058, 1059)
+
+- **TypeScript / JSON Schema:** pick *to TypeScript* or *to JSON Schema* in the Convert
+  picker and press Convert. The output is TypeScript declarations or a draft 2020-12 schema
+  inferred from the input as one sample (rules in [SPEC.md §4.5–4.6](SPEC.md#45-typescript-declarations-task-1058)).
+  *Save output…* suggests `name.ts` or `name.schema.json`. The indent and *Sort keys*
+  settings apply.
+- **JSONPath query:** type an RFC 9535 query in the *JSONPath* box (for example
+  `$.store.book[?@.price < 10].title`) and press Enter or *Run query*. The output pane shows a
+  JSON array of the matches, and the status bar shows how many matched. *Show paths* adds each
+  match's normalized path (`$['store']['book'][0]`). An invalid query is reported in the
+  status bar with its character position, and nothing runs. Queries use RFC 9535 JSONPath;
+  jq syntax is not supported. Whitespace around the query is
+  ignored in the GUI. Queries run on a background thread like every other operation, and
+  their work and output are bounded ([SPEC.md §4.7](SPEC.md#47-jsonpath-queries-task-1059)).
+
+## Comparing documents (Task 1060)
+
+*Compare with file…* (or *Compare with clipboard*) compares the input, as the left document,
+with a second document. The comparison is structural: formatting and member order never
+count, arrays are compared by position, and numbers by value
+([SPEC.md §4.8](SPEC.md#48-structural-comparison-task-1060)). The output pane shows one line
+per difference, colored by kind: `+` added (green), `-` removed (red), `~` changed (amber).
+The line prefix also marks the kind, so the colors are not the only cue. A summary line ends
+the list. *Save output…* suggests `name.diff.txt`. If either document is not valid JSON, the
+status bar names it, for example `clipboard text: invalid JSON at line 1, column 4: …`. The
+comparison runs on a background thread, and an edit to the input while it runs discards the
+result, as for every operation.
+
+## Tree view (Task 1061)
+
+*Tree view*, or the *Tree* switch above the right pane, parses the input on a background
+thread and shows it as an expandable tree. Each row shows the member name or `[index]`, the
+value (scalars) or a count (`{3 members}`, `[120 items]`), and the JSON type. Click ▸ or ▾ to
+expand or collapse a node; *Collapse all* folds everything except the root. The tree is
+read-only: expanding and collapsing never changes the input.
+
+- **Large documents:** only expanded nodes produce rows, and a node shows its children 500 at
+  a time with a *Show 500 more* row. Only the rows inside the visible area are built as
+  widgets, so a document with a million elements opens immediately and scrolls smoothly.
+  Large-file preview mode (inputs over 2 MiB) works too, because the tree uses the whole
+  document.
+- After you edit the input, the header says the tree is out of date. *Tree view* or the
+  *Tree* switch rebuilds it. Invalid input shows the usual error in the status bar.
+- *Text* switches back to the output text; running any operation also shows its output.
+
+## Syntax highlighting (Task 1062)
+
+The input editor and JSON outputs (Format, Minify, JSON Schema, query results) are
+highlighted: member names, strings, numbers, booleans, `null`, punctuation and invalid text
+each have their own color. Invalid text is also bold. Comparison output uses the `+`/`-`/`~`
+colors above; XML, CSV, YAML and TypeScript output is not highlighted. The colors have
+separate light and dark sets, each checked by a test to reach at least 4.5:1 contrast (WCAG AA)
+on the theme's editor background. Highlighting uses iced's built-in editor highlighter
+interface. It is incremental (only changed lines are re-colored) and does not change editing,
+selection, cursor movement, copy or paste.
+
+**Limits:** highlighting is lexical, line by line. A member name whose `:` is on the next line
+is colored as a string. Structural errors such as a missing comma are not marked; Validate
+reports them with a location.
 
 ## Keyboard shortcuts (Task 1037)
 
@@ -134,6 +198,11 @@ the theme for contrast.
   support (no AccessKit integration), and buttons and pick-lists are not reachable with Tab.
   Choosing a conversion target or indent therefore needs a mouse. These are tracked as
   known limitations, not as passed criteria.
+- **v0.2.0 features:** the JSONPath box is a text field you can type in after clicking it;
+  the comparison and tree buttons, the tree's expand and collapse controls, and *Show more*
+  need a mouse (no keyboard focus traversal in iced 0.14). Tree rows have no screen-reader
+  semantics. Highlight colors are never the only cue: diff lines carry `+`/`-`/`~`, and
+  invalid text is bold.
 
 ## Error feedback (Task 1034)
 

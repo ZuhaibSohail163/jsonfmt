@@ -7,8 +7,11 @@ workbook. This file maps every task ID to its implementation and evidence. It is
 each change.
 
 **History:** v0.1.0 implemented 2026-11-21 on `impl/v0.1.0` and merged to `main` (PR #2) ·
-Phase 1 fix `b74bedd`/`552d68c` · Phase 2 `401038b` · Phase 3 (this update): branch
-`feature/v0.2.0` @ `401038b`, **uncommitted**. All verification: Windows 11 x64, Rust 1.99.1.
+Phase 1 fix `b74bedd`/`552d68c` · Phase 2 `401038b` · Phase 3 `9efd622`/`f7ced0c` · Phase 4 and
+the v0.2.0 closeout (this update, 2026-12-02): branch `feature/v0.2.0` @ `f7ced0c`,
+**uncommitted**. All verification: Windows 11 x64, Rust 1.99.1. The workspace version is prepared
+as **0.2.0**. It is **not tagged and not released**, and no GitHub Actions result has been
+observed for these changes.
 
 **Overall:** the v0.1.0 code (core, CLI, GUI), tests, CI/release automation, packaging
 configuration and documentation are implemented and merged. v0.1.0 is **not yet
@@ -42,10 +45,11 @@ No tag or release exists.
 | v0.0.3 Desktop GUI | 15 | 9 | 3 | 3 | 0 | 0 |
 | v0.1.0-rc Packaging | 16 | 6 | 2 | 8 | 0 | 0 |
 | v0.1.0 Distribution | 13 | 4 | 1 | 1 | 7 | 0 |
-| v0.2.0 Future | 6 | 0 | 0 | 0 | 0 | 6 |
+| v0.2.0 features (Phase 4) | 5 | 3 | 0 | 2 | 0 | 0 |
+| v0.3.0 (deferred from v0.2.0) | 1 | 0 | 1 | 0 | 0 | 0 |
 | Phase 2: repository standardization | 4 | 3 | 0 | 1 | 0 | 0 |
-| Phase 3: architecture, testing, documentation | 17 | 15 | 1 | 1 | 0 | 0 |
-| **Total** | **114** | **74** | **8** | **19** | **7** | **6** |
+| Phase 3: architecture, testing, documentation | 17 | 16 | 0 | 1 | 0 | 0 |
+| **Total** | **114** | **78** | **8** | **21** | **7** | **0** |
 
 Before this work: 1 task was complete (1001), 5 were partial (workspace scaffold, hello window,
 repo, CI skeleton, docs), and the rest had not started.
@@ -167,16 +171,37 @@ Paths are relative to the repository root. "core" = `crates/jsonfmt-core`, "cli"
 | 1079 | Rollback & hotfix protocol | docs/RELEASE_CHECKLIST.md | COMPLETE | dry-run procedure documented, not yet exercised | – |
 | 1088 | CLI quickstart & shell examples | docs/CLI.md §1 | COMPLETE | macOS/Linux shells not run (the Bash syntax was run in Git Bash) | commands run in Git Bash, PowerShell 7 and 5.1 |
 
-### v0.2.0: Future (not started by rule)
+### v0.2.0: features (Phase 4, 2026-12-02)
 
-| ID | Task | Status |
-|---|---|---|
-| 1058 | JSON → TypeScript/Schema | NOT STARTED |
-| 1059 | JSONPath query pane | NOT STARTED |
-| 1060 | JSON diff view | NOT STARTED |
-| 1061 | Tree view | NOT STARTED |
-| 1062 | Syntax highlighting | NOT STARTED |
-| 1063 | Auto-update check | NOT STARTED (would add network access; must be opt-in) |
+Task definitions were taken from the workbook (rows 59–64) and not renumbered. 1059's
+"jq-style querying" was implemented as standardized RFC 9535 JSONPath (the task title says
+JSONPath; jq syntax is not supported). Design decisions are in ADR 0011 (Proposed).
+
+| ID | Task | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| 1058 | JSON → TypeScript/Schema | `domain/generate/` (shared inference; separate TypeScript and draft 2020-12 renderers); `convert --to typescript\|json-schema`; GUI Convert picker; SPEC §4.5–4.6 | COMPLETE | types describe one sample (stated in the output) | unit + 4 integration + property tests; every schema meta-valid and accepting its sample (independent `jsonschema` crate); **`deno check` type-checks every generated file** and assigns each sample to its root type (opt-in test, run 2026-12-02); 14 new goldens; CLI and GUI parity |
+| 1059 | JSONPath query pane | `domain/query/` (RFC 9535 parser + bounded evaluator); `jsonfmt query [--paths]`; GUI JSONPath box; SPEC §4.7 | COMPLETE | `match()`/`search()` unsupported (no regex engine); GUI not clicked through by hand | RFC 9535 Table 2; **JSONPath Compliance Test Suite 672/672 applicable cases** (66 regex cases skipped); CLI black-box and parity; GUI state tests (trimming, invalid, stale) |
+| 1060 | JSON diff view | `domain/diff.rs`; `AppContext::{parse, compare}`; `jsonfmt diff [--format json-patch]` (exit 6 when different); GUI *Compare with file/clipboard* with colored lines; SPEC §4.8 | COMPLETE | arrays compared by position (documented); GUI not clicked through by hand | unit tests; property test: applying the JSON Patch to the left document yields the right one (2,048 cases); CLI black-box (exit 0/6, errors name the file); GUI state tests |
+| 1061 | Tree view | GUI `tree.rs` (expansion state, 500-child chunks, viewport window) over `domain::outline`; Text/Tree switch | NEEDS REVIEW | not exercised by hand: expand/collapse and large-tree scrolling were not interactively verified (see "GUI interaction attempt" below); mouse-only (iced) | 7 tree tests incl. a 1,000,000-element document; GUI state tests (never modifies the input, stale rebuild); view smoke test (only the viewport's rows built) |
+| 1062 | Syntax highlighting | GUI `highlight.rs`: iced `Highlighter` over `domain::tokenize_line`, theme-dependent colors; input and JSON/diff outputs | NEEDS REVIEW | light theme not viewed on screen; selection/editing with highlighting not exercised by hand; a key whose `:` is on the next line is colored as a string | token classification tests; **WCAG AA contrast ≥ 4.5:1 test for every color in light and dark**; window captures on Windows show highlighting in the dark system theme in the input and, after a real (window-posted) click on Format, in the formatted output |
+
+**GUI interaction attempt (2026-12-02).** To avoid global input, mouse and keyboard messages were
+posted only to the `jsonfmt-gui` window started for the test, and only that window was captured
+(`PrintWindow`). One click (Format) took effect: the formatted output appeared with highlighting.
+Later clicks (Tree view, theme picker) and all typed text did not reach the app or were not
+repainted. iced/winit ignore keyboard input while the window is not truly focused, and taking
+real focus would need global input, which was not used. So **none of the following was verified
+by hand**: light/dark theme switching, typing and selecting text, clipboard copy and paste,
+tree expand/collapse and large-tree scrolling, typing a JSONPath query, comparison,
+TypeScript/JSON Schema conversion through the picker, file open/save dialogs, error banners from
+interaction, and the narrow layout. All of these are covered by automated state and view tests
+(TESTING.md), and must be checked by hand with TESTING.md steps 11–15 before release.
+
+### v0.3.0 backlog (deferred from v0.2.0)
+
+| ID | Task | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| 1063 | Auto-update check | Moved to v0.3.0 with its original ID (decision D18, 2026-12-02). Groundwork only: `domain::update` (SemVer 2.0.0, channels, GitHub response parsing) and `application::update` (`ReleaseSource` port, `UpdateChecker`, 10 s timeout), unused by both applications; SPEC §10 | PARTIAL | not in v0.2.0: no network client, no settings file, no GUI controls; v0.2.0 is offline | 8 unit tests with fakes; architecture test rejects HTTP/TLS crates in every workspace member |
 
 ### Phase 2: Repository standardization (v0.2.0 preparation)
 
@@ -209,7 +234,7 @@ started. The baseline before Phase 3 was 176 tests passing (Windows).
 | 1097 | Infrastructure layer and composition root | `infrastructure/{json_parser,fs,adapters}.rs`; `composition.rs` (`AppContext::new`) | COMPLETE | – | adapter and composition tests; CLI/GUI use `infrastructure::fs` |
 | 1098 | CLI presentation separation | cli `run.rs` (workflows), `io.rs` (sources/streams/destination checks), `failure.rs` (stderr + exit code) | COMPLETE | – | 21 black-box tests and parity unchanged and passing; 4 new unit tests; headless (0 GUI crates) |
 | 1099 | GUI presentation separation | gui `app/{mod,state,message}.rs`, `launch.rs`, `effects.rs`; `mod.rs` convention | COMPLETE | `effects.rs`/`main.rs` remain manual-test only | 52 GUI tests pass; `cargo run-gui -- <file>` opened the window with the file (title checked) |
-| 1100 | Visibility, error handling, module conventions | narrowed visibility (use cases `pub(crate)`, CSV helpers private); `mod.rs` everywhere; one error type (ADR 0005) | PARTIAL | GUI still maps a crashed worker to `DomainError::Io`; the GUI error type of ADR 0010 (Proposed) is not implemented | clippy `-D warnings` clean; rustdoc `-D warnings` clean |
+| 1100 | Visibility, error handling, module conventions | narrowed visibility (use cases `pub(crate)`, CSV helpers private); `mod.rs` everywhere; one domain error type (ADR 0005); **Phase 4:** GUI `TaskError` (`Domain`, `Document`, `Crashed`) via `effects::settle` (ADR 0010) | COMPLETE | ADR 0010 awaits formal acceptance (D17) | clippy and rustdoc `-D warnings` clean; regression tests: a crashed worker is not an I/O error, and a real panicking worker thread is reported as a crash; engine error categories unchanged (parity tests) |
 | 1101 | Unit test standards and gaps | coverage-driven tests: error messages, composition, fs stream errors, GUI state values, view smoke test | COMPLETE | – | +12 tests; coverage 84.9% → 93.3% lines |
 | 1102 | Integration tests and regression fixtures | 7 new fixtures (escapes, CRLF, nested, escaped duplicate key, unterminated string, NBSP, truncated document), goldens, fixtures/README.md catalog; GUI parity over every fixture | COMPLETE | fixtures not moved (directory-driven tests) | existing goldens unchanged; CLI parity now ≈375 cases |
 | 1103 | Property-based tests | 3 new properties (minify∘format, sort order independence, lossless flat-string CSV) | COMPLETE | – | pass at 256 and 2,048 cases; found and fixed a CSV defect (single-column empty row) |
@@ -252,6 +277,10 @@ Minor, reversible defaults chosen during implementation. Each is documented wher
 | D13 | **Approved 2026-11-21.** Single-column CSV writes empty cells as `""` (Phase 3 fix) | SPEC.md §4.3 | `domain/convert/csv.rs` |
 | D14 | **Decided 2026-11-21.** ADR 0003 (layers) and 0008 (test organization) Accepted; 0010 (GUI error type) stays Proposed until implemented | docs/architecture/decisions/ | ADR status field |
 | D15 | **Reviewed 2026-11-21.** Phase 3 tasks 1094–1110: titles kept, dependencies and acceptance criteria corrected (see Phase 3 above) | this file, workbook | workbook rows 95–111 |
+| D16 | **Approved 2026-12-02.** `jsonfmt diff` exits **6** when the documents differ (0 when equal); 1 already means invalid input. Report on stdout in both cases, stderr empty (tested) | CLI.md §3, SPEC.md §4.8 | `DIFFERENCES_FOUND` in cli `run.rs` |
+| D17 | **Approved 2026-12-02.** ADR 0010 (GUI `TaskError`) and ADR 0011 (v0.2.0 feature design) reviewed against the code, wording corrected, both Accepted | docs/architecture/decisions/ | ADR status field |
+| D18 | **Deferred 2026-12-02.** No update checking in v0.2.0; task 1063 moved to v0.3.0 with its ID. v0.2.0 stays offline: no HTTP/TLS dependency, settings file or update controls | SPEC.md §10, PRIVACY.md | workbook row 64 (release v0.3.0) |
+| D19 | **Approved 2026-12-02.** RFC 9535 JSONPath is the query language; jq syntax is not supported (tested: jq input exits 2) | SPEC.md §4.7, CLI.md, GUI.md | – |
 
 ## Contradictions and ambiguities in the plan
 
@@ -292,6 +321,10 @@ Minor, reversible defaults chosen during implementation. Each is documented wher
 | *Phase 3:* TESTING/CONTRIBUTING/.gitignore named a `proptest-regressions/` directory; proptest actually writes `tests/properties.proptest-regressions` | docs corrected; the file is committed |
 | *Phase 3:* README said release assets "are published" although no release exists; listed Intel macOS as CI-tested | README states the real release and platform status |
 | *Phase 3:* the GUI parity test covered 4 hard-coded fixtures | now iterates every valid fixture |
+| *Phase 4:* `cargo deny` failed on `pin-project-lite` 0.2.17 (a GUI transitive dependency), which was yanked upstream after Phase 3 | `cargo update -p pin-project-lite` → 0.2.19 (only change in `Cargo.lock` besides the new dev-dependency) |
+| *Phase 4:* a crashed GUI worker was reported as an I/O error (task 1100) | `TaskError::Crashed` (ADR 0010) |
+| *Closeout:* the CI `cargo-deny` job failed ("advisories FAILED") on the committed lockfile (`f7ced0c`, also `main`): `pin-project-lite` 0.2.17 is **yanked** (`yanked = "deny"`); no RUSTSEC/GHSA advisory is involved | already fixed in the working tree (0.2.19); reproduced locally by running `cargo deny` 0.22 on the committed trees; the `license-not-encountered` lines are warnings only |
+| *Closeout:* `jsonfmt query '$.a | .b'` reported "whitespace is not allowed at the end of a query" | the error now names the first non-blank character (`unexpected character '|'`); unit and CLI tests |
 
 ## Release-by-release summary
 
@@ -307,23 +340,35 @@ Minor, reversible defaults chosen during implementation. Each is documented wher
 - **v0.1.0 Distribution:** documentation complete. Store manifests prepared and validated
   (WinGet). Publication, tap creation, signing and store submissions are blocked on credentials
   and your approval.
+- **v0.2.0 features:** generation, query and diff complete on Windows (CLI and GUI); tree view
+  and highlighting implemented and tested, with manual checks pending; update checking deferred to
+  v0.3.0 (D18). Release-candidate preparation is in RELEASE_CHECKLIST.md ("v0.2.0 release candidate").
 
 ## Handoff: next steps in order
 
-1. Review and commit Phase 3 (suggested groups below), push `feature/v0.2.0`, open a PR, and
-   check the CI run, including the new `coverage` job and the rustdoc step.
-2. Decide the earlier D1–D12 (D13–D15 were decided on 2026-11-21), and ADR 0010 when GUI
-   error handling is next changed (completes task 1100).
-3. Enable branch protection with the required checks (RELEASE_CHECKLIST Gate 0) if not done.
-4. Release path for v0.1.0 is unchanged: tag `v0.1.0-rc.1` → review the draft release and
+1. Review and commit (suggested groups below), push `feature/v0.2.0`, and confirm that the CI
+   `cargo-deny` job now passes (it failed on `f7ced0c` because of the yanked crate) and that
+   the test jobs pass on Linux, Windows and macOS (tasks 1106, 1069).
+2. Run the manual GUI smoke test steps 1–15 on Windows, macOS and Linux; this completes 1061
+   and 1062. Decide the earlier D1–D12.
+3. v0.3.0: task 1063 (update checking) needs the transport, settings and privacy decisions
+   listed in SPEC.md §10.
+4. Enable branch protection with the required checks (RELEASE_CHECKLIST Gate 0) if not done.
+5. Release path for v0.1.0 is unchanged: tag `v0.1.0-rc.1` → review the draft release and
    installer smoke results → manual GUI smoke on Windows/macOS/Linux → signing decision →
    publish (approval) → packaging manifests.
-5. Then the v0.2.0 product features (tasks 1058–1063).
+6. Then the v0.2.0 release candidate (RELEASE_CHECKLIST "v0.2.0 release candidate").
 
 ## Suggested commits
 
 v0.1.0 was committed as `a39d2e0` (merged in PR #2), Phase 1 as `b74bedd`/`552d68c`, and
-Phase 2 as `401038b`. Phase 3 is suggested as two commits, because the core module moves,
+Phase 2 as `401038b`, and Phase 3 as `9efd622`/`f7ced0c`. Phase 4 plus the closeout are suggested
+as two commits (code, dependencies, version and tests; then documentation and tracking). The exact
+PowerShell commands and the independent gate results are in the closeout report. The version
+bump lives in commit 1 because `Cargo.toml` and `Cargo.lock` must change together for `--locked`
+builds. `scripts/check.sh` (pre-existing mode change) stays out.
+ Phase 3's suggestion is kept
+below for history. Phase 3 was suggested as two commits, because the core module moves,
 the CLI/GUI import paths and the tests only compile together. Each commit's tree was checked
 on its own with the full local gate. `scripts/check.sh` has a pre-existing mode-only change
 that is not part of Phase 3; the path lists below leave it out.

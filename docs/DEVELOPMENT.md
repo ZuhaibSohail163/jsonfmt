@@ -134,7 +134,9 @@ Installers and release packaging are separate; see [BUILD.md](../BUILD.md).
 | CLI black-box tests (run the compiled `jsonfmt`) | `cargo test -p jsonfmt-cli --test cli` |
 | CLI ↔ core parity | `cargo test -p jsonfmt-cli --test parity` |
 | Show `println!` output | append `-- --nocapture` |
-| Ignored tests | `cargo test-all -- --ignored` (none exist today; the command is valid) |
+| Ignored (opt-in) tests | `cargo test-all -- --ignored`. Two exist, both needing external tools: the TypeScript compile check (`--test generation`, needs [Deno](https://deno.com) on PATH) and the JSONPath compliance suite (`--test jsonpath_cts`, needs `JSONFMT_CTS=path/to/cts.json`, see the file header) |
+| Generated TypeScript compiles | `cargo test -p jsonfmt-core --test generation -- --ignored` (needs `deno`) |
+| JSONPath Compliance Test Suite | `JSONFMT_CTS=cts.json cargo test -p jsonfmt-core --test jsonpath_cts -- --ignored --nocapture` |
 | More property-test cases | `PROPTEST_CASES=2048 cargo test -p jsonfmt-core --test properties` (PowerShell: `$env:PROPTEST_CASES=2048`) |
 | Regenerate golden files after an intended output change | `UPDATE_GOLDEN=1 cargo test -p jsonfmt-core --test engine golden`, then review `git diff fixtures/expected` |
 | Architecture rules (crate graph, core layers, CI coverage) | `cargo test -p jsonfmt-core --test architecture` (also part of `cargo test-all`) |

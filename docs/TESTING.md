@@ -6,8 +6,10 @@ Everything automated runs with one command (alias `cargo test-all`):
 cargo test --workspace --locked
 ```
 
-**Current result (2026-11-21, Windows 11 x64, Rust 1.99.1): 206 tests pass, 0 fail, 0 ignored**,
-across 10 test binaries plus doctests. CI runs the same suite on Ubuntu 24.04, Windows and macOS
+**Current result (2026-12-02, Windows 11 x64, Rust 1.99.1): 313 tests pass, 0 fail, 2 ignored**
+(Phase 3 ended at 206), across 12 test binaries plus doctests. The 2 ignored tests are opt-in
+checks that need external tools (Deno; the downloaded JSONPath compliance suite). Both were run
+and passed on 2026-12-02, see below. CI runs the same suite on Ubuntu 24.04, Windows and macOS
 (`.github/workflows/ci.yml`). Results from those runners exist only on GitHub and were not
 observed in this session. Organization rules are in
 [ADR 0008](architecture/decisions/0008-test-organization-and-enforcement.md); commands for
@@ -15,7 +17,7 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 
 ## Test inventory
 
-### `jsonfmt-core`: 77 unit + 39 integration + 4 doctests
+### `jsonfmt-core`: 135 unit + 47 integration (2 opt-in) + 6 doctests
 
 | Level | Where | Count | Covers |
 |---|---|---|---|
@@ -24,35 +26,46 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 | Serialization | `src/domain/serialize.rs` | 5 | 2/4/tab indent, recursive sort, input order, escaping, exact numbers, top-level primitives |
 | Conversions | `src/domain/convert/{xml,csv,yaml}.rs` | 7 + 8 + 4 | mapping tables, escaping, invalid XML names, unrepresentable characters with JSON path, CSV quoting, sparse rows, formula policies, single-column empty cells, YAML quoting and indentation |
 | JSON path | `src/domain/json_path.rs` | 1 | `$`, `.key`, `[i]`, `["odd key"]` |
-| Use cases with fakes | `src/application/use_cases.rs` | 11 | each use case: success, empty input, parse-error propagation, size limit, converter dispatch, unknown target; fakes record calls |
+| Type generation (v0.2.0) | `src/domain/generate/{infer,typescript,schema}.rs` | 4 + 7 + 4 | shape merging (optional fields, unions, integers), TypeScript names/quoting/nullability/determinism, schema types/required/items/unions/sorting |
+| JSONPath (v0.2.0) | `src/domain/query/{parse,eval,mod}.rs` | 4 + 4 + 6 | RFC 9535 grammar (accepted and rejected queries with positions, length and nesting limits), slices, indexes, comparison semantics, **RFC 9535 Table 2**, filters/functions, normalized paths, output and step bounds |
+| Exact numbers (v0.2.0) | `src/domain/number.rs` | 4 | value equality across spellings (`1` = `1.0` = `1e0`), exact ordering beyond f64, huge exponents |
+| Diff (v0.2.0) | `src/domain/diff.rs` | 7 | identical documents, added/removed/changed/nested, null vs missing, type changes, positional arrays, value shortening, JSON Patch, path escaping |
+| Outline, tokens (v0.2.0) | `src/domain/{outline,syntax}.rs` | 3 + 4 | windowed children, previews, key labels; every token class, escapes, invalid text, char-boundary ranges |
+| Update rules (v0.2.0) | `src/domain/update.rs`, `src/application/update.rs` | 5 + 3 | SemVer 2.0.0 precedence chain, invalid versions, channels, defensive GitHub response parsing, errors; checker with a fake source (available/up to date/none, failures, timeout contract) |
+| Use cases with fakes | `src/application/use_cases.rs` | 13 | each use case: success, empty input, parse-error propagation, size limit, converter dispatch, unknown target; fakes record calls |
 | Commands, dispatcher | `src/application/{commands,context}.rs` | 1 + 3 | command contracts; `Send + Sync + Clone`, advertised targets, routing |
 | Composition | `src/composition.rs` | 1 | `AppContext::new/default/with_limits` wiring |
 | Parser | `src/infrastructure/json_parser.rs` | 14 | locations (character columns), duplicate keys (small and hashed objects, escaped spellings), depth/size limits, numbers, escapes, unclosed-construct diagnostics, escaped quote at string end |
 | Filesystem | `src/infrastructure/fs.rs` | 6 | decoding (BOM, UTF-16, NUL, invalid UTF-8), bounded and failing streams, file errors, atomic write / no-clobber / permissions |
-| Port adapters | `src/infrastructure/adapters.rs` | 2 | adapters forward to the domain functions and report their targets |
-| End to end | `tests/engine.rs` | 14 | real `AppContext`: **golden files** for every valid fixture × 6 outputs; XML well-formedness (quick-xml); YAML round trip (serde_yaml_ng); CSV parse-back (csv); every invalid fixture → *invalid input*; Phase 1 order regression |
+| Port adapters | `src/infrastructure/adapters.rs` | 3 | adapters forward to the domain functions and report their targets |
+| End to end | `tests/engine.rs` | 14 | real `AppContext`: **golden files** for every valid fixture × 8 outputs (incl. `.ts`, `.schema.json`); XML well-formedness (quick-xml); YAML round trip (serde_yaml_ng); CSV parse-back (csv); every invalid fixture → *invalid input*; Phase 1 order regression |
 | Edge cases, limits | `tests/edge_cases.rs` | 6 | unicode/escapes across operations, depth boundaries, 1,000,000 `[` without stack overflow, size limit on every command, 29 malformed documents, 10 MB document |
-| Properties / fuzzing | `tests/properties.rs` | 11 | format/minify preserve values and are idempotent; `minify(format(x)) == minify(x)`; sort is order-independent; XML always well-formed or a typed error; YAML round-trips; CSV round-trips flat string records exactly; CSV never emits an unescaped formula; arbitrary bytes/strings/mutated documents never panic |
-| Architecture | `tests/architecture.rs` | 6 | crate rules on the real `cargo metadata` graph, core layer rules, CI runs the gate on the whole workspace; negative tests prove the checkers fail on violations |
+| Properties / fuzzing | `tests/properties.rs` | 13 | format/minify preserve values and are idempotent; `minify(format(x)) == minify(x)`; sort is order-independent; XML always well-formed or a typed error; YAML round-trips; CSV round-trips flat string records exactly; CSV never emits an unescaped formula; arbitrary bytes/strings/mutated documents never panic; **v0.2.0:** a generated schema is meta-valid and accepts its sample; applying the diff's JSON Patch to the left document yields the right one |
+| Type generation (v0.2.0) | `tests/generation.rs` | 4 + 1 opt-in | every fixture and sample: schema valid against the draft 2020-12 meta-schema and accepting its sample (independent `jsonschema` crate); schemas reject other shapes; determinism; TypeScript structure. Opt-in: **`deno check`** type-checks every generated file and assigns each sample to its `Root` type |
+| JSONPath compliance (v0.2.0) | `tests/jsonpath_cts.rs` | 1 opt-in | the official JSONPath Compliance Test Suite: **672 passed, 0 failed, 66 skipped** (`match`/`search`) on 2026-12-02; a probe that reversed result order produced 140 failures, proving the harness checks results |
+| Architecture | `tests/architecture.rs` | 6 | crate rules on the real `cargo metadata` graph (incl. **no HTTP/TLS crate in any member**, v0.2.0), core layer rules, CI runs the gate on the whole workspace; negative tests prove the checkers fail on violations |
 | Documentation | `tests/docs.rs` | 2 | every relative Markdown link and `#anchor` in the repository resolves |
-| Doctests | `lib.rs`, `composition.rs`, `domain/mod.rs` | 4 | public API examples compile and run |
+| Doctests | `lib.rs`, `composition.rs`, `domain/mod.rs`, `domain/query/mod.rs`, `domain/syntax.rs` | 6 | public API examples compile and run |
 
-### `jsonfmt-cli`: 12 unit + 22 integration
+### `jsonfmt-cli`: 12 unit + 33 integration
 
 | Level | Where | Count | Covers |
 |---|---|---|---|
 | Unit | `src/{args,run,io,failure}.rs` | 3 + 4 + 4 + 1 | clap consistency, help lists every core format, exit-code table; stdout/stderr separation, terminal-stdin guard; input sources, broken pipe, stdout failure, destination checks; failure → stderr line + exit code |
-| Black box | `tests/cli.rs` | 21 | runs the **compiled `jsonfmt`** with `DISPLAY`/`WAYLAND_DISPLAY` removed: help/version, every usage error (exit 2), stdin/file/`-`, options, CRLF, primitives, validate (single, batch, quiet), every invalid fixture (exit 1), BOM/UTF-16/invalid UTF-8, exit codes 1–5, 64 MiB+1 stdin, `-o` create/refuse/`--force`, failed run leaves file intact, input = output conflict, unwritable destination, golden conversions, CSV policies, Phase 1 regression |
-| CLI ↔ core parity | `tests/parity.rs` | 1 (≈375 cases) | every valid/invalid fixture × 15 option sets: stdout = core output + newline; failures give the same exit code and message |
+| Black box | `tests/cli.rs` | 32 | runs the **compiled `jsonfmt`** with `DISPLAY`/`WAYLAND_DISPLAY` removed: help/version, every usage error (exit 2), stdin/file/`-`, options, CRLF, primitives, validate (single, batch, quiet), every invalid fixture (exit 1), BOM/UTF-16/invalid UTF-8, exit codes 1–5, 64 MiB+1 stdin, `-o` create/refuse/`--force`, failed run leaves file intact, input = output conflict, unwritable destination, golden conversions, CSV policies, Phase 1 regression; **v0.2.0:** TypeScript/JSON Schema targets and aliases, `query` (matches, `--paths`, no match, options, files, overwrite protection, invalid queries exit 2 without reading input), `diff` (exit 0/6 with the report on stdout and an empty stderr, text, JSON Patch, stdin, errors naming the file, overwrite and input protection), jq syntax rejected (exit 2) |
+| CLI ↔ core parity | `tests/parity.rs` | 1 (528 cases) | every valid/invalid fixture (24) × 22 option sets (incl. the new targets and three queries): stdout = core output + newline; failures give the same exit code and message |
 
-### `jsonfmt-gui`: 52 unit (binary crate)
+### `jsonfmt-gui`: 82 unit (binary crate)
 
 | Level | Where | Count | Covers |
 |---|---|---|---|
-| State machine | `src/app/tests.rs` | 38 | every `Message`; emitted `Effect`s; stale-result protection (edit during run, superseded job, cancel); unsaved-work confirmations; overwrite confirmation; large-file preview; clipboard and toolbar paste (replace, idempotent, confirmation); shortcuts; themes; Phase 1 regression through every input path |
-| State values | `src/app/state.rs` | 2 | every confirmation prompt, theme labels |
-| GUI ↔ core parity | `src/worker.rs` | 3 | the worker produces exactly the golden outputs for **every** valid fixture; same error categories as the CLI |
-| View | `src/view.rs` | 3 | widget tree builds in every UI state (no window needed); labels; Ctrl+V is a single editor paste |
+| State machine | `src/app/tests.rs` | 57 | every `Message`; emitted `Effect`s; stale-result protection (edit during run, superseded job, cancel); unsaved-work confirmations; overwrite confirmation; large-file preview; clipboard and toolbar paste (replace, idempotent, confirmation); shortcuts; themes; Phase 1 regression through every input path; **v0.2.0:** query (trimming, options, invalid/empty, no match, stale), tree view (build off-thread, toggle, show more, collapse, pane switch, stale rebuild, never modifies the input), compare (file and clipboard, errors name the document, stale result discarded), output highlighting language |
+| State values | `src/app/state.rs` | 3 | every confirmation prompt, theme labels, activity labels |
+| GUI ↔ core parity | `src/worker.rs` | 3 | the worker produces exactly the golden outputs (incl. TypeScript/JSON Schema) for **every** valid fixture; same error categories as the CLI |
+| View | `src/view.rs` | 4 | widget tree builds in every UI state, incl. query results, comparison, tree view in both themes and scrolled (only the viewport's rows are built); labels; Ctrl+V is a single editor paste |
+| Tree state (v0.2.0) | `src/tree.rs` | 7 | expand/collapse, remembered nested expansion, chunks of 500 with show-more, scalar roots, viewport window, label/preview bounds, **1,000,000-element document stays bounded** |
+| Highlighting (v0.2.0) | `src/highlight.rs` | 5 | **WCAG AA contrast ≥ 4.5:1 for every color on the light and dark editor backgrounds**, distinct colors, JSON/diff/plain classification, bold invalid text, changed-line tracking |
+| Task errors (v0.2.0, Task 1100) | `src/effects.rs` | 2 | a crashed worker is `TaskError::Crashed`, not an I/O error; engine errors keep their category; a real panicking worker thread is reported as a crash |
 | Launch, shortcuts | `src/{launch,shortcuts}.rs` | 2 + 4 | `jsonfmt-gui [FILE]` arguments, refusal of CLI subcommands; shortcut table with the platform command key |
 
 The **cross-interface parity** argument (task 1089) works by transitivity. The CLI binary is
@@ -86,7 +99,8 @@ in [DEVELOPMENT.md](DEVELOPMENT.md#coverage)). Baseline on Windows 11, 2026-11-2
 | Scope | Lines | Regions |
 |---|---|---|
 | Workspace, start of Phase 3 | 84.93% | 85.65% |
-| **Workspace, end of Phase 3** | **93.30%** | **93.41%** |
+| Workspace, end of Phase 3 | 93.30% | 93.41% |
+| **Workspace, end of Phase 4 (2026-12-02)** | **94.05%** | **93.72%** |
 
 | Module | Lines | Note |
 |---|---|---|
@@ -96,7 +110,10 @@ in [DEVELOPMENT.md](DEVELOPMENT.md#coverage)). Baseline on Windows 11, 2026-11-2
 | CLI: all modules | 93–100% | |
 | GUI: `app/`, `worker.rs`, `shortcuts.rs`, `launch.rs` | 95–100% | |
 | GUI: `view.rs` | 89.3% | the `responsive` layout closure runs only at layout time |
-| GUI: `effects.rs`, `main.rs` | 0% | iced runtime wiring, dialogs and clipboard need a live window; covered by the manual GUI smoke test |
+| core v0.2.0: `outline`, `syntax`, `number`, TypeScript 100%; diff 98.6%; schema 98.9%; infer 97.1%; query evaluator 92.9%, parser 86.9% (error branches); update rules 95.6%, checker 90.0% | | |
+| GUI v0.2.0: `highlight.rs` 100%, `tree.rs` 99.1% | | |
+| GUI: `effects.rs` | 22.7% | only `settle` is unit-tested; iced runtime wiring, dialogs and clipboard need a live window |
+| GUI: `main.rs` | 0% | iced application wiring; covered by the manual GUI smoke test |
 
 The integration tests that run the CLI binary are included (cargo-llvm-cov instruments spawned
 workspace binaries). There is **no coverage threshold** yet. CI uploads an lcov report
@@ -138,9 +155,17 @@ OS before a release and record the result in [RELEASE_CHECKLIST.md](RELEASE_CHEC
 9. Open a >2 MiB file → "Large file" notice; Format works; Save writes the full output.
 10. Close the window with unsaved edits → confirmation → Cancel keeps the window.
 
+v0.2.0 additions:
+
+11. Type `$[*].name` in the JSONPath box with `people.json` loaded → Enter → three names, "Query found 3 matches". Type `$[` → red error with position; nothing runs.
+12. Convert *to TypeScript* and *to JSON Schema* → output appears; *Save output…* suggests `people.ts` / `people.schema.json`.
+13. Copy a modified version of the input, then *Compare with clipboard* → colored `+`/`-`/`~` lines and a summary. *Compare with file…* with an invalid file → the error names the file.
+14. *Tree view* → expand and collapse nodes; open a large array file (e.g. 1,000,000 elements) → *Show 500 more*; scrolling stays smooth; edit the input → "out of date".
+15. Highlighting is readable in the System, Light and Dark themes; selection, cursor movement, copy and paste in the input behave normally.
+
 | OS | Result |
 |---|---|
-| Windows 11 x64 | Steps 1–2 verified by screenshot on 2026-11-21 (dark system theme). In Phase 3, `cargo run-gui -- <file>` opened the window with the file loaded (title checked). Steps 3–10 are covered by unit tests but not yet clicked through by hand. |
+| Windows 11 x64 | Steps 1–2 verified by screenshot on 2026-11-21 (dark system theme). In Phase 3, `cargo run-gui -- <file>` opened the window with the file loaded (title checked). On 2026-12-02 the v0.2.0 window was launched with `people.json` and with an invalid fixture and captured (window only): the tools row, the Text/Tree switch and JSON highlighting in the dark system theme render correctly. A window-targeted interaction attempt (messages posted only to the test window, no global input) confirmed one click: Format produced highlighted output. Further clicks and all typed text did not take effect (iced ignores keyboard input in a window without real focus). **Steps 3–15 are therefore not verified by hand**; they are covered by automated state and view tests. The light theme was not viewed. |
 | macOS | not yet run |
 | Linux | not yet run (CI launches the GUI under Xvfb in `release.yml`) |
 
@@ -148,6 +173,8 @@ OS before a release and record the result in [RELEASE_CHECKLIST.md](RELEASE_CHEC
 
 The commands in [CLI.md §1](CLI.md#1-quickstart) were run against `target/release/jsonfmt` on
 2026-11-21 in Git Bash and in PowerShell 7 (Windows 11), excluding the `curl` and CI snippets.
+The v0.2.0 examples (`convert --to typescript/json-schema`, `query`, `diff`) were run against a
+debug build on 2026-12-02 in Git Bash, PowerShell 7 and Windows PowerShell 5.1.
 The diagnostic examples in CLI.md are copied from real output. `tests/docs.rs` keeps the
 repository's relative links and anchors valid.
 
@@ -158,6 +185,10 @@ repository's relative links and anchors valid.
   (`effects.rs`, `main.rs` have 0% automated coverage).
 - macOS and Linux have not been tested on a physical machine. CI covers build, tests and smoke runs.
 - Layer rules inside the core are checked by source scanning (no module-level metadata exists in Rust).
+- The TypeScript compile check and the JSONPath compliance suite are opt-in (they need Deno and
+  a downloaded file), so CI does not run them.
+- Update checking (Task 1063) is deferred to v0.3.0. Only its groundwork (rules and port) is
+  unit-tested; there is no end-to-end test against GitHub (SPEC.md §10).
 - The installer upgrade test reinstalls the same version. A true N-1 → N upgrade can only run
   after a first public release.
 - `packaging.yml` assumes `winget` is present on the `windows-latest` runner image. If it is

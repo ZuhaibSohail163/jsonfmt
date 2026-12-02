@@ -100,3 +100,27 @@ then delete the draft and the tag. This exercises steps 3–4 without publishing
 See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md#release-by-release-summary). As of
 2026-11-21 the code is **not yet release-ready**: Gate 0, Gate 2 (no tag built yet) and the
 macOS/Linux parts of Gate 3 are open, and signing (Gate 4) is waiting on certificates.
+
+## v0.2.0 release candidate
+
+v0.2.0 features (Tasks 1058–1062) and the GUI error type (Task 1100) are implemented on
+`feature/v0.2.0`. Update checking (Task 1063) was deferred to v0.3.0 (D18); v0.2.0 is offline.
+Before tagging `v0.2.0-rc.1`, in addition to Gates 0–4:
+
+- [x] Decisions D16 (diff exit code 6), D17 (ADRs 0010/0011 accepted), D18 (update checking
+      deferred to v0.3.0) and D19 (RFC 9535 JSONPath) made on 2026-12-02.
+- [x] Version prepared: `[workspace.package] version = "0.2.0"` and the `jsonfmt-core`
+      dependency version in `Cargo.toml`; workspace entries in `Cargo.lock`. Packaging templates
+      use `@VERSION@` and need no edit. `release.yml` checks that the tag matches this version.
+- [x] `cargo deny check` clean locally (2026-12-02) after replacing the yanked
+      `pin-project-lite` 0.2.17 with 0.2.19.
+- [ ] CI green on Linux, Windows and macOS, including the `cargo-deny` job that failed on
+      `f7ced0c` (not yet observed for the new commits).
+- [ ] Manual GUI smoke test on each OS, steps 1–15 of [TESTING.md](TESTING.md#manual-gui-smoke-test),
+      in the light and dark themes. On Windows only launch, highlighting and one Format click
+      were confirmed; everything interactive is open (IMPLEMENTATION_STATUS.md, "GUI interaction
+      attempt").
+- [ ] Release notes from [CHANGELOG.md](../CHANGELOG.md) (section 0.2.0).
+- [ ] Tag `v0.2.0-rc.1` and review the draft release (release action; not done).
+
+Nothing in Phase 4 or the closeout changed packaging, signing, publishing or the release workflow.

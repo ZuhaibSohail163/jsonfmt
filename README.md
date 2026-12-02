@@ -5,7 +5,7 @@ tool**. Both are written in Rust and share one engine, so they always give the s
 
 | | Desktop app | Command line |
 |---|---|---|
-| Command | `jsonfmt-gui [FILE]` | `jsonfmt <format\|minify\|validate\|convert> …` |
+| Command | `jsonfmt-gui [FILE]` | `jsonfmt <format\|minify\|validate\|convert\|query\|diff> …` |
 | Built with | [iced](https://iced.rs) 0.14 | [clap](https://docs.rs/clap) 4 |
 | Needs a display | yes | **no**: works over SSH, in containers and in CI |
 | Docs | [docs/GUI.md](docs/GUI.md) | [docs/CLI.md](docs/CLI.md) |
@@ -16,9 +16,12 @@ tool**. Both are written in Rust and share one engine, so they always give the s
 there are no downloadable binaries yet; build from source (below). The remaining release gates
 (clean-machine installer tests, macOS/Linux manual checks, code signing, store publication) are
 tracked in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) and
-[docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md). The v0.2.0 product features
-(JSON Schema/TypeScript generation, JSONPath, diff, tree view, syntax highlighting) are planned,
-not implemented.
+[docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
+
+**v0.2.0: version prepared on `feature/v0.2.0`, not tagged or released.** The v0.2.0 features below are
+implemented and tested on Windows: TypeScript/JSON Schema generation, JSONPath queries,
+structural diff, tree view and syntax highlighting. Update checking was deferred to v0.3.0;
+v0.2.0 stays fully offline. See the v0.2.0 section of the release checklist.
 
 ## Features
 
@@ -28,6 +31,13 @@ not implemented.
   `invalid JSON at line 3, column 1: trailing comma`, or for incomplete input
   `… the object opened at line 1, column 1 is not closed`.
 - **Convert**: JSON → XML, CSV (with spreadsheet formula-injection protection) or YAML.
+- **Generate types** (v0.2.0): TypeScript declarations or a JSON Schema (draft 2020-12) inferred
+  from a sample document.
+- **Query** (v0.2.0): RFC 9535 JSONPath, e.g. `$.store.book[?@.price < 10].title`.
+- **Diff** (v0.2.0): structural comparison of two documents (formatting and member order
+  ignored), as readable text or RFC 6902 JSON Patch.
+- **Tree view and syntax highlighting** (v0.2.0, desktop app): a read-only expandable tree that
+  stays fast on large documents, and colored JSON in both themes.
 - **Faithful**: numbers keep every digit (no float rounding), input key order is kept, and
   duplicate keys are reported instead of silently dropped.
 - **Safe files**: atomic writes, no overwrite without confirmation or `--force`, bounded memory
@@ -68,9 +78,13 @@ cat data.json | jsonfmt minify > data.min.json  # stdin → stdout
 jsonfmt validate *.json && echo "all valid"     # exit status 0 = valid
 jsonfmt convert --to csv users.json -o users.csv
 jsonfmt convert --to yaml --sort-keys config.json
+jsonfmt convert --to typescript sample.json -o types.ts
+jsonfmt query '$.items[*].id' data.json
+jsonfmt diff old.json new.json                  # exit 0 = equal, 6 = different
 ```
 
-Exit codes: `0` ok · `1` invalid JSON · `2` usage · `3` I/O · `4` conversion · `5` limit.
+Exit codes: `0` ok · `1` invalid JSON · `2` usage · `3` I/O · `4` conversion · `5` limit ·
+`6` documents differ (`diff` only).
 PowerShell examples, every option, and install locations are in [docs/CLI.md](docs/CLI.md);
 error messages are explained in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
@@ -156,6 +170,7 @@ assets/icons/          application icons
 | CLI reference | [docs/CLI.md](docs/CLI.md) |
 | Desktop app | [docs/GUI.md](docs/GUI.md) |
 | Architecture, ADRs | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/architecture/](docs/architecture/) |
+| Changes per version | [CHANGELOG.md](CHANGELOG.md) |
 | Development workflow and extension guide | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) |
 | Testing and coverage | [docs/TESTING.md](docs/TESTING.md) |
 | Building, packaging, releasing | [BUILD.md](BUILD.md), [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) |

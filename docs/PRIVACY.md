@@ -2,9 +2,13 @@
 
 JSON Formatter (`jsonfmt` and `jsonfmt-gui`) processes your data **locally only**.
 
-- **No network access.** Neither program opens network connections. No updates are checked
-  (the auto-update notice is a v0.2.0 backlog item, Task 1063, and would be opt-in), no
-  telemetry or analytics is collected, and no crash reports are sent.
+- **No network access.** Neither program opens network connections, including the v0.2.0
+  features (type generation, queries, comparison, tree view and highlighting all run locally).
+  No updates are checked, no telemetry or analytics is collected, and no crash reports are
+  sent. v0.2.0 has no update checking (it was deferred to v0.3.0, Task 1063), and an automated
+  test rejects any HTTP or TLS dependency. If update checking is added in a later version, it
+  will be opt-in and will contact only the project's GitHub releases without sending document
+  data, and this page will be updated first ([SPEC.md §10](SPEC.md#10-update-checking-task-1063)).
 - **No uploads.** Documents are read from files you choose, standard input or the clipboard,
   and written only to stdout, the output pane, the clipboard (when you press *Copy output*) or
   files you choose.

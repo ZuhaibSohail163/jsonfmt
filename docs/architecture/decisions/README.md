@@ -13,7 +13,8 @@ Records marked *recorded retroactively* describe decisions made during the v0.1.
 implementation and Phase 2, which were merged (PR #2 and later commits). They were written down
 in Phase 3 using only the reasoning already documented at the time (SPEC.md, ARCHITECTURE.md,
 BUILD.md, IMPLEMENTATION_STATUS.md). The Phase 3 records were reviewed by the maintainer
-(decision D14): 0003 and 0008 are Accepted; 0010 stays *Proposed* until it is implemented.
+(decision D14): 0003 and 0008 are Accepted. The Phase 4 records 0010 and 0011 were reviewed
+against the implementation and accepted (decision D17, 2026-12-02).
 
 | ADR | Title | Status |
 |---|---|---|
@@ -26,4 +27,5 @@ BUILD.md, IMPLEMENTATION_STATUS.md). The Phase 3 records were reviewed by the ma
 | [0007](0007-cli-gui-separation.md) | Separate CLI and GUI binaries; GUI effects as data | Accepted |
 | [0008](0008-test-organization-and-enforcement.md) | Test organization and architecture enforcement | Accepted |
 | [0009](0009-dependency-management.md) | Dependency management and supply chain | Accepted |
-| [0010](0010-gui-presentation-error-type.md) | Dedicated GUI error type for worker failures | Proposed (not implemented) |
+| [0010](0010-gui-presentation-error-type.md) | Dedicated GUI error type for worker failures | Accepted |
+| [0011](0011-v0-2-0-feature-architecture.md) | Placement and design of the v0.2.0 features | Accepted |

@@ -4,7 +4,8 @@ This is the single specification that the GUI, the CLI, the code and the tests r
 (Tasks 1066, 1067, 1068, 1070, 1071). Section numbers are cited from source comments; keep
 them stable.
 
-Status: **v0.1.0 baseline**. Items marked *decision* were engineering defaults chosen during
+Status: **v0.1.0 baseline plus the v0.2.0 features** (sections marked with Tasks 1058–1062;
+v0.2.0 is not released; update checking, Task 1063, is deferred to v0.3.0 — §10). Items marked *decision* were engineering defaults chosen during
 implementation and are listed again in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 under "Decisions to confirm".
 
@@ -19,6 +20,10 @@ under "Decisions to confirm".
 | Needs a display | yes | **no**: links no GUI/windowing library |
 | Format / minify / validate | yes | yes |
 | Convert to XML / CSV / YAML | yes | yes |
+| Generate TypeScript / JSON Schema (v0.2.0) | yes (Convert picker) | yes (`convert --to typescript`, `--to json-schema`) |
+| JSONPath query (v0.2.0) | yes (query box) | yes (`query`) |
+| Structural diff (v0.2.0) | yes (Compare with file / clipboard) | yes (`diff`) |
+| Tree view, syntax highlighting (v0.2.0) | yes | n/a (GUI-only by plan) |
 | Input | editor, paste, open file, `jsonfmt-gui FILE` | file argument or stdin (`-`) |
 | Output | output pane, copy, save file | stdout or `-o FILE` |
 | Batch | no | `validate` accepts many files; see [CLI.md](CLI.md#batch-and-overwrite-policy) |
@@ -28,16 +33,19 @@ under "Decisions to confirm".
 and `x86_64-apple-darwin` (macOS 11+), `x86_64-unknown-linux-gnu` (glibc 2.35+, e.g. Ubuntu 22.04+).
 Nothing else is promised. ARM64 Windows/Linux are future candidates.
 
-**Formats:** JSON pretty/minify/validate, JSON → XML, JSON → CSV, JSON → YAML.
+**Formats:** JSON pretty/minify/validate, JSON → XML, JSON → CSV, JSON → YAML. v0.2.0 adds
+TypeScript and JSON Schema generation (§4.5–4.6) and JSONPath queries (§4.7).
 *Decision:* YAML **is included** in v0.1.0. It uses a small in-house emitter (§4.4), which avoids
 depending on the archived `serde_yaml` crate. To drop YAML, remove `YamlConverter` from
 `AppContext::with_limits`. Both interfaces derive their format lists from
 `AppContext::supported_targets()`, so YAML then disappears from both consistently.
 
 **Out of scope for v0.1.0:** other input formats, reverse conversions (XML/CSV/YAML → JSON),
-JSON5/comments, streaming of inputs larger than the limit, the v0.2.0 backlog (Tasks 1058–1063).
+JSON5/comments, streaming of inputs larger than the limit. The v0.2.0 features (Tasks
+1058–1062) are specified in the sections that name them. Update checking (Task 1063) is not
+part of v0.2.0 (§10).
 
-**Privacy:** both interfaces work fully offline. They make no network requests and collect no
+**Privacy:** both interfaces work fully offline, including every v0.2.0 feature (§10). They make no network requests and collect no
 telemetry. Document content is never logged. See [PRIVACY.md](PRIVACY.md).
 
 ## 2. JSON parsing and serialization policy (Task 1068)
@@ -100,7 +108,9 @@ content, except an escaped, truncated (64-character) key name in duplicate-key e
 | Format | pretty JSON | indent: 1–16 spaces or tab (default 2). Empty `{}` / `[]` stay on one line. `"key": value` with one space. |
 | Minify | compact JSON | no insignificant whitespace; optional recursive key sort |
 | Validate | success + top-level type | accepts every top-level value: object, array, string, number, boolean, null |
-| Convert | XML / CSV / YAML text | §4 |
+| Convert | XML / CSV / YAML text, or TypeScript / JSON Schema generated from the document | §4 |
+| Query | JSON array of the values selected by an RFC 9535 JSONPath query | §4.7 |
+| Diff | differences between two documents (text or JSON Patch) | §4.8 |
 
 All operations are deterministic: the same input and options always give byte-identical output.
 
@@ -202,13 +212,158 @@ Output is YAML 1.2 in block style, with no document markers:
 consumers may read `-0` as `0`, and numbers beyond `f64` range as floats or infinity. YAML 1.1
 parsers read `1e+5` (no dot) as a string.
 
+### 4.5 TypeScript declarations (Task 1058)
+
+`--to typescript` (alias `ts`) treats the document as **one sample** and describes its
+structure. It does not convert data, and types inferred from one sample are not a complete
+data contract; the output says so in a header comment.
+
+- **Root:** `export interface Root { … }` for a non-empty object, otherwise
+  `export type Root = …;` (for example `export type Root = RootItem[];`).
+- **Nested objects** become exported interfaces named after their property in ASCII PascalCase:
+  `address` → `Address`, `first_name` / `first-name` → `FirstName`. Items of an array property
+  get an `Item` suffix (`orders` → `OrdersItem`). Names never start with a digit (`2d` → `T2d`),
+  never reuse a common global type name (`string` → `StringType`), and are unique (`Root2`).
+  Interfaces appear breadth-first from the root.
+- **Types:** `string`, `number` (integers and decimals alike), `boolean`, `null`; arrays as
+  `T[]` (`(A | B)[]` for unions); `unknown[]` for arrays that were always empty;
+  `Record<string, unknown>` for objects that were always empty.
+- **Arrays with several object shapes:** all elements of an array (and all occurrences of a
+  property across array elements) are merged into **one** shape. Members present in only some
+  of the objects are optional (`name?: string`). Different JSON types at one position become a
+  union (`string | number | null`), with at most one object and one array member.
+- **Nullability:** a member that was `null` somewhere gets `| null`; a member that was only
+  ever `null` has type `null`. Optional (`?`) means "missing in some objects", which is a
+  different thing from `null`.
+- **Property names** that are not ASCII identifiers (`first-name`, `2x`, `é`, `""`) are quoted.
+- **Options:** indentation (default 2 spaces; `tab` uses tabs); `sort_keys` orders members.
+  The output is deterministic.
+
+Verification: every generated file is type-checked with a real TypeScript compiler
+(`deno check`), and each sample is checked to be assignable to its generated `Root` type
+(`crates/jsonfmt-core/tests/generation.rs`, opt-in because it needs Deno).
+
+### 4.6 JSON Schema (Task 1058)
+
+`--to json-schema` (aliases `jsonschema`, `schema`) infers a **draft 2020-12** schema from the
+document as one sample, using the same inference rules as §4.5:
+
+- The root has `$schema` (`https://json-schema.org/draft/2020-12/schema`), a `$comment` saying
+  that it describes one sample, and `"title": "Root"`.
+- `type` per position. Numbers are `integer` when every observed number was written without a
+  fraction or exponent, otherwise `number`. Several JSON types at one position give a type
+  array, such as `["string", "null"]`. The object and array keywords of those members sit
+  alongside it, because they only constrain instances of their own type.
+- **Objects:** `properties` in first-seen order (sorted with `sort_keys`); `required` lists the
+  members present in every observed object (omitted when none). Objects stay open: no
+  `additionalProperties`, because one sample cannot show what else is allowed. Always-empty
+  objects are `{"type": "object"}`.
+- **Arrays:** `items` merges every observed element. It is omitted for arrays that were always
+  empty, because the sample says nothing about their items.
+- **Guarantee:** the sample always validates against its generated schema. Tests check this
+  with an independent validator (the `jsonschema` crate) on every fixture and on generated
+  values. The same tests also validate each schema against the 2020-12 meta-schema.
+
+### 4.7 JSONPath queries (Task 1059)
+
+`jsonfmt query QUERY [FILE]` and the GUI's JSONPath box select parts of a document with
+**RFC 9535 JSONPath**. The plan's wording mentions jq-style querying. jq is a different, larger
+language, so the standardized JSONPath is used instead.
+
+Supported: the root `$`; child segments (`.name`, `['name']`, `["name"]`, `.*`, `[*]`); array
+indexes including negative ones (`[0]`, `[-1]`); slices (`[1:5:2]`, `[::-1]`); unions
+(`[0,2]`, `['a','b']`); descendant segments (`..name`, `..*`, `..[0]`); and filters
+(`[?@.price < 10]`). Filters support comparisons (`== != < <= > >=`), `&&`, `||`, `!`,
+parentheses, existence tests (`[?@.isbn]`), absolute queries (`$`) and the `length()`,
+`count()` and `value()` functions.
+
+**Not supported:** `match()` and `search()`. They need an RFC 9485 regular-expression engine,
+and they fail with a clear error instead. jq syntax is not accepted.
+
+**Semantics** follow RFC 9535 exactly:
+
+- Selectors applied to the wrong type select nothing (`$.a` on an array is empty, not an error).
+- Numbers compare by value (`1 == 1.0`) and exactly, beyond `f64` precision. Strings compare by
+  code point. Values of different types are never `<` each other, and a missing value equals
+  only another missing value.
+- Results keep document order: arrays in index order, objects in member order.
+
+The implementation passes all 672 applicable cases of the JSONPath Compliance Test Suite
+(`crates/jsonfmt-core/tests/jsonpath_cts.rs`; the 66 cases that use `match`/`search` are
+skipped).
+
+**Result:** a JSON array of the matched values, pretty-printed with the indent and
+`sort_keys` options. With `--paths` (GUI: *Show paths*), each match is
+`{"path": "$['store']['book'][0]", "value": …}`, where `path` is the RFC 9535 normalized
+path. **No match is not an error:** the result is `[]` with exit code 0.
+
+**Errors:**
+
+| Problem | Error | CLI exit |
+|---|---|---|
+| Invalid syntax, unsupported function, query longer than 16,384 characters or nested deeper than 64 levels | `InvalidQuery` with the 1-based character position | 2 (usage) |
+| Input not valid JSON | as for every command | 1, 3 or 5 |
+| More than 50,000,000 evaluation steps, more than 5,000,000 selected nodes, or a result larger than 4 × the input limit (256 MiB) | `QueryLimit` | 5 (limit) |
+
+The CLI parses the query before reading any input, so an invalid query costs no I/O. The CLI
+is strict: whitespace around the query is an error, as RFC 9535 requires. The GUI trims it
+from the text box. Query expressions are only evaluated as data selectors. Nothing in a
+query can execute code, read files or access the network.
+
+### 4.8 Structural comparison (Task 1060)
+
+`jsonfmt diff LEFT RIGHT` and the GUI's *Compare with file…* / *Compare with clipboard*
+(the input is the left document) compare two documents by **structure and value**, never by
+text. Formatting, whitespace and member order cannot cause a difference.
+
+- **Objects** are matched by member name; **member order is not significant**.
+- **Arrays** are compared **by position**: element `i` with element `i`. Extra elements are
+  reported as added or removed at the end. Inserting an element at the front therefore shows
+  as changed elements plus one addition. Positional comparison keeps the work linear in the
+  document size and the result predictable for large inputs. No sequence alignment is
+  attempted.
+- **Scalars** are equal when their JSON values are equal. Numbers compare by value and exactly
+  (`1`, `1.0` and `1e0` are equal); strings compare exactly.
+- **Missing versus null:** a member present on only one side is *added* or *removed*. A member
+  that is `null` on one side and has a value on the other is *changed*.
+- **Type changes** are *changed* entries. The text format names both types, for example
+  `(string → number)`.
+
+**Text format** (default, and in the GUI): one line per difference, then a summary line.
+
+```
+~ $['age']: 30 → 31
+- $['tags'][1]: "b"
++ $['email']: null
+3 differences (1 added, 1 removed, 1 changed).
+```
+
+Paths are RFC 9535 normalized paths, as in query results. Values are compact JSON, shortened
+after 200 characters. Equal documents give
+`No differences: the documents are structurally equal.` Removed array elements are listed
+from the highest index down.
+
+**JSON Patch format** (`--format json-patch`): an RFC 6902 array of `add` / `remove` /
+`replace` operations with RFC 6901 JSON Pointer paths. Applying it to the left document yields
+the right one; a property test checks this on generated document pairs. Each `remove` and
+`replace` also carries the left value as `"old"`, which patch processors ignore. Equal
+documents give `[]`. `--indent` applies to this format only.
+
+**Exit status (CLI):** 0 when the documents are equal, **6 when they differ** (not an error),
+and the usual 1–5 when an input cannot be read or parsed. The error names the file it belongs
+to. Code 1 cannot be used for "different", because it already means invalid input.
+
+**Limits:** each document is subject to the normal input limits (§7). Output is proportional
+to the inputs: at most one line or operation per value in either document.
+
 ## 5. Options matrix
 
-| Option | Format | Minify | Validate | XML | CSV | YAML |
-|---|---|---|---|---|---|---|
-| indent (1–16 spaces, tab) | ✓ | – | – | ✓ | ✗ CLI usage error | ✓ (tab → 2 spaces) |
-| sort keys | ✓ | ✓ | – | ✓ | ✓ (columns) | ✓ |
-| CSV formula policy | – | – | – | ✗ CLI usage error | ✓ | ✗ CLI usage error |
+| Option | Format | Minify | Validate | XML | CSV | YAML | TypeScript | JSON Schema | Query |
+|---|---|---|---|---|---|---|---|---|---|
+| indent (1–16 spaces, tab) | ✓ | – | – | ✓ | ✗ CLI usage error | ✓ (tab → 2 spaces) | ✓ | ✓ | ✓ |
+| sort keys | ✓ | ✓ | – | ✓ | ✓ (columns) | ✓ | ✓ (members) | ✓ (properties) | ✓ (inside values) |
+| CSV formula policy | – | – | – | ✗ CLI usage error | ✓ | ✗ CLI usage error | ✗ CLI usage error | ✗ CLI usage error | – |
+| paths | – | – | – | – | – | – | – | – | ✓ |
 
 ✗ = rejected by the CLI with exit code 2, because the option would silently do nothing. The GUI
 shows the CSV picker only when CSV is selected. Its indent picker is shared with Format, and
@@ -248,18 +403,21 @@ The same `Limits` default is used by both interfaces:
 - Peak memory while processing is about 11–13× the input size, because the document is held
   in memory (see [BENCHMARKS.md](BENCHMARKS.md)). A 64 MiB input therefore needs roughly
   0.8 GiB of RAM.
-- Output size is not separately limited; it is proportional to the input.
+- Output size is not separately limited for format, minify, validate and convert; it is
+  proportional to the input. Query results can repeat data (`$..*`), so they are limited to
+  4 × the input limit, together with a bound on evaluation work (§4.7).
 
 ## 8. Error categories and exit codes (Tasks 1011, 1080)
 
 | Category | Errors | CLI exit | GUI |
 |---|---|---|---|
 | (success) | | 0 | green status |
+| (documents differ, `diff` only) | | 6 | green status with the summary |
 | invalid input | `EmptyInput`, `Parse`, `DuplicateKey`, `InvalidEncoding` | **1** | red status with location |
-| usage | bad flag/value, unknown format, incompatible options | **2** | n/a (controls prevent it) |
+| usage | bad flag/value, unknown format, incompatible options, `InvalidQuery` | **2** | n/a for options (controls prevent it); red status for an invalid query |
 | I/O | unreadable input, unwritable output, `OutputExists` | **3** | red status; overwrite → dialog |
 | conversion | `UnsupportedConversion` | **4** | red status with JSON path |
-| limit | `InputTooLarge`, `NestingTooDeep` | **5** | red status |
+| limit | `InputTooLarge`, `NestingTooDeep`, `QueryLimit` | **5** | red status |
 
 The mapping lives in `ErrorCategory::exit_code()` and is covered by tests in core and CLI.
 Exit 101 would indicate a panic, i.e. a bug; none is known.
@@ -274,3 +432,36 @@ Exit 101 would indicate a panic, i.e. a bug; none is known.
 | Large input (> 2 MiB) | read-only preview; operations use the full file | n/a |
 | Indent with CSV | ignored (picker is shared with Format) | usage error (exit 2) |
 | Error prefix | `Error: …` in status bar | `jsonfmt: error: SOURCE: …` on stderr |
+| Diff | colored lines in the output pane (also marked `+`/`-`/`~`) | same text on stdout; exit 6 when different |
+| Query with whitespace around it | trimmed | usage error (RFC 9535 is strict) |
+
+## 10. Update checking (Task 1063)
+
+**Status: not part of v0.2.0; deferred to v0.3.0 (decision D18, 2026-12-02).** v0.2.0 has no
+update checking: no network client, no settings file and no update controls. Neither
+application ever contacts the network, and an architecture test enforces this, because no
+workspace crate may depend on an HTTP or TLS crate. The repository keeps tested groundwork for
+v0.3.0: the version, channel and release-list rules (`domain::update`) and a `ReleaseSource`
+port with `UpdateChecker` (`application::update`). Nothing in either application calls them.
+
+The following requirements apply when it is implemented in v0.3.0. Items marked ✓ are already
+covered by the groundwork's tests:
+
+- **Opt-in:** off by default; the user can turn it off at any time. No account is needed.
+- **Source:** only the project's official GitHub releases,
+  `https://api.github.com/repos/ZuhaibSohail163/jsonfmt/releases?per_page=20` (✓ constant).
+- **Privacy:** an HTTPS GET with no body. No document content, file names or identifiers are
+  sent (✓ the port receives only the time limit).
+- **Non-blocking:** runs on a background thread after startup, with a 10-second limit
+  (✓ `UPDATE_CHECK_TIMEOUT`). Timeouts, network errors and unreadable responses never crash
+  the application; they are reported quietly (✓ `UpdateCheckError`).
+- **Versions:** Semantic Versioning 2.0.0 precedence, including pre-releases
+  (`1.0.0-rc.1 < 1.0.0`) (✓). A leading `v` in tags is accepted, and build metadata is ignored.
+- **Channels:** *Stable* (default) considers only final releases. A release the source marks as
+  pre-release, or whose version has a pre-release suffix, is ignored. *Pre-release* considers
+  both. A pre-release user is offered the final release once it exists (✓).
+- **Robustness:** drafts, tags that are not SemVer, release pages outside
+  `https://github.com/ZuhaibSohail163/jsonfmt/releases/`, and responses over 1 MiB are ignored
+  or rejected (✓). Before the first public release, the result is "no releases" (✓).
+- **Result:** a non-blocking notice with the new version and its release page. Nothing is ever
+  downloaded, installed or executed automatically.

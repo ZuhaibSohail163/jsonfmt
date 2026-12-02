@@ -37,6 +37,18 @@ jsonfmt convert --to csv fixtures/valid/people.json -o people.csv
 jsonfmt convert --to xml fixtures/valid/config.json
 jsonfmt convert --to yaml --sort-keys fixtures/valid/config.json > config.yaml
 
+# Generate types from a sample document (v0.2.0)
+jsonfmt convert --to typescript fixtures/valid/people.json -o people.ts
+jsonfmt convert --to json-schema fixtures/valid/people.json > people.schema.json
+
+# Select values with a JSONPath query (RFC 9535; single quotes keep $ literal)
+jsonfmt query '$[?@.active == true].name' fixtures/valid/people.json
+jsonfmt query --paths '$..email' fixtures/valid/people.json
+
+# Compare two documents structurally (exit 0 = equal, 6 = different)
+jsonfmt diff old.json new.json
+jsonfmt diff --format json-patch old.json new.json > changes.patch.json
+
 # Use exit codes in scripts
 if ! jsonfmt validate -q "$f" 2>err.txt; then
   echo "invalid: $(cat err.txt)"
@@ -53,6 +65,9 @@ jsonfmt format fixtures\valid\people.json
 Get-Content fixtures\valid\people.json -Raw | jsonfmt minify
 jsonfmt convert --to csv fixtures\valid\people.json -o people.csv
 jsonfmt validate -q fixtures\valid\config.json; if ($LASTEXITCODE -ne 0) { "invalid" }
+jsonfmt convert --to ts fixtures\valid\people.json -o people.ts
+# Single quotes: PowerShell expands $ inside double quotes.
+jsonfmt query '$[*].name' fixtures\valid\people.json
 
 # Windows PowerShell 5.1 only: send UTF-8 to native commands, otherwise
 # non-ASCII characters arrive as '?'. PowerShell 7+ already does this.
@@ -81,12 +96,23 @@ type JSON by hand (end with Ctrl+D, or Ctrl+Z then Enter on Windows).
 | `format` | pretty-print | `-i, --indent <N\|tab>` (1–16, default 2), `-s, --sort-keys`, `-o, --output FILE`, `-f, --force` |
 | `minify` | remove whitespace | `-s, --sort-keys`, `-o`, `-f` |
 | `validate` | check syntax; accepts **many files** | `-q, --quiet` |
-| `convert` | to another format | `-t, --to <xml\|csv\|yaml>` (required; `yml` accepted), `-i, --indent` (XML/YAML only), `-s, --sort-keys`, `--csv-formula <escape\|reject\|off>` (CSV only, default `escape`), `-o`, `-f` |
+| `convert` | to another format, or generate types | `-t, --to <xml\|csv\|yaml\|typescript\|json-schema>` (required; `yml`, `ts`, `jsonschema` and `schema` also accepted), `-i, --indent` (every target except CSV), `-s, --sort-keys`, `--csv-formula <escape\|reject\|off>` (CSV only, default `escape`), `-o`, `-f` |
+| `query` | select values with an RFC 9535 JSONPath query; prints a JSON array | `QUERY` (required, first argument), `-p, --paths` (`{"path", "value"}` objects), `-i, --indent`, `-s, --sort-keys`, `-o`, `-f` |
+| `diff` | compare two documents structurally; exit 6 when they differ | `LEFT RIGHT` (required; one may be `-`), `--format <text\|json-patch>` (default `text`), `-i, --indent` (json-patch only), `-o`, `-f` |
 
 Global: `-h, --help` (also per command, e.g. `jsonfmt convert --help`), `-V, --version`.
 
 Rejected combinations (exit 2): `--indent` with `--to csv`, and `--csv-formula` with a non-CSV
 target. Both would silently do nothing. `minify` has no `--indent`.
+
+`convert --to typescript` and `--to json-schema` describe the document's *structure*, inferred
+from it as one sample (SPEC.md §4.5–4.6). `query` prints `[]` and exits 0 when nothing
+matches. An invalid query exits 2 before any input is read (SPEC.md §4.7). Queries are
+RFC 9535 JSONPath; **jq syntax is not supported** (`.items[] | .id` is rejected). `diff`
+ignores formatting and member order, compares arrays by position, and names the file in any
+input error (SPEC.md §4.8). Its streams: the report goes to stdout (or `-o FILE`) for both
+exit 0 (equal) and exit 6 (different), stderr stays empty; on an error (1–5) stdout stays
+empty and stderr has the diagnostic.
 
 Validation output goes to **stderr**: `FILE: valid JSON (object)` per valid file (suppressed by
 `-q`), and an error line per invalid file. Nothing is printed to stdout.
@@ -99,10 +125,11 @@ These values are a stable contract within a major version (`ErrorCategory::exit_
 |---|---|---|
 | 0 | success | |
 | 1 | invalid input | syntax error, duplicate key, empty input, UTF-16 or invalid UTF-8 |
-| 2 | usage error | unknown command/flag, bad `--indent`, `--to toml`, incompatible options, two inputs to `format`, no input with a terminal stdin |
+| 2 | usage error | unknown command/flag, bad `--indent`, `--to toml`, incompatible options, invalid JSONPath query, two inputs to `format`, no input with a terminal stdin |
 | 3 | I/O error | input missing or unreadable, input is a directory, output directory missing or unwritable, **output exists without `--force`** |
 | 4 | conversion error | CSV from nested data, XML with U+0001, CSV formula with `--csv-formula reject` |
-| 5 | limit exceeded | input > 64 MiB, nesting > 100 levels |
+| 5 | limit exceeded | input > 64 MiB, nesting > 100 levels, query too expensive or result > 256 MiB |
+| 6 | documents differ | `diff` only: the comparison succeeded and found differences (not an error) |
 
 Diagnostic format (stderr, one line, safe to log because document content is not included):
 

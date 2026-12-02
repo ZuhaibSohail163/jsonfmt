@@ -75,11 +75,21 @@ Linux CLI binary.
 - `DomainError` + `ErrorCategory` (stable exit codes, ADR 0005).
 - Pure processing: `serialize::{to_pretty, to_compact}` and `convert::{to_xml, to_csv, to_yaml}`.
   These are functions of `(&JsonValue, &options)` with no I/O, so they are directly unit-testable.
+- v0.2.0 (ADR 0011), all pure:
+  - `generate/`: shape inference shared by the TypeScript and JSON Schema renderers;
+  - `query/`: RFC 9535 JSONPath parser and bounded evaluator (`JsonPathQuery`);
+  - `diff.rs`: structural comparison rendered as text or JSON Patch;
+  - `number.rs`: exact numeric equality, used by query and diff;
+  - `outline`: windowed children and previews for the tree view;
+  - `syntax`: per-line token classes for highlighting;
+  - `update`: SemVer, release channels and reading the GitHub releases list.
 
 ### Application services (`application/`)
 
-- **Commands**: `FormatJson`, `MinifyJson`, `ValidateJson`, `ConvertJson` (one per intent),
-  wrapped by `Command`; results are `CommandOutput::{Text, Valid}`.
+- **Commands**: `FormatJson`, `MinifyJson`, `ValidateJson`, `ConvertJson`, `QueryJson` (one per
+  intent), wrapped by `Command`; results are `CommandOutput::{Text, Valid, Query}`. Comparison
+  is `AppContext::compare` over two documents parsed with `AppContext::parse`, so each input
+  error names its document.
 - **Ports**: `JsonParser`, `JsonSerializer`, `FormatConverter`. They are kept because they are
   actually substituted (fakes in use-case tests) and because converters are registered by target
   format (ADR 0003).
@@ -88,6 +98,10 @@ Linux CLI binary.
 - **`AppContext`**: `Clone + Send + Sync` (an `Arc` inside). It holds the ports and limits;
   `dispatch(Command)` and typed helpers (`format`, `minify`, `validate`, `convert`);
   `supported_targets()` drives both UIs' format lists.
+- **Update checking** (`update.rs`): deferred to v0.3.0 (D18). The `ReleaseSource` port and
+  `UpdateChecker` are kept as unused, tested groundwork with no adapter, so the applications
+  make no network requests (SPEC.md §10). An architecture test rejects HTTP and TLS crates in
+  every workspace member.
 
 ### Infrastructure adapters (`infrastructure/`)
 
@@ -96,6 +110,7 @@ Linux CLI binary.
 | `SerdeJsonParser` | `JsonParser` | depth pre-scan, then serde_json, then a borrowed-key duplicate-key pass; maps errors to line/character column and names the unclosed construct for incomplete input |
 | `JsonWriter` | `JsonSerializer` | forwards to `domain::serialize` |
 | `XmlConverter`, `CsvConverter`, `YamlConverter` | `FormatConverter` | forward to `domain::convert` |
+| `TypeScriptGenerator`, `JsonSchemaGenerator` | `FormatConverter` | forward to `domain::generate` |
 | `fs::{decode_input, read_input_stream, read_input_file, write_output_file}` | – | UTF-8/BOM/UTF-16 detection, bounded reads, atomic no-clobber or replace writes; used directly by both front ends |
 
 ## 4. CLI flow (`crates/jsonfmt-cli`)
@@ -103,7 +118,7 @@ Linux CLI binary.
 | Module | Responsibility |
 |---|---|
 | `args.rs` | clap definitions: the public command contract ([CLI.md](CLI.md)) |
-| `run.rs` | subcommand workflows: build a core `Command`, dispatch, route the result |
+| `run.rs` | subcommand workflows: build a core `Command`, dispatch, route the result; `diff` parses both inputs and calls `AppContext::compare` (exit 6 when different) |
 | `io.rs` | input sources (file / stdin / `-`), terminal-stdin guard, destination checks, stdout writing |
 | `failure.rs` | the single mapping from a failure to one stderr line and an exit code |
 | `main.rs` | wires real stdin/stdout/stderr; no logic |
@@ -140,9 +155,11 @@ sequenceDiagram
 | `launch.rs` | `jsonfmt-gui [FILE]` / `--help` / `--version`; refuses CLI subcommands |
 | `app/mod.rs` | `App` and all transitions (`update` is pure, returns an `Effect`) |
 | `app/state.rs`, `app/message.rs` | state value types and size thresholds; `Message`, `Effect` |
-| `effects.rs` | executes effects: worker threads, rfd dialogs, clipboard, file I/O |
+| `effects.rs` | executes effects: worker threads, rfd dialogs, clipboard, file I/O; `settle` turns worker outcomes into `TaskError` results (ADR 0010) |
 | `worker.rs` | the GUI's only bridge to the core: builds a `Command`, calls `AppContext::dispatch` |
 | `view.rs`, `shortcuts.rs` | widgets only; one keyboard table for all platforms |
+| `tree.rs` | tree-view presentation state: expanded nodes, chunked children, viewport window (reads `domain::outline`; never mutates the document) |
+| `highlight.rs` | iced `Highlighter` over `domain::tokenize_line`; theme-dependent colors with tested WCAG AA contrast |
 
 ```mermaid
 flowchart LR
@@ -169,7 +186,9 @@ No JSON logic lives in the GUI. `update` returning an `Effect` (instead of an op
   The CLI maps it to exit codes 1–5 in `failure.rs`; the GUI shows the message in its status bar.
   This keeps both interfaces' error semantics identical (ADR 0005).
 - Front-end-only failures stay in the front end: `Failure::Usage` for CLI argument combinations,
-  and GUI confirmations for overwrite and unsaved work.
+  and GUI confirmations for overwrite and unsaved work. GUI task results use `TaskError`
+  (`Domain`, `Document` for one side of a comparison, `Crashed` for a worker thread that
+  stopped), so a bug is never reported as an I/O error (ADR 0010).
 - No panics on user input (property tests feed arbitrary bytes, strings and mutated documents).
 
 ## 7. Asynchronous processing (GUI)
