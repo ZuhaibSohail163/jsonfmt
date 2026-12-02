@@ -1,7 +1,7 @@
 # JSON Formatter desktop app (`jsonfmt-gui`)
 
 The desktop app is built with [iced](https://iced.rs) 0.14 and uses the same engine as the
-`jsonfmt` CLI (see [SPEC.md §9](SPEC.md#9-intended-presentation-differences-between-gui-and-cli)
+`jsonfmt` CLI (see [SPEC.md §9](SPEC.md#9-intended-presentation-differences-between-gui-and-cli-task-1089)
 for the few intentional presentation differences).
 
 ## Launching

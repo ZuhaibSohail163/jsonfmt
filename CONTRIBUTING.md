@@ -58,7 +58,10 @@ from behavior changes.
 - GUI behavior: state-transition tests on `App::update` (`crates/jsonfmt-gui/src/app/tests.rs`).
 - If output changes intentionally, regenerate the goldens (`UPDATE_GOLDEN=1 …`, see
   DEVELOPMENT.md §7) and explain the diff in the PR.
-- Commit `proptest-regressions/` files: they are the crash regression corpus.
+- Commit `crates/jsonfmt-core/tests/properties.proptest-regressions`: it is the crash regression corpus (proptest replays it on every run).
+- `cargo test` also runs `crates/jsonfmt-core/tests/architecture.rs` (crate and layer boundaries)
+  and `tests/docs.rs` (Markdown links). If one fails, fix the change, not the check; changing a
+  rule needs an ADR (see [docs/architecture/decisions/](docs/architecture/decisions/)).
 
 ## Formatting and linting
 

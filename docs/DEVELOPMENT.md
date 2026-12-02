@@ -137,10 +137,25 @@ Installers and release packaging are separate; see [BUILD.md](../BUILD.md).
 | Ignored tests | `cargo test-all -- --ignored` (none exist today; the command is valid) |
 | More property-test cases | `PROPTEST_CASES=2048 cargo test -p jsonfmt-core --test properties` (PowerShell: `$env:PROPTEST_CASES=2048`) |
 | Regenerate golden files after an intended output change | `UPDATE_GOLDEN=1 cargo test -p jsonfmt-core --test engine golden`, then review `git diff fixtures/expected` |
+| Architecture rules (crate graph, core layers, CI coverage) | `cargo test -p jsonfmt-core --test architecture` (also part of `cargo test-all`) |
+| Documentation links and anchors | `cargo test -p jsonfmt-core --test docs` (also part of `cargo test-all`) |
+| Rustdoc builds without warnings | `cargo doc --workspace --no-deps --locked` with `RUSTDOCFLAGS=-D warnings` (CI lint job) |
 
 Smoke tests against a built binary: `scripts/smoke-cli.sh target/debug/jsonfmt` (Bash) or
 `pwsh scripts/smoke-cli.ps1 -Bin target\debug\jsonfmt.exe`. The test inventory and fixtures are
-described in [TESTING.md](TESTING.md).
+described in [TESTING.md](TESTING.md) and [fixtures/README.md](../fixtures/README.md).
+
+### Coverage
+
+```bash
+rustup component add llvm-tools-preview      # once
+cargo install cargo-llvm-cov --locked        # once
+cargo llvm-cov --workspace --locked --summary-only     # per-file table
+cargo llvm-cov --workspace --locked --html             # browsable report: target/llvm-cov/html/
+```
+
+The output goes under `target/` (git-ignored). Do not commit coverage reports. There is no
+threshold yet; the baseline and known gaps are in [TESTING.md](TESTING.md#coverage).
 
 ## 8. Formatting, linting and the local quality gate
 
@@ -219,3 +234,64 @@ User-facing problems (error messages, encodings, installation) are covered in
 6. `git diff --check` reports no whitespace errors.
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for branch, commit and review conventions.
+
+## 12. Extending the code
+
+Layer rules are in [ARCHITECTURE.md §2](ARCHITECTURE.md#2-layer-boundaries-and-dependency-direction):
+JSON behavior goes in `jsonfmt-core`, and the front ends only translate input and present
+output. `tests/architecture.rs` fails if a change crosses a boundary.
+
+### A new conversion format
+
+1. `domain/convert/<fmt>.rs`: `pub(crate) fn to_<fmt>(value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError>`.
+   It must be pure. Fail with `DomainError::UnsupportedConversion` and a JSON path
+   (`domain::json_path`) for anything the format cannot hold. Add unit tests in the same file.
+2. Re-export it from `domain/convert/mod.rs`, and add a variant to `OutputFormat` (`ALL`,
+   `as_str`, `display_name`, `file_extension`, `FromStr`).
+3. `infrastructure/adapters.rs`: a `FormatConverter` adapter that forwards to the function.
+4. `composition.rs`: register the adapter in `AppContext::with_limits`. Both UIs pick it up
+   from `supported_targets()`; the CLI's `--to` help text in `cli/src/args.rs` must list it
+   (a test checks this).
+5. Specify the mapping and its lossy cases in [SPEC.md §4](SPEC.md#4-conversions-task-1067).
+   Add golden files (`UPDATE_GOLDEN=1 …`) and, if a parser exists, a round-trip test with it
+   as a dev-dependency.
+
+### A new application use case (command)
+
+1. `application/commands.rs`: an input struct and a `Command` variant (+ `name()`, `From`).
+2. `application/use_cases.rs`: `handle_<x>` (check limits and emptiness, parse through the
+   port, execute). Unit-test it with the fakes in `application/fakes.rs`.
+3. `application/context.rs`: route it in `dispatch` and add a typed helper.
+4. Integration test through `AppContext` in `crates/jsonfmt-core/tests/engine.rs`.
+
+### A new CLI command or flag
+
+1. `crates/jsonfmt-cli/src/args.rs`: clap definition with doc comments (these become `--help`).
+2. `run.rs`: build the core `Command` and reuse `transform`/`validate` patterns. Reject
+   option combinations that would silently do nothing with `Failure::Usage` (exit 2).
+3. Black-box tests in `crates/jsonfmt-cli/tests/cli.rs` (stdout, stderr, exit code, file
+   output), plus a case in `tests/parity.rs` if the output comes from the core.
+4. Document it in [CLI.md](CLI.md). Exit codes and existing flags are a public contract.
+
+### A new GUI feature
+
+1. `app/message.rs`: a `Message` (and an `Effect` if it needs I/O, dialogs or the clipboard).
+2. `app/mod.rs`: the transition in `App::update`. It must stay pure and must not call the core
+   directly; work goes through `Effect::Process` → `worker`.
+3. `effects.rs`: execute any new `Effect` (blocking work in `worker::off_thread`).
+4. `view.rs` (widgets), `shortcuts.rs` (+ `shortcuts::TABLE` and [GUI.md](GUI.md)).
+5. State-transition tests in `app/tests.rs`; extend `view::tests::view_builds_in_every_ui_state`
+   if the view gains a new state.
+
+### Tests and fixtures
+
+- **Unit test:** a `#[cfg(test)] mod tests` at the bottom of the file under test.
+- **Integration test:** a file in the crate's `tests/` that uses only public APIs (core) or runs
+  the binary (`env!("CARGO_BIN_EXE_jsonfmt")`, CLI). Use `tempfile::tempdir()` for any file
+  I/O, never files in the repository.
+- **Regression fixture:** add the exact input to `fixtures/regression/<incident>.json`, or to
+  `valid/`/`invalid/` if it should join the automatic suites, and list it in
+  [fixtures/README.md](../fixtures/README.md). Write it with a tool that does not alter bytes:
+  fixtures are byte-exact and never normalized.
+- **Property test:** `crates/jsonfmt-core/tests/properties.rs`, only for invariants the spec
+  guarantees. Commit any update to `tests/properties.proptest-regressions`.
