@@ -18,7 +18,7 @@ for the few intentional presentation differences).
 ```
 ┌───────────────────────────────────────────────────────────────────────────────────┐
 │ [Format] [Minify] [Validate] [Convert] [to XML ▾]       [Indent: 2 ▾] [☐ Sort keys] │
-│ [Open…] [Paste (replace)] [New] [Save output…] [Copy output]      [System theme ▾] │
+│ [Open…] [Paste (replace)] [New] [Save output…] [Copy output]  [Help ▾] [System theme ▾] │
 │ JSONPath [$.items[*].name] ☐ Show paths [Run query] │ [Compare with file…] [Compare with clipboard] [Tree view] │
 │ ✓ Format done in 7 ms.                                                [Dismiss]   │
 ├──────────────────────────────────────┬────────────────────────────────────────────┤
@@ -96,6 +96,36 @@ selection, cursor movement, copy or paste.
 is colored as a string. Structural errors such as a missing comma are not marked; Validate
 reports them with a location.
 
+## Help menu and update checks (Task 1063)
+
+The *Help* menu (toolbar, next to the theme picker) has **Check for updates…** and **About JSON
+Formatter**. Both open the same dialog, which shows the installed version. *Check for updates*
+starts a check at once, and *About* waits until you press *Check for updates*.
+
+- **Only when you ask.** The app never checks at startup or in the background, stores no
+  setting, and sends nothing from your documents. The check reads the public release list from
+  GitHub over HTTPS on a background thread; the window stays responsive
+  ([SPEC.md §10](SPEC.md#10-update-checking-task-1063), [PRIVACY.md](PRIVACY.md)).
+- **Result:** whether you are up to date, the newest version and its date, how this copy was
+  installed (and where), and for an update:
+  - the release notes, the file that fits your installation and its size;
+  - numbered steps: download, compare the SHA-256, install as before.
+- **Buttons:**
+  - *Download* opens the file's link in your web browser (installer, portable archive, `.deb`
+    or `.dmg`, never the CLI-only archive for the desktop app);
+  - *Copy command* for Homebrew or WinGet installations;
+  - *Release page*, *Copy link*, *Later*.
+
+  The app itself never downloads, installs or runs an update. Links are opened only if they
+  point to this project's GitHub releases.
+- **Include pre-releases** (checkbox) also offers release candidates. It applies to this
+  dialog only and is not remembered.
+- **Cancel / Later / Esc** close the dialog; a check still running is abandoned and its result
+  ignored. While the dialog is open, the toolbar and shortcuts are inactive.
+- **Errors** (offline, timeout, rate limit, unreadable answer, missing file for your system)
+  appear in the dialog with *Try again*; see
+  [TROUBLESHOOTING.md](TROUBLESHOOTING.md#update-checks). Nothing else in the app is affected.
+
 ## Keyboard shortcuts (Task 1037)
 
 `Cmd` on macOS, `Ctrl` on Windows and Linux. They work while either editor has focus.
@@ -110,7 +140,7 @@ reports them with a location.
 | Cmd/Ctrl+S | Save output as… |
 | Cmd/Ctrl+Shift+C | Copy output |
 | Cmd/Ctrl+N | New (clear input and output) |
-| Esc | Cancel the running operation / close the dialog |
+| Esc | Cancel the running operation / close the dialog (also the update dialog) |
 | Enter | Confirm the dialog |
 | Cmd/Ctrl+C, X, V, A | Standard editor copy, cut, paste, select all |
 

@@ -29,3 +29,4 @@ against the implementation and accepted (decision D17, 2026-12-02).
 | [0009](0009-dependency-management.md) | Dependency management and supply chain | Accepted |
 | [0010](0010-gui-presentation-error-type.md) | Dedicated GUI error type for worker failures | Accepted |
 | [0011](0011-v0-2-0-feature-architecture.md) | Placement and design of the v0.2.0 features | Accepted |
+| [0012](0012-update-checking.md) | Update checking: user-initiated check, manual installation | Accepted |

@@ -1,7 +1,7 @@
 # 0011. Placement and design of the v0.2.0 features
 
 - **Status:** Accepted (implemented in Phase 4; approved by the maintainer 2026-12-02, decisions
-  D17, D19; item 6 revised for D18)
+  D17, D19; item 6 revised for D18, then superseded by [ADR 0012](0012-update-checking.md))
 - **Date:** 2026-12-02
 - **Related:** tasks 1058–1063; ADR 0003 (layers), 0004 (conversion), 0007 (CLI/GUI);
   [SPEC.md §4.5–4.8, §10](../../SPEC.md)
@@ -35,7 +35,9 @@ reasonable design.
    the rows in the viewport; highlighting uses iced's incremental `Highlighter` interface. A
    custom highlighter was chosen over `iced_highlighter`/syntect: no new dependencies, and the
    token rules are shared with the core.
-6. **Update checking is deferred to v0.3.0** (decision D18; task 1063). v0.2.0 stays fully
+6. *Superseded by [ADR 0012](0012-update-checking.md) (2026-12-03): v0.2.0 has a
+   user-initiated update check after all.* Original text: **Update checking is deferred to
+   v0.3.0** (decision D18; task 1063). v0.2.0 stays fully
    offline: no network client, no settings file, no update controls. The pure rules
    (`domain::update`) and the `ReleaseSource` port with `UpdateChecker` (`application::update`)
    remain as tested groundwork that neither application uses. An architecture test rejects

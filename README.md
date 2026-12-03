@@ -18,10 +18,11 @@ there are no downloadable binaries yet; build from source (below). The remaining
 tracked in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) and
 [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
-**v0.2.0: version prepared on `feature/v0.2.0`, not tagged or released.** The v0.2.0 features below are
-implemented and tested on Windows: TypeScript/JSON Schema generation, JSONPath queries,
-structural diff, tree view and syntax highlighting. Update checking was deferred to v0.3.0;
-v0.2.0 stays fully offline. See the v0.2.0 section of the release checklist.
+**v0.2.0: merged into `main`, being prepared as the first public release; not tagged or
+released yet.** It adds TypeScript/JSON Schema generation, JSONPath queries, structural diff,
+tree view and syntax highlighting, and an update check you start yourself (`jsonfmt update`,
+*Help → Check for updates…*) that shows the right download but never installs anything. Release builds are produced by a manually started workflow and published only after
+review. Status: the v0.2.0 section of the release checklist.
 
 ## Features
 
@@ -42,7 +43,11 @@ v0.2.0 stays fully offline. See the v0.2.0 section of the release checklist.
   duplicate keys are reported instead of silently dropped.
 - **Safe files**: atomic writes, no overwrite without confirmation or `--force`, bounded memory
   for huge or hostile input (64 MiB / nesting depth 100).
-- **Private**: 100% offline. No network access, no telemetry ([docs/PRIVACY.md](docs/PRIVACY.md)).
+- **Update check** (v0.2.0): `jsonfmt update --check` or *Help → Check for updates…* compares
+  your version with the newest GitHub release and shows the matching download and steps. It
+  runs only when you ask, and never downloads or installs anything by itself.
+- **Private**: works offline. The only network request is the update check you start; no
+  telemetry, and documents never leave your computer ([docs/PRIVACY.md](docs/PRIVACY.md)).
 
 Exact behavior, including every conversion rule and lossy case, is specified in
 [docs/SPEC.md](docs/SPEC.md).
@@ -54,7 +59,7 @@ Exact behavior, including every conversion rule and lossy case, is specified in
 | Windows 10/11 x64 | `x86_64-pc-windows-msvc` | developed and tested locally (Windows 11) |
 | Linux x86_64, glibc 2.35+ | `x86_64-unknown-linux-gnu` | in the CI build + test matrix; not manually verified |
 | macOS 11+ Apple Silicon | `aarch64-apple-darwin` | in the CI build + test matrix; not manually verified |
-| macOS 11+ Intel | `x86_64-apple-darwin` | cross-compiled by the release workflow only; not tested |
+| macOS 11+ Intel | `x86_64-apple-darwin` | built and tested on a native Intel runner by the release workflow; not manually verified |
 
 ## Quick start
 
@@ -81,6 +86,7 @@ jsonfmt convert --to yaml --sort-keys config.json
 jsonfmt convert --to typescript sample.json -o types.ts
 jsonfmt query '$.items[*].id' data.json
 jsonfmt diff old.json new.json                  # exit 0 = equal, 6 = different
+jsonfmt update --check                          # newer release? (contacts GitHub)
 ```
 
 Exit codes: `0` ok · `1` invalid JSON · `2` usage · `3` I/O · `4` conversion · `5` limit ·
@@ -98,13 +104,15 @@ preview. See [docs/GUI.md](docs/GUI.md).
 ## Installation (after the first release)
 
 Release builds will be published on the GitHub Releases page with `SHA256SUMS` and
-`manifest.json`:
+`manifest.json`. Every desktop download also contains the `jsonfmt` CLI:
 
 | Platform | Desktop + CLI | CLI only |
 |---|---|---|
-| Windows | `jsonfmt-gui-<ver>-x86_64-pc-windows-msvc-setup.exe` (per-user; adds `jsonfmt` to PATH) | `jsonfmt-cli-<ver>-x86_64-pc-windows-msvc.zip` |
-| macOS | `jsonfmt-gui-<ver>-<arch>-apple-darwin.dmg` | `jsonfmt-cli-<ver>-<arch>-apple-darwin.tar.gz` |
-| Linux | `.deb` (installs `/usr/bin/jsonfmt` and `/usr/bin/jsonfmt-gui`) or `.AppImage` | `jsonfmt-cli-<ver>-x86_64-unknown-linux-gnu.tar.gz` |
+| Windows x64 | `jsonfmt-gui-<ver>-x86_64-pc-windows-msvc-setup.exe` (per-user; adds `jsonfmt` to PATH) or `…-portable.zip` | `jsonfmt-cli-<ver>-x86_64-pc-windows-msvc.zip` |
+| macOS (`aarch64` or `x86_64`) | `jsonfmt-gui-<ver>-<arch>-apple-darwin.dmg` | `jsonfmt-cli-<ver>-<arch>-apple-darwin.tar.gz` |
+| Linux x86_64 | `.deb` (installs `/usr/bin/jsonfmt` and `/usr/bin/jsonfmt-gui`) or `…-portable.tar.gz` | `jsonfmt-cli-<ver>-x86_64-unknown-linux-gnu.tar.gz` |
+
+The exact file names are in [BUILD.md](BUILD.md#release-assets).
 
 Homebrew and WinGet packages are prepared ([packaging/](packaging/)) but not published.
 Builds are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper will warn

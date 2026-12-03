@@ -33,7 +33,7 @@ flowchart LR
 
 | Crate | Kind | Runtime dependencies | Responsibility |
 |---|---|---|---|
-| `jsonfmt-core` | library | serde_json (`preserve_order`, `arbitrary_precision`), serde, tempfile | all JSON semantics, conversions, limits, error categories, safe file I/O |
+| `jsonfmt-core` | library | serde_json (`preserve_order`, `arbitrary_precision`), serde, tempfile, ureq (rustls; update check only, ADR 0012) | all JSON semantics, conversions, limits, error categories, safe file I/O |
 | `jsonfmt-cli` | binary `jsonfmt` | core, clap | arguments, streams, exit codes. Never links a GUI library |
 | `jsonfmt-gui` | binary `jsonfmt-gui` | core, iced 0.14, rfd 0.18 | window, state machine, dialogs, clipboard |
 
@@ -49,8 +49,8 @@ implementing application ports. Within `jsonfmt-core`:
 |---|---|---|---|
 | `domain/` | `domain` | `application`, `infrastructure`, `composition`, iced, clap, `std::fs/net/process/env`, tempfile | value model, value objects, errors, limits, `is_json_blank`, `with_trailing_newline`, pure serialization (`serialize.rs`) and conversions (`convert/`), JSON-path rendering |
 | `application/` | `domain`, `application` | `infrastructure`, `composition`, I/O APIs | commands, ports (traits), use cases, `AppContext` dispatcher, fakes (tests only) |
-| `infrastructure/` | `domain`, `application` (ports) | `composition` | `SerdeJsonParser`, port adapters (`JsonWriter`, `Xml/Csv/YamlConverter`), `fs` (bounded read, atomic write) |
-| `composition.rs` | everything | – | `AppContext::new()` / `with_limits()` / `Default`: the only place adapters are wired in |
+| `infrastructure/` | `domain`, `application` (ports) | `composition` | `SerdeJsonParser`, port adapters (`JsonWriter`, `Xml/Csv/YamlConverter`), `fs` (bounded read, atomic write), `update` (HTTPS release source, the only user of `ureq`; installation detection) |
+| `composition.rs` | everything | – | `AppContext::new()` / `with_limits()` / `Default` and `update_checker()`: the only place adapters are wired in |
 
 Crate rules: the core reaches no iced/winit/wgpu/rfd/clap crate; the CLI reaches no GUI/windowing
 crate; both front ends depend on the core and on no JSON/format library directly; the front ends
@@ -98,10 +98,13 @@ Linux CLI binary.
 - **`AppContext`**: `Clone + Send + Sync` (an `Arc` inside). It holds the ports and limits;
   `dispatch(Command)` and typed helpers (`format`, `minify`, `validate`, `convert`);
   `supported_targets()` drives both UIs' format lists.
-- **Update checking** (`update.rs`): deferred to v0.3.0 (D18). The `ReleaseSource` port and
-  `UpdateChecker` are kept as unused, tested groundwork with no adapter, so the applications
-  make no network requests (SPEC.md §10). An architecture test rejects HTTP and TLS crates in
-  every workspace member.
+- **Update checking** (`update.rs`, ADR 0012): `UpdateChecker` asks a `ReleaseSource` (port)
+  for the release list and builds an `UpdateReport` with the pure rules in `domain::update`:
+  versions, channels, installation methods, asset names and manual steps. The production
+  source is `infrastructure::update::GithubReleaseSource` (HTTPS via `ureq`), created only by
+  `jsonfmt_core::update_checker` (composition) and used only when the user asks (`jsonfmt
+  update`, GUI Help menu). Installation detection is `infrastructure::update::detect_installation`.
+  The architecture test allows that one HTTP client in that one module and bans all others.
 
 ### Infrastructure adapters (`infrastructure/`)
 

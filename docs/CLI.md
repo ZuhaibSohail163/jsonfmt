@@ -99,6 +99,7 @@ type JSON by hand (end with Ctrl+D, or Ctrl+Z then Enter on Windows).
 | `convert` | to another format, or generate types | `-t, --to <xml\|csv\|yaml\|typescript\|json-schema>` (required; `yml`, `ts`, `jsonschema` and `schema` also accepted), `-i, --indent` (every target except CSV), `-s, --sort-keys`, `--csv-formula <escape\|reject\|off>` (CSV only, default `escape`), `-o`, `-f` |
 | `query` | select values with an RFC 9535 JSONPath query; prints a JSON array | `QUERY` (required, first argument), `-p, --paths` (`{"path", "value"}` objects), `-i, --indent`, `-s, --sort-keys`, `-o`, `-f` |
 | `diff` | compare two documents structurally; exit 6 when they differ | `LEFT RIGHT` (required; one may be `-`), `--format <text\|json-patch>` (default `text`), `-i, --indent` (json-patch only), `-o`, `-f` |
+| `update` | check GitHub for a newer release and show how to update ([below](#update-checks)) | `--check` (versions only), `--pre` (include pre-releases), `--json` (for scripts) |
 
 Global: `-h, --help` (also per command, e.g. `jsonfmt convert --help`), `-V, --version`.
 
@@ -117,6 +118,55 @@ empty and stderr has the diagnostic.
 Validation output goes to **stderr**: `FILE: valid JSON (object)` per valid file (suppressed by
 `-q`), and an error line per invalid file. Nothing is printed to stdout.
 
+### Update checks
+
+`jsonfmt update` is the **only** command that uses the network, and only when you run it
+([SPEC.md §10](SPEC.md#10-update-checking-task-1063), [PRIVACY.md](PRIVACY.md)). It reads
+the public release list from GitHub over HTTPS. It sends nothing about you or your documents,
+and it **never downloads, replaces or runs anything**.
+
+```bash
+jsonfmt update --check          # installed vs. newest version
+jsonfmt update                  # plus release notes, the right download and numbered steps
+jsonfmt update --check --pre    # also consider release candidates
+jsonfmt update --check --json | jq -r .update_available    # scripts
+```
+
+```
+Installed: 0.2.0 (Windows installer, C:\Users\me\AppData\Local\JSON Formatter\jsonfmt.exe)
+Latest:    0.3.0, published 2027-01-15
+Version 0.3.0 is available; you have 0.2.0.
+Release page: https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.3.0
+Run `jsonfmt update` for the release notes and update steps.
+```
+
+- **What you are told to download** depends on how this copy was installed (detected from
+  where the program lives):
+  - installer → the new `-setup.exe`;
+  - portable archive → the new portable archive;
+  - `.deb` → the new `.deb`, installed with `sudo apt install ./…`;
+  - macOS app → the new `.dmg`;
+  - CLI archive → the new CLI archive.
+
+  Homebrew and WinGet installations get the package-manager command (`brew upgrade jsonfmt`,
+  `winget upgrade --id ZuhaibSohail.JSONFormatter`). A development build is told to rebuild,
+  and a missing file or unsupported platform sends you to the release page. A desktop
+  installation is never offered the CLI-only archive.
+- **Each update is a manual step**: download, compare the SHA-256 shown (also in
+  `SHA256SUMS`), optionally `gh attestation verify <file> --repo ZuhaibSohail163/jsonfmt`,
+  then install it as you installed this copy.
+- **Exit status:** 0 when the check completed, whether or not an update exists (`--json` has
+  `update_available`); 3 when it failed (offline, timeout, rate limit, unexpected answer), with
+  one line on stderr and nothing on stdout; 2 for usage errors.
+- **`--json` fields** (a contract): `current`, `channel`, `status`
+  (`update-available`/`up-to-date`/`no-releases`), `update_available`, `latest`
+  (`version`, `prerelease`, `published`, `url`, `notes`), `installation` (`method`, `path`,
+  `target`), `download` (`kind` = `asset` with `name`/`url`/`size`/`sha256`, `missing`,
+  `package-manager` or `release-page`), `steps`.
+- Proxies: set `HTTPS_PROXY` (and `NO_PROXY`) as usual. Proxies that intercept TLS with
+  their own certificate are not supported; see
+  [TROUBLESHOOTING.md](TROUBLESHOOTING.md#update-checks).
+
 ## 3. Exit codes
 
 These values are a stable contract within a major version (`ErrorCategory::exit_code`).
@@ -126,7 +176,7 @@ These values are a stable contract within a major version (`ErrorCategory::exit_
 | 0 | success | |
 | 1 | invalid input | syntax error, duplicate key, empty input, UTF-16 or invalid UTF-8 |
 | 2 | usage error | unknown command/flag, bad `--indent`, `--to toml`, incompatible options, invalid JSONPath query, two inputs to `format`, no input with a terminal stdin |
-| 3 | I/O error | input missing or unreadable, input is a directory, output directory missing or unwritable, **output exists without `--force`** |
+| 3 | I/O error | input missing or unreadable, input is a directory, output directory missing or unwritable, **output exists without `--force`**; `update`: the release list could not be reached or read |
 | 4 | conversion error | CSV from nested data, XML with U+0001, CSV formula with `--csv-formula reject` |
 | 5 | limit exceeded | input > 64 MiB, nesting > 100 levels, query too expensive or result > 256 MiB |
 | 6 | documents differ | `diff` only: the comparison succeeded and found differences (not an error) |
@@ -188,7 +238,7 @@ for servers and CI.
 | macOS `.dmg` | drag *JSON Formatter.app* to Applications | `/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt` | no: add a symlink, e.g. `ln -s "/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt" /usr/local/bin/jsonfmt` |
 | Homebrew (planned, Task 1049) | cask `jsonfmt-gui` | formula `jsonfmt` → `$(brew --prefix)/bin/jsonfmt` | yes |
 | Linux `.deb` | desktop entry "JSON Formatter" → `/usr/bin/jsonfmt-gui` | `/usr/bin/jsonfmt` | yes |
-| Linux AppImage | run the AppImage | not exposed: use the CLI archive | – |
+| Portable archive (`jsonfmt-gui-<ver>-<target>-portable.zip` / `.tar.gz`, Windows and Linux) | run `jsonfmt-gui` from the extracted folder | `jsonfmt` in the same folder | add the folder yourself |
 | CLI archive (`jsonfmt-cli-<ver>-<target>.tar.gz` / `.zip`) | – | wherever you extract it | add it yourself (e.g. `~/.local/bin`) |
 
 The executable bit is set in `.tar.gz` archives and `.deb`/`.app` packages. Shell completion is

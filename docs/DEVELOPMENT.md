@@ -133,6 +133,7 @@ Installers and release packaging are separate; see [BUILD.md](../BUILD.md).
 | One exact test | `cargo test -p jsonfmt-core --test engine key_order_policy -- --exact` |
 | CLI black-box tests (run the compiled `jsonfmt`) | `cargo test -p jsonfmt-cli --test cli` |
 | CLI ↔ core parity | `cargo test -p jsonfmt-cli --test parity` |
+| Update checking (never uses the internet) | `cargo test -p jsonfmt-core update` and `cargo test -p jsonfmt-cli --test update`. Tests use local mock servers. **Debug builds only** read `JSONFMT_UPDATE_URL` (a `http://127.0.0.1:<port>/…` test server) and `JSONFMT_UPDATE_TIMEOUT_MS`; release builds ignore both, so the CLI update tests skip themselves under `--release` |
 | Show `println!` output | append `-- --nocapture` |
 | Ignored (opt-in) tests | `cargo test-all -- --ignored`. Two exist, both needing external tools: the TypeScript compile check (`--test generation`, needs [Deno](https://deno.com) on PATH) and the JSONPath compliance suite (`--test jsonpath_cts`, needs `JSONFMT_CTS=path/to/cts.json`, see the file header) |
 | Generated TypeScript compiles | `cargo test -p jsonfmt-core --test generation -- --ignored` (needs `deno`) |
