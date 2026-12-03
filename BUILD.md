@@ -20,7 +20,10 @@ cargo build --release --locked -p jsonfmt-cli  # CLI only (no GUI toolchain need
 | `jsonfmt` | `target/release/jsonfmt[.exe]` | ~1 MB, no GUI libraries |
 | `jsonfmt-gui` | `target/release/jsonfmt-gui[.exe]` | Windows release builds use the GUI subsystem (no console window) |
 
-Quality gates, identical to CI:
+Quality gates, identical to CI. `scripts/check.sh` (Bash) or `pwsh scripts/check.ps1` runs the
+format check, clippy, tests and `cargo build --workspace --locked` in one go; `cargo deny` and the
+smoke test below are run separately. Short aliases: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
 
 ```bash
 cargo fmt --all -- --check

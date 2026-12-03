@@ -20,6 +20,8 @@ it to a minimal example first.
 | Message | Cause | Fix |
 |---|---|---|
 | `invalid JSON at line L, column C: trailing comma` | `[1, 2,]` or `{"a":1,}` | remove the last comma |
+| `unexpected end of input while parsing an object; the object opened at line L, column C is not closed` | the document stops early: missing `}`/`]`, a truncated download, or text pasted into the middle of another document | close the named bracket, or re-paste the whole document (the GUI toolbar **Paste (replace)** replaces the input) |
+| `… the string starting at line L, column C is not terminated` | a missing closing `"`, often from an escaped `\"` at the end of a value with no real closing quote | add the closing quote |
 | `… key must be a string` | unquoted or single-quoted keys (JSON5/JavaScript style) | use double quotes: `{"a": 1}` |
 | `… expected value` | comments, `NaN`, `undefined`, `+1`, `.5` | JSON allows none of these; write `1`, `0.5` |
 | `… invalid number` | leading zeros (`01`) | write `1` |

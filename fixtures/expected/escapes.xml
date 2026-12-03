@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <quote>Ultrabook 14"</quote>
+  <backslash>C:\Users\data</backslash>
+  <slash>a/b</slash>
+  <newline>line1
+line2</newline>
+  <crlf>a&#xD;
+b</crlf>
+  <tab>col1	col2</tab>
+  <latin>café</latin>
+  <emoji_pair>😀</emoji_pair>
+  <line_sep>x y</line_sep>
+  <key>escaped key</key>
+  <mixed>"\/
+&#xD;	</mixed>
+</root>

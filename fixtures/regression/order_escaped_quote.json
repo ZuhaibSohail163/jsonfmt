@@ -1,0 +1,37 @@
+{
+  "orderId": "ORD-99412",
+  "customer": {
+    "id": 8821,
+    "name": "Sara Ahmed",
+    "email": "sara@example.com",
+    "vip": true
+  },
+  "items": [
+    {
+      "sku": "LAP-01",
+      "title": "Ultrabook 14\"",
+      "qty": 1,
+      "price": 145000,
+      "tags": [
+        "electronics",
+        "laptop"
+      ]
+    },
+    {
+      "sku": "MOU-05",
+      "title": "Wireless Mouse",
+      "qty": 2,
+      "price": 3500,
+      "tags": [
+        "accessory"
+      ]
+    }
+  ],
+  "shipping": {
+    "city": "Lahore",
+    "postalCode": 54000,
+    "express": false,
+    "notes": null
+  },
+  "discount": 0.15
+}

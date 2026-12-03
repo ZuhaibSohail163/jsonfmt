@@ -1,0 +1,11 @@
+{
+    "id": 1,
+    "items": [
+        "a",
+        "b"
+    ],
+    "name": "CRLF document",
+    "nested": {
+        "ok": true
+    }
+}

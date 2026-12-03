@@ -3,9 +3,12 @@
 //! `AppContext`, exactly as the CLI does.
 
 use jsonfmt_core::{
-    AppContext, Command, CommandOutput, ConvertJson, ConvertOptions, CsvFormulaPolicy, DomainError,
-    FormatJson, FormatOptions, IndentStyle, MinifyJson, OutputFormat, ValidateJson,
+    AppContext, Command, CommandOutput, ConvertJson, ConvertOptions, CsvFormulaPolicy, DiffOptions,
+    DiffReport, DomainError, FormatJson, FormatOptions, IndentStyle, JsonDocument, JsonPathQuery,
+    MinifyJson, OutputFormat, QueryJson, QueryOptions, ValidateJson,
 };
+
+use crate::app::TaskError;
 
 /// A user-triggered operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -83,6 +86,44 @@ pub fn run(
     ctx.dispatch(build_command(op, settings, input))
 }
 
+/// Evaluates a JSONPath query through the shared core (Task 1059), exactly as
+/// `jsonfmt query` does. Called on a worker thread.
+pub fn run_query(
+    ctx: &AppContext,
+    query: JsonPathQuery,
+    options: QueryOptions,
+    input: String,
+) -> Result<CommandOutput, DomainError> {
+    ctx.dispatch(Command::Query(QueryJson {
+        input,
+        query,
+        options,
+    }))
+}
+
+/// Parses the input for the tree view (Task 1061), within the core's limits.
+pub fn parse(ctx: &AppContext, input: &str) -> Result<JsonDocument, DomainError> {
+    ctx.parse(input)
+}
+
+/// Parses both documents and compares them through the shared core
+/// (Task 1060), exactly as `jsonfmt diff` does with its text format. A
+/// failure names the document it belongs to.
+pub fn compare(
+    ctx: &AppContext,
+    left: &str,
+    right: &str,
+    right_name: &str,
+) -> Result<DiffReport, TaskError> {
+    let fail = |document: &str| {
+        let name = document.to_string();
+        move |error| TaskError::Document { name, error }
+    };
+    let l = ctx.parse(left).map_err(fail("input"))?;
+    let r = ctx.parse(right).map_err(fail(right_name))?;
+    Ok(ctx.compare(&l, &r, &DiffOptions::default()))
+}
+
 /// Runs blocking work on a dedicated OS thread so the UI thread never stalls
 /// on parsing or file I/O. Resolves to `None` only if the work panicked.
 pub async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
@@ -106,7 +147,7 @@ mod tests {
     }
 
     fn input(name: &str) -> String {
-        jsonfmt_core::adapters::fs::decode_input(
+        jsonfmt_core::infrastructure::fs::decode_input(
             std::fs::read(fixtures().join("valid").join(name)).unwrap(),
         )
         .unwrap()
@@ -119,8 +160,17 @@ mod tests {
     #[test]
     fn gui_worker_matches_golden_outputs() {
         let ctx = AppContext::new();
-        let names = ["config", "numbers", "people", "unicode"];
-        for stem in names {
+        // Every valid fixture, so new fixtures are covered automatically.
+        let mut names: Vec<String> = std::fs::read_dir(fixtures().join("valid"))
+            .unwrap()
+            .filter_map(|e| {
+                let name = e.unwrap().file_name().to_string_lossy().into_owned();
+                name.strip_suffix(".json").map(str::to_string)
+            })
+            .collect();
+        names.sort();
+        assert!(names.len() >= 7, "{names:?}");
+        for stem in &names {
             let text = input(&format!("{stem}.json"));
             let pretty = Settings::default();
             let sorted4 = Settings {
@@ -155,6 +205,22 @@ mod tests {
                         ..pretty
                     },
                     format!("{stem}.csv"),
+                ),
+                (
+                    Operation::Convert,
+                    Settings {
+                        target: OutputFormat::TypeScript,
+                        ..pretty
+                    },
+                    format!("{stem}.ts"),
+                ),
+                (
+                    Operation::Convert,
+                    Settings {
+                        target: OutputFormat::JsonSchema,
+                        ..pretty
+                    },
+                    format!("{stem}.schema.json"),
                 ),
             ];
             for (op, settings, golden_name) in cases {

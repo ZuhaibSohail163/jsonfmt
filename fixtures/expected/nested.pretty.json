@@ -1,0 +1,158 @@
+{
+  "level": 0,
+  "children": [
+    {
+      "level": 1,
+      "tags": [
+        "t1"
+      ],
+      "children": [
+        {
+          "level": 2,
+          "tags": [
+            "t2"
+          ],
+          "children": [
+            {
+              "level": 3,
+              "tags": [
+                "t3"
+              ],
+              "children": [
+                {
+                  "level": 4,
+                  "tags": [
+                    "t4"
+                  ],
+                  "children": [
+                    {
+                      "level": 5,
+                      "tags": [
+                        "t5"
+                      ],
+                      "children": [
+                        {
+                          "level": 6,
+                          "tags": [
+                            "t6"
+                          ],
+                          "children": [
+                            {
+                              "level": 7,
+                              "tags": [
+                                "t7"
+                              ],
+                              "children": [
+                                {
+                                  "level": 8,
+                                  "tags": [
+                                    "t8"
+                                  ],
+                                  "children": [
+                                    {
+                                      "level": 9,
+                                      "tags": [
+                                        "t9"
+                                      ],
+                                      "children": [
+                                        {
+                                          "level": 10,
+                                          "tags": [
+                                            "t10"
+                                          ],
+                                          "children": [
+                                            {
+                                              "level": 11,
+                                              "tags": [
+                                                "t11"
+                                              ],
+                                              "children": [
+                                                {
+                                                  "level": 12,
+                                                  "tags": [
+                                                    "t12"
+                                                  ],
+                                                  "children": [
+                                                    {
+                                                      "level": 13,
+                                                      "tags": [
+                                                        "t13"
+                                                      ],
+                                                      "children": [
+                                                        {
+                                                          "level": 14,
+                                                          "tags": [
+                                                            "t14"
+                                                          ],
+                                                          "children": [
+                                                            {
+                                                              "level": 15,
+                                                              "tags": [
+                                                                "t15"
+                                                              ],
+                                                              "children": [
+                                                                {
+                                                                  "level": 16,
+                                                                  "tags": [
+                                                                    "t16"
+                                                                  ],
+                                                                  "children": [
+                                                                    {
+                                                                      "level": 17,
+                                                                      "tags": [
+                                                                        "t17"
+                                                                      ],
+                                                                      "children": [
+                                                                        {
+                                                                          "level": 18,
+                                                                          "tags": [
+                                                                            "t18"
+                                                                          ],
+                                                                          "children": [
+                                                                            {
+                                                                              "level": 19,
+                                                                              "tags": [
+                                                                                "t19"
+                                                                              ],
+                                                                              "children": [
+                                                                                "leaf"
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        }
+                                                                      ]
+                                                                    }
+                                                                  ]
+                                                                }
+                                                              ]
+                                                            }
+                                                          ]
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

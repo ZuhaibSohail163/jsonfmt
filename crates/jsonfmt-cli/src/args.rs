@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
-use jsonfmt_core::{CsvFormulaPolicy, IndentStyle, OutputFormat};
+use jsonfmt_core::{CsvFormulaPolicy, DiffFormat, IndentStyle, OutputFormat};
 
 pub const AFTER_HELP: &str = "\
 Input is read from FILE, or from standard input when FILE is omitted or \"-\".
@@ -15,6 +15,9 @@ Examples:
   cat data.json | jsonfmt minify > data.min.json
   jsonfmt validate a.json b.json
   jsonfmt convert --to csv users.json -o users.csv
+  jsonfmt convert --to typescript sample.json -o types.ts
+  jsonfmt query '$.items[*].id' data.json
+  jsonfmt diff old.json new.json
 
 Exit status:
   0  success
@@ -22,7 +25,8 @@ Exit status:
   2  usage error (bad arguments or option values)
   3  I/O error (unreadable input, unwritable output, output exists)
   4  conversion error (valid JSON the target format cannot represent)
-  5  limit exceeded (input larger than 64 MiB or nested deeper than 100)";
+  5  limit exceeded (input larger than 64 MiB or nested deeper than 100)
+  6  documents differ (diff only; not an error)";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -47,8 +51,12 @@ pub enum CommandArgs {
     Minify(MinifyArgs),
     /// Check that each input is valid JSON (exit status 0 when all are valid)
     Validate(ValidateArgs),
-    /// Convert JSON to XML, CSV or YAML
+    /// Convert JSON to XML, CSV or YAML, or generate TypeScript types or a JSON Schema from it
     Convert(ConvertArgs),
+    /// Select values with a JSONPath query (RFC 9535); prints a JSON array of matches
+    Query(QueryArgs),
+    /// Compare two JSON documents structurally (exit status 6 when they differ)
+    Diff(DiffArgs),
 }
 
 #[derive(Debug, Args)]
@@ -105,14 +113,14 @@ pub struct ValidateArgs {
 
 #[derive(Debug, Args)]
 pub struct ConvertArgs {
-    /// Target format: xml, csv or yaml
+    /// Target format: xml, csv, yaml, typescript (ts) or json-schema (schema)
     #[arg(short, long, value_name = "FORMAT", value_parser = parse_format)]
     pub to: OutputFormat,
     #[command(flatten)]
     pub input: InputArg,
     #[command(flatten)]
     pub output: OutputArgs,
-    /// Indentation for XML/YAML: spaces (1-16) or "tab" [default: 2]
+    /// Indentation for XML, YAML, TypeScript and JSON Schema: spaces (1-16) or "tab" [default: 2]
     #[arg(short, long, value_name = "N|tab", value_parser = parse_indent)]
     pub indent: Option<IndentStyle>,
     /// Sort object keys recursively (also orders CSV columns)
@@ -122,6 +130,59 @@ pub struct ConvertArgs {
     /// "escape" prefixes them with ' (default), "reject" fails, "off" leaves them as-is
     #[arg(long, value_name = "POLICY", value_parser = parse_csv_formula)]
     pub csv_formula: Option<CsvFormulaPolicy>,
+}
+
+#[derive(Debug, Args)]
+pub struct QueryArgs {
+    // Help text as an attribute: in a doc comment rustdoc would read the
+    // brackets of the example as an intra-doc link.
+    #[arg(
+        value_name = "QUERY",
+        help = "JSONPath query (RFC 9535), e.g. '$.store.book[?@.price < 10].title'. \
+                Quote it in single quotes so the shell leaves $ and brackets alone"
+    )]
+    pub query: String,
+    #[command(flatten)]
+    pub input: InputArg,
+    #[command(flatten)]
+    pub output: OutputArgs,
+    /// Indentation of the result: number of spaces (1-16) or "tab"
+    #[arg(short, long, value_name = "N|tab", default_value = "2", value_parser = parse_indent)]
+    pub indent: IndentStyle,
+    /// Sort object keys inside matched values
+    #[arg(short, long)]
+    pub sort_keys: bool,
+    /// Print {"path": …, "value": …} objects; paths are RFC 9535 normalized paths
+    #[arg(short, long)]
+    pub paths: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct DiffArgs {
+    /// The original document ("-" reads standard input)
+    #[arg(value_name = "LEFT")]
+    pub left: PathBuf,
+    /// The document to compare it with ("-" reads standard input)
+    #[arg(value_name = "RIGHT")]
+    pub right: PathBuf,
+    #[command(flatten)]
+    pub output: OutputArgs,
+    /// Output: "text" (one line per difference) or "json-patch" (RFC 6902)
+    #[arg(long, value_name = "FORMAT", default_value = "text", value_parser = parse_diff_format)]
+    pub format: DiffFormat,
+    /// Indentation of json-patch output: spaces (1-16) or "tab" [default: 2]
+    #[arg(short, long, value_name = "N|tab", value_parser = parse_indent)]
+    pub indent: Option<IndentStyle>,
+}
+
+fn parse_diff_format(s: &str) -> Result<DiffFormat, String> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "text" => Ok(DiffFormat::Text),
+        "json-patch" | "json" | "patch" => Ok(DiffFormat::JsonPatch),
+        _ => Err(format!(
+            "unknown diff format \"{s}\" (expected text or json-patch)"
+        )),
+    }
 }
 
 fn parse_indent(s: &str) -> Result<IndentStyle, String> {

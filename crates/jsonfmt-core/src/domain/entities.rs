@@ -19,18 +19,22 @@ pub struct JsonDocument {
 }
 
 impl JsonDocument {
+    /// Wraps an already parsed value.
     pub fn new(value: JsonValue) -> Self {
         Self { value }
     }
 
+    /// The parsed value.
     pub fn value(&self) -> &JsonValue {
         &self.value
     }
 
+    /// Takes ownership of the parsed value.
     pub fn into_value(self) -> JsonValue {
         self.value
     }
 
+    /// Type of the top-level value.
     pub fn kind(&self) -> ValueKind {
         ValueKind::of(&self.value)
     }
@@ -39,15 +43,22 @@ impl JsonDocument {
 /// The JSON type of a value. Used for validation reports and diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ValueKind {
+    /// `{…}`
     Object,
+    /// `[…]`
     Array,
+    /// `"…"`
     String,
+    /// Any JSON number.
     Number,
+    /// `true` or `false`.
     Boolean,
+    /// `null`.
     Null,
 }
 
 impl ValueKind {
+    /// Type of `value`.
     pub fn of(value: &JsonValue) -> Self {
         match value {
             JsonValue::Object(_) => Self::Object,
@@ -59,6 +70,7 @@ impl ValueKind {
         }
     }
 
+    /// Lowercase name, e.g. `"object"` (used in messages).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Object => "object",
@@ -88,6 +100,7 @@ pub enum IndentStyle {
 }
 
 impl IndentStyle {
+    /// Largest accepted number of spaces per level.
     pub const MAX_SPACES: u8 = 16;
 
     /// Builds a space indent, rejecting `0` and values above [`Self::MAX_SPACES`].
@@ -162,6 +175,7 @@ impl fmt::Display for IndentStyle {
 /// Options for pretty-printed JSON.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FormatOptions {
+    /// Indentation per nesting level.
     pub indent: IndentStyle,
     /// Sort object keys recursively by Unicode code point. When `false`, input
     /// order is preserved.
@@ -169,41 +183,73 @@ pub struct FormatOptions {
 }
 
 /// Conversion targets. JSON pretty/minify are separate commands, not targets.
+/// TypeScript and JSON Schema are generation targets: they describe the
+/// document's structure instead of re-encoding its data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum OutputFormat {
+    /// XML 1.0 (docs/SPEC.md §4.2).
     Xml,
+    /// RFC 4180 CSV (docs/SPEC.md §4.3).
     Csv,
+    /// YAML 1.2 (docs/SPEC.md §4.4).
     Yaml,
+    /// TypeScript declarations inferred from the document as a sample
+    /// (docs/SPEC.md §4.5).
+    TypeScript,
+    /// JSON Schema (draft 2020-12) inferred from the document as a sample
+    /// (docs/SPEC.md §4.6).
+    JsonSchema,
 }
 
 impl OutputFormat {
     /// Every conversion target shipped in this build. The GUI and the CLI both
     /// derive their format lists from this (via `AppContext::supported_targets`),
     /// so a format can never be offered by one interface and not the other.
-    pub const ALL: [OutputFormat; 3] = [OutputFormat::Xml, OutputFormat::Csv, OutputFormat::Yaml];
+    pub const ALL: [OutputFormat; 5] = [
+        OutputFormat::Xml,
+        OutputFormat::Csv,
+        OutputFormat::Yaml,
+        OutputFormat::TypeScript,
+        OutputFormat::JsonSchema,
+    ];
 
+    /// Lowercase identifier used by the CLI (`--to xml`).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Xml => "xml",
             Self::Csv => "csv",
             Self::Yaml => "yaml",
+            Self::TypeScript => "typescript",
+            Self::JsonSchema => "json-schema",
         }
     }
 
+    /// Name for messages and the GUI, e.g. `"XML"`.
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Xml => "XML",
             Self::Csv => "CSV",
             Self::Yaml => "YAML",
+            Self::TypeScript => "TypeScript",
+            Self::JsonSchema => "JSON Schema",
         }
     }
 
+    /// File extension without the leading dot, e.g. `"yaml"` or `"schema.json"`.
     pub fn file_extension(self) -> &'static str {
         match self {
             Self::Xml => "xml",
             Self::Csv => "csv",
             Self::Yaml => "yaml",
+            Self::TypeScript => "ts",
+            Self::JsonSchema => "schema.json",
         }
+    }
+
+    /// True for targets that generate types from the document treated as a
+    /// sample, rather than converting its data (docs/SPEC.md §4.5–4.6).
+    pub fn is_type_generator(self) -> bool {
+        matches!(self, Self::TypeScript | Self::JsonSchema)
     }
 }
 
@@ -221,6 +267,8 @@ impl FromStr for OutputFormat {
             "xml" => Ok(Self::Xml),
             "csv" => Ok(Self::Csv),
             "yaml" | "yml" => Ok(Self::Yaml),
+            "typescript" | "ts" => Ok(Self::TypeScript),
+            "json-schema" | "jsonschema" | "schema" => Ok(Self::JsonSchema),
             _ => Err(DomainError::UnsupportedFormat {
                 name: s.to_string(),
             }),
@@ -245,8 +293,10 @@ pub enum CsvFormulaPolicy {
 }
 
 impl CsvFormulaPolicy {
+    /// Every policy, in the order shown in the GUI.
     pub const ALL: [CsvFormulaPolicy; 3] = [Self::Escape, Self::Reject, Self::Off];
 
+    /// Identifier used by the CLI (`--csv-formula escape`).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Escape => "escape",
@@ -282,10 +332,12 @@ impl FromStr for CsvFormulaPolicy {
 /// Options shared by every converter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ConvertOptions {
-    /// Indentation for XML and YAML output. CSV has no indentation.
+    /// Indentation for XML, YAML, TypeScript and JSON Schema output. CSV has
+    /// no indentation.
     pub indent: IndentStyle,
     /// Sort object keys recursively (also orders CSV columns).
     pub sort_keys: bool,
+    /// How CSV treats formula-like cells (ignored by XML and YAML).
     pub csv_formula_policy: CsvFormulaPolicy,
 }
 

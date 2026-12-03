@@ -1,140 +1,220 @@
 # Architecture: JSON Formatter (Rust)
 
-The design keeps the original layering of this document (domain → service layer → adapters →
-entrypoints, with command/handler separation), updated for v0.1.0. That release has **two**
-entry points sharing one engine: the iced desktop app and the headless CLI.
+JSON Formatter is a Cargo workspace with one shared engine and two independent front ends: an
+iced desktop app and a headless CLI. This document describes the implemented structure (Phase 3,
+v0.2.0 preparation). The reasoning behind the main choices is recorded in the
+[architecture decision records](architecture/decisions/); the refactoring that produced this
+layout is in [architecture/REFACTORING_PLAN.md](architecture/REFACTORING_PLAN.md).
 
+## 1. Workspace and crates
+
+```mermaid
+flowchart LR
+    subgraph presentation["Presentation"]
+        CLI["jsonfmt-cli<br/>bin: jsonfmt<br/>clap"]
+        GUI["jsonfmt-gui<br/>bin: jsonfmt-gui<br/>iced 0.14, rfd"]
+    end
+    subgraph core["jsonfmt-core (library)"]
+        INF["infrastructure<br/>serde_json parser · port adapters · fs"]
+        APP["application<br/>commands · ports · use cases · AppContext"]
+        DOM["domain<br/>model · errors · limits · serialize · convert"]
+        COMP["composition<br/>AppContext::new()"]
+    end
+    CLI --> APP
+    GUI --> APP
+    CLI -. "infrastructure::fs" .-> INF
+    GUI -. "infrastructure::fs" .-> INF
+    COMP --> INF
+    COMP --> APP
+    INF --> APP
+    INF --> DOM
+    APP --> DOM
 ```
-            ┌──────────────────────┐        ┌───────────────────────┐
-            │ jsonfmt-gui  (iced)  │        │ jsonfmt-cli  (clap)    │
-            │ bin: jsonfmt-gui     │        │ bin: jsonfmt           │
-            └──────────┬───────────┘        └───────────┬───────────┘
-                       │  Command → AppContext::dispatch │
-                       ▼                                 ▼
-┌──────────────────────────────────────────────────────────────────────────┐
-│ jsonfmt-core                                                             │
-│  service_layer/   AppContext (composition root + dispatcher), handlers   │
-│  ports.rs         JsonParser · JsonSerializer · FormatConverter (traits) │
-│  adapters/        SerdeJsonParser · JsonWriter · Xml/Csv/YamlConverter   │
-│                   fs (bounded read, atomic write)                        │
-│  domain/          entities · commands · DomainError/ErrorCategory ·      │
-│                   Limits   (pure data, no I/O)                           │
-└──────────────────────────────────────────────────────────────────────────┘
-```
 
-Dependencies point inward only. The crate boundaries enforce the important rules at compile
-time: `jsonfmt-core` depends on neither iced nor clap, and `jsonfmt-cli` does not depend on
-iced or any windowing crate. CI checks both with `cargo tree` (job `headless`).
-
-## Crates
-
-| Crate | Kind | Depends on | Responsibility |
+| Crate | Kind | Runtime dependencies | Responsibility |
 |---|---|---|---|
 | `jsonfmt-core` | library | serde_json (`preserve_order`, `arbitrary_precision`), serde, tempfile | all JSON semantics, conversions, limits, error categories, safe file I/O |
-| `jsonfmt-cli` | binary `jsonfmt` | core, clap | argument parsing, stream handling, exit codes |
-| `jsonfmt-gui` | binary `jsonfmt-gui` | core, iced 0.14, rfd 0.18 | windowing, state machine, dialogs, clipboard |
+| `jsonfmt-cli` | binary `jsonfmt` | core, clap | arguments, streams, exit codes. Never links a GUI library |
+| `jsonfmt-gui` | binary `jsonfmt-gui` | core, iced 0.14, rfd 0.18 | window, state machine, dialogs, clipboard |
 
-Workspace settings (version, edition 2024, MSRV 1.92, lints, release profile) live in the root
-`Cargo.toml`; every crate inherits them.
+Crates stay in `crates/` (ADR 0001). Workspace settings (version, edition 2024, MSRV 1.92, lints,
+release profile) live in the root `Cargo.toml`.
 
-## Core layers
+## 2. Layer boundaries and dependency direction
 
-### Domain (`crates/jsonfmt-core/src/domain/`)
+Dependencies point inward: **presentation → application → domain**, with infrastructure
+implementing application ports. Within `jsonfmt-core`:
 
-- `entities.rs`: `JsonValue` (serde_json `Value`), `JsonDocument`, `ValueKind`, `IndentStyle`,
-  `FormatOptions`, `ConvertOptions`, `OutputFormat` (`ALL` = advertised targets),
-  `CsvFormulaPolicy`, `ValidationReport`.
-- `commands.rs`: one struct per intent: `FormatJson`, `MinifyJson`, `ValidateJson`,
-  `ConvertJson`; the `Command` enum; `CommandOutput`.
-- `errors.rs`: `DomainError` (structured, `Display` is user-safe), `ErrorCategory` with the
-  stable CLI `exit_code()`.
-- `limits.rs`: `Limits` (64 MiB, depth 100) shared by both front ends.
+| Layer | May import | Must not import / use | Contents |
+|---|---|---|---|
+| `domain/` | `domain` | `application`, `infrastructure`, `composition`, iced, clap, `std::fs/net/process/env`, tempfile | value model, value objects, errors, limits, `is_json_blank`, `with_trailing_newline`, pure serialization (`serialize.rs`) and conversions (`convert/`), JSON-path rendering |
+| `application/` | `domain`, `application` | `infrastructure`, `composition`, I/O APIs | commands, ports (traits), use cases, `AppContext` dispatcher, fakes (tests only) |
+| `infrastructure/` | `domain`, `application` (ports) | `composition` | `SerdeJsonParser`, port adapters (`JsonWriter`, `Xml/Csv/YamlConverter`), `fs` (bounded read, atomic write) |
+| `composition.rs` | everything | – | `AppContext::new()` / `with_limits()` / `Default`: the only place adapters are wired in |
 
-A unit test (`domain_has_no_outward_imports`) fails if the domain imports another layer, iced
-or clap (Task 1013).
+Crate rules: the core reaches no iced/winit/wgpu/rfd/clap crate; the CLI reaches no GUI/windowing
+crate; both front ends depend on the core and on no JSON/format library directly; the front ends
+do not depend on each other; there are no cycles.
 
-### Ports (`ports.rs`)
+**Enforcement:** `crates/jsonfmt-core/tests/architecture.rs` checks the crate rules against the
+resolved `cargo metadata` graph and the layer rules against each layer's source (comments
+excluded). It also checks that CI still runs the gate on the whole workspace. Its own tests feed
+it known violations, and live probes (an infrastructure import in the application layer, `iced`
+added to the CLI) were confirmed to fail. CI's `headless` job additionally checks `ldd` on the
+Linux CLI binary.
 
-Three small traits, kept only because they are actually substituted: the handler tests use
-fakes, and converters are registered per target (Task 1014).
+## 3. Core components
 
-### Adapters (`adapters/`)
+### Domain model (`domain/`)
 
-| Adapter | Notes |
+- `JsonValue` = `serde_json::Value` with exact number text and input key order (ADR 0006).
+  `JsonDocument` wraps a parsed value; `ValueKind` names its type.
+- Value objects: `IndentStyle` (1–16 spaces or tab), `FormatOptions`, `ConvertOptions`,
+  `OutputFormat` (`ALL` = advertised targets), `CsvFormulaPolicy`, `Limits` (64 MiB, depth 100),
+  `ValidationReport`.
+- `DomainError` + `ErrorCategory` (stable exit codes, ADR 0005).
+- Pure processing: `serialize::{to_pretty, to_compact}` and `convert::{to_xml, to_csv, to_yaml}`.
+  These are functions of `(&JsonValue, &options)` with no I/O, so they are directly unit-testable.
+- v0.2.0 (ADR 0011), all pure:
+  - `generate/`: shape inference shared by the TypeScript and JSON Schema renderers;
+  - `query/`: RFC 9535 JSONPath parser and bounded evaluator (`JsonPathQuery`);
+  - `diff.rs`: structural comparison rendered as text or JSON Patch;
+  - `number.rs`: exact numeric equality, used by query and diff;
+  - `outline`: windowed children and previews for the tree view;
+  - `syntax`: per-line token classes for highlighting;
+  - `update`: SemVer, release channels and reading the GitHub releases list.
+
+### Application services (`application/`)
+
+- **Commands**: `FormatJson`, `MinifyJson`, `ValidateJson`, `ConvertJson`, `QueryJson` (one per
+  intent), wrapped by `Command`; results are `CommandOutput::{Text, Valid, Query}`. Comparison
+  is `AppContext::compare` over two documents parsed with `AppContext::parse`, so each input
+  error names its document.
+- **Ports**: `JsonParser`, `JsonSerializer`, `FormatConverter`. They are kept because they are
+  actually substituted (fakes in use-case tests) and because converters are registered by target
+  format (ADR 0003).
+- **Use cases** (`use_cases.rs`, crate-private): each one checks size and emptiness, parses
+  through the port, executes through the serializer/converter port, and returns a typed result.
+- **`AppContext`**: `Clone + Send + Sync` (an `Arc` inside). It holds the ports and limits;
+  `dispatch(Command)` and typed helpers (`format`, `minify`, `validate`, `convert`);
+  `supported_targets()` drives both UIs' format lists.
+- **Update checking** (`update.rs`): deferred to v0.3.0 (D18). The `ReleaseSource` port and
+  `UpdateChecker` are kept as unused, tested groundwork with no adapter, so the applications
+  make no network requests (SPEC.md §10). An architecture test rejects HTTP and TLS crates in
+  every workspace member.
+
+### Infrastructure adapters (`infrastructure/`)
+
+| Adapter | Implements | Notes |
+|---|---|---|
+| `SerdeJsonParser` | `JsonParser` | depth pre-scan, then serde_json, then a borrowed-key duplicate-key pass; maps errors to line/character column and names the unclosed construct for incomplete input |
+| `JsonWriter` | `JsonSerializer` | forwards to `domain::serialize` |
+| `XmlConverter`, `CsvConverter`, `YamlConverter` | `FormatConverter` | forward to `domain::convert` |
+| `TypeScriptGenerator`, `JsonSchemaGenerator` | `FormatConverter` | forward to `domain::generate` |
+| `fs::{decode_input, read_input_stream, read_input_file, write_output_file}` | – | UTF-8/BOM/UTF-16 detection, bounded reads, atomic no-clobber or replace writes; used directly by both front ends |
+
+## 4. CLI flow (`crates/jsonfmt-cli`)
+
+| Module | Responsibility |
 |---|---|
-| `SerdeJsonParser` | depth pre-scan, then serde_json, then a borrowed-key duplicate-key pass; maps errors to line/char-column |
-| `JsonWriter` | pretty/compact writer with indent and recursive sort; exact number text |
-| `XmlConverter`, `CsvConverter`, `YamlConverter` | hand-written emitters following [SPEC.md §4](SPEC.md#4-conversions-task-1067). They need no third-party format crates, and their output is verified in tests with quick-xml, csv and serde_yaml_ng. |
-| `fs` | `decode_input` (UTF-8/BOM/UTF-16 detection), bounded `read_input_*`, atomic `write_output_file` |
+| `args.rs` | clap definitions: the public command contract ([CLI.md](CLI.md)) |
+| `run.rs` | subcommand workflows: build a core `Command`, dispatch, route the result; `diff` parses both inputs and calls `AppContext::compare` (exit 6 when different) |
+| `io.rs` | input sources (file / stdin / `-`), terminal-stdin guard, destination checks, stdout writing |
+| `failure.rs` | the single mapping from a failure to one stderr line and an exit code |
+| `main.rs` | wires real stdin/stdout/stderr; no logic |
 
-*Why hand-written emitters?* Each is emit-only, needs exact control over escaping, lossiness
-errors and determinism, and is under 250 lines with exhaustive tests. `serde_yaml` (proposed in
-the first version of this document) is archived, and a library XML/CSV writer would still need
-the same mapping layer.
-
-### Service layer (`service_layer/`)
-
-- `handlers.rs`: `handle_format_json`, `handle_minify_json`, `handle_validate_json`,
-  `handle_convert_json`. Each one checks the size limit and empty input, parses through the
-  port, executes through the ports, and returns a typed result.
-- `context.rs`: `AppContext` builds the real adapters once and exposes `dispatch(Command)`,
-  typed helpers, `limits()` and `supported_targets()`. It is `Clone + Send + Sync` (an `Arc`
-  inside), so the GUI passes clones to worker threads.
-- `fakes.rs` (test-only): `FakeJsonParser`, `FakeSerializer`, `FakeConverter` that record calls.
-
-## CLI (`crates/jsonfmt-cli`)
-
-- `args.rs`: clap derive definitions. This is the command contract in [CLI.md](CLI.md).
-- `run.rs`: executes against injected streams (`Streams`). It is the only place that decides
-  stdout vs stderr, and the only place that maps failures to exit codes. Output files are
-  written only after the dispatch succeeds.
-- `main.rs`: wires real stdin/stdout/stderr; no logic.
-
-## GUI (`crates/jsonfmt-gui`): Elm architecture with explicit effects
-
-```
- iced event ─► Message ─► App::update(&mut self, Message) -> Effect   (pure, unit-tested)
-                                   │
-                    main.rs::run_effect(Effect) -> iced::Task         (side effects)
-                                   │
-       worker::off_thread(|| worker::run(ctx, op, settings, input))   (std::thread)
-                                   │
-                         Message::JobFinished { id, result } ─► update
+```mermaid
+sequenceDiagram
+    participant U as shell
+    participant M as main.rs
+    participant R as run.rs
+    participant IO as io.rs
+    participant C as AppContext (core)
+    participant F as failure.rs
+    U->>M: jsonfmt format in.json -o out.json
+    M->>R: run(cli, ctx, streams)
+    R->>IO: check_destination (overwrite / same file)
+    R->>IO: read_source (bounded, decoded)
+    R->>C: dispatch(Command::Format)
+    alt success
+        C-->>R: CommandOutput::Text
+        R->>C: infrastructure::fs::write_output_file (atomic) or stdout
+        R-->>M: exit 0
+    else error
+        C-->>R: DomainError
+        R->>F: report → stderr line
+        R-->>M: category exit code (1–5)
+    end
 ```
 
-- `app.rs`: `App` state, `Message`, `Effect`, and all transitions: job ids and input revisions
-  for stale-result protection, confirmation dialogs for unsaved work and overwrite, and
-  large-input/output policy. It contains no JSON logic.
-- `worker.rs`: the GUI's only bridge to the engine. It builds a core `Command` and calls
-  `AppContext::dispatch`, exactly like the CLI.
-- `view.rs`: widgets only (toolbar, status bar, responsive panes, modal dialog, editor key
-  bindings).
-- `shortcuts.rs`: one keyboard table for all platforms (`Modifiers::command()`).
-- `main.rs`: argument handling (`jsonfmt-gui [FILE]`), the iced application builder, the
-  subscriptions (keyboard, window close requests), and the effect runner (rfd dialogs,
-  clipboard, file I/O on worker threads).
+## 5. GUI flow (`crates/jsonfmt-gui`): Elm architecture with explicit effects
 
-`update` returning an `Effect` instead of an opaque `iced::Task` is what lets the tests assert
-exactly which side effect each message causes (Task 1039).
-
-## Dependency rules
-
-1. `domain/` imports nothing from other layers (enforced by a test).
-2. `service_layer/` uses `domain`, `ports` and the concrete adapters only in `AppContext`.
-3. Adapters use `domain` and `ports`.
-4. `jsonfmt-core` has zero iced/clap dependencies; `jsonfmt-cli` has zero GUI dependencies
-   (crate boundaries + CI `cargo tree` check).
-5. Neither front end contains formatting or conversion logic. GUI/CLI parity tests
-   ([TESTING.md](TESTING.md)) would catch any drift.
-
-## Key decisions
-
-| Decision | Rationale |
+| Module | Responsibility |
 |---|---|
-| serde_json with `arbitrary_precision` + `preserve_order` | no number precision loss; input key order preserved |
-| reject duplicate keys | avoids silent data loss (SPEC §2.3) |
-| depth pre-scan before parsing | prevents stack exhaustion; deterministic `NestingTooDeep` error |
-| atomic writes via `tempfile` | failed writes never damage existing files |
-| hand-written XML/CSV/YAML emitters | precise, documented mapping; no archived dependencies |
-| `Effect` enum in the GUI | testable side effects without a window |
-| no single-instance forwarding | optional in the plan; keeps GUI launches independent (GUI.md) |
+| `main.rs` | iced application builder, subscriptions (keyboard, close requests) |
+| `launch.rs` | `jsonfmt-gui [FILE]` / `--help` / `--version`; refuses CLI subcommands |
+| `app/mod.rs` | `App` and all transitions (`update` is pure, returns an `Effect`) |
+| `app/state.rs`, `app/message.rs` | state value types and size thresholds; `Message`, `Effect` |
+| `effects.rs` | executes effects: worker threads, rfd dialogs, clipboard, file I/O; `settle` turns worker outcomes into `TaskError` results (ADR 0010) |
+| `worker.rs` | the GUI's only bridge to the core: builds a `Command`, calls `AppContext::dispatch` |
+| `view.rs`, `shortcuts.rs` | widgets only; one keyboard table for all platforms |
+| `tree.rs` | tree-view presentation state: expanded nodes, chunked children, viewport window (reads `domain::outline`; never mutates the document) |
+| `highlight.rs` | iced `Highlighter` over `domain::tokenize_line`; theme-dependent colors with tested WCAG AA contrast |
+
+```mermaid
+flowchart LR
+    E[iced event] --> M[Message]
+    M --> U["App::update<br/>(pure)"]
+    U --> S[(App state)]
+    U --> X[Effect]
+    X --> R["effects::run_effect"]
+    R --> W["worker::off_thread<br/>(std::thread)"]
+    W --> D["AppContext::dispatch"]
+    D --> J["Message::JobFinished { id, result }"]
+    J --> U
+    S --> V["view (widgets)"]
+```
+
+No JSON logic lives in the GUI. `update` returning an `Effect` (instead of an opaque
+`iced::Task`) is what makes every transition unit-testable without a window (ADR 0007).
+
+## 6. Error handling
+
+- One error type, `DomainError`, crosses the core boundary. Its `Display` text is user-safe:
+  locations and JSON paths, never document content beyond a truncated, escaped key name.
+- `ErrorCategory` (invalid input, usage, I/O, conversion, limit) is the stable classification.
+  The CLI maps it to exit codes 1–5 in `failure.rs`; the GUI shows the message in its status bar.
+  This keeps both interfaces' error semantics identical (ADR 0005).
+- Front-end-only failures stay in the front end: `Failure::Usage` for CLI argument combinations,
+  and GUI confirmations for overwrite and unsaved work. GUI task results use `TaskError`
+  (`Domain`, `Document` for one side of a comparison, `Crashed` for a worker thread that
+  stopped), so a bug is never reported as an I/O error (ADR 0010).
+- No panics on user input (property tests feed arbitrary bytes, strings and mutated documents).
+
+## 7. Asynchronous processing (GUI)
+
+All parsing, conversion and file I/O run on dedicated `std::thread`s (`worker::off_thread`),
+never on the UI thread. Results come back as messages tagged with a job id and the input
+revision they were started from. `update` drops results from cancelled, superseded or stale
+jobs, so old work can never overwrite newer input (GUI.md §Processing). The CLI is synchronous
+by design.
+
+## 8. Extension points
+
+| To add… | Touch | Guide |
+|---|---|---|
+| a conversion format | `domain/convert/<fmt>.rs`, an adapter in `infrastructure/adapters.rs`, `OutputFormat`, `composition.rs` | [DEVELOPMENT.md §12](DEVELOPMENT.md#12-extending-the-code) |
+| a use case / command | `application/commands.rs`, `use_cases.rs`, `AppContext` | same |
+| a CLI command or flag | `cli/src/args.rs`, `run.rs` | same |
+| a GUI feature | `app/` (message, state, transition, tests), `view.rs`, `effects.rs` if it needs I/O | same |
+
+## 9. Trade-offs
+
+| Decision | Benefit | Cost |
+|---|---|---|
+| `serde_json::Value` as the domain model (ADR 0006) | mature, fast, exact numbers and order via features | domain depends on one external crate; ~11–13× memory per input byte |
+| ports only where substituted (ADR 0003) | real test seams without a DI framework | `AppContext` uses `Box<dyn …>` (negligible cost) |
+| one `DomainError` for all layers (ADR 0005) | one stable category → exit-code mapping for both UIs | the domain enum carries I/O variants |
+| hand-written XML/CSV/YAML emitters (ADR 0004) | exact, documented mapping; no archived dependencies | we own the escaping rules, so tests must stay exhaustive |
+| layer rules checked by source scan (ADR 0008) | catches outward imports cheaply | text-based within the crate; crate rules use real metadata |
+| crates kept in `crates/` (ADR 0001) | no churn in packaging, CI, scripts | the reference layout's `docs/testing/` etc. directories were not created |

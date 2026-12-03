@@ -5,46 +5,41 @@
 //! validate and convert operation goes through [`AppContext::dispatch`], so both
 //! interfaces produce identical results and identical error categories.
 //!
-//! Layering (dependencies point inward only, see `docs/ARCHITECTURE.md`):
+//! Layers (dependencies point inward only; see `docs/ARCHITECTURE.md`):
 //!
-//! * [`domain`]: entities, commands, errors and limits. Pure data, no I/O.
-//! * [`ports`]: the traits the service layer needs (parser, serializer, converter).
-//! * [`adapters`]: real implementations of the ports plus safe file I/O.
-//! * [`service_layer`]: handlers and the [`AppContext`] dispatcher.
+//! * [`domain`]: JSON value model, options, limits, errors, and the pure
+//!   serialization and XML/CSV/YAML conversion rules. No I/O.
+//! * [`application`]: commands, ports (traits) and use cases, dispatched by
+//!   [`AppContext`].
+//! * [`infrastructure`]: serde_json parser, port adapters, filesystem I/O.
+//! * `composition` (private): [`AppContext::new`] wires infrastructure into
+//!   the application.
 //!
-//! This crate has no dependency on iced, clap, or any other UI or argument-parsing crate.
+//! This crate has no dependency on iced, clap, or any other UI or
+//! argument-parsing crate (checked by `tests/architecture.rs`).
+//!
+//! ```
+//! use jsonfmt_core::{AppContext, Command, CommandOutput, FormatJson, FormatOptions};
+//!
+//! let ctx = AppContext::new();
+//! let cmd = Command::Format(FormatJson { input: "[1,2]".into(), options: FormatOptions::default() });
+//! assert_eq!(ctx.dispatch(cmd).unwrap(), CommandOutput::Text("[\n  1,\n  2\n]".into()));
+//! ```
 
-pub mod adapters;
+#![warn(missing_docs)]
+
+pub mod application;
+mod composition;
 pub mod domain;
-pub mod ports;
-pub mod service_layer;
+pub mod infrastructure;
 
-pub use domain::{
-    Command, CommandOutput, ConvertJson, ConvertOptions, CsvFormulaPolicy, DomainError,
-    ErrorCategory, FormatJson, FormatOptions, IndentStyle, IoOperation, JsonDocument, JsonValue,
-    Limits, MinifyJson, OutputFormat, ValidateJson, ValidationReport, ValueKind, human_bytes,
+pub use application::{
+    AppContext, Command, CommandOutput, ConvertJson, FormatJson, MinifyJson, QueryJson,
+    ValidateJson,
 };
-pub use service_layer::AppContext;
-
-/// Ensures text written to a file or stream ends with exactly one trailing
-/// newline. Both the CLI and the GUI "Save output" action use this, so files
-/// written by either interface are byte-identical (docs/SPEC.md §6).
-pub fn with_trailing_newline(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.is_empty() || text.ends_with('\n') {
-        std::borrow::Cow::Borrowed(text)
-    } else {
-        std::borrow::Cow::Owned(format!("{text}\n"))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::with_trailing_newline;
-
-    #[test]
-    fn trailing_newline_is_added_once() {
-        assert_eq!(with_trailing_newline("{}"), "{}\n");
-        assert_eq!(with_trailing_newline("a\r\n"), "a\r\n");
-        assert_eq!(with_trailing_newline(""), "");
-    }
-}
+pub use domain::{
+    ConvertOptions, CsvFormulaPolicy, DiffFormat, DiffOptions, DiffReport, DomainError,
+    ErrorCategory, FormatOptions, IndentStyle, IoOperation, JsonDocument, JsonPathQuery, JsonValue,
+    Limits, OutputFormat, QueryOptions, QueryReport, ValidationReport, ValueKind, human_bytes,
+    with_trailing_newline,
+};

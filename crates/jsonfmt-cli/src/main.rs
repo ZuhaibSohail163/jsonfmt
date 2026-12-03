@@ -5,9 +5,11 @@
 //! JSON work is delegated to `jsonfmt-core`, the same engine the desktop app uses.
 
 mod args;
+mod failure;
+mod io;
 mod run;
 
-use std::io::{self, BufWriter, IsTerminal, Write};
+use std::io::{BufWriter, IsTerminal, Write};
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -24,13 +26,13 @@ fn main() -> ExitCode {
     };
 
     let ctx = jsonfmt_core::AppContext::new();
-    let stdin = io::stdin();
+    let stdin = std::io::stdin();
     let stdin_is_terminal = stdin.is_terminal();
     let mut stdin = stdin.lock();
-    let mut stdout = BufWriter::new(io::stdout().lock());
-    let mut stderr = io::stderr().lock();
+    let mut stdout = BufWriter::new(std::io::stdout().lock());
+    let mut stderr = std::io::stderr().lock();
     let code = {
-        let mut streams = run::Streams {
+        let mut streams = io::Streams {
             stdin: &mut stdin,
             stdin_is_terminal,
             stdout: &mut stdout,

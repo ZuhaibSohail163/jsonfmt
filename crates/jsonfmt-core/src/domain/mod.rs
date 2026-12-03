@@ -1,23 +1,78 @@
-//! Domain layer: pure data types. This module must not import anything from
-//! `ports`, `adapters` or `service_layer` (Task 1013; enforced by the
-//! `domain_has_no_outward_imports` test below).
+//! Domain layer: the JSON value model, value objects (options, formats,
+//! limits), errors, and the pure processing rules: serialization, the
+//! XML/CSV/YAML conversions, TypeScript/JSON Schema generation, JSONPath
+//! queries, structural comparison, and the outline and token classification
+//! behind the GUI tree view and syntax highlighting. Nothing here performs
+//! I/O, and nothing imports `application`, `infrastructure`, iced or clap
+//! (enforced by `tests/architecture.rs`).
 
-mod commands;
+pub(crate) mod convert;
+pub(crate) mod diff;
 mod entities;
 mod errors;
+pub(crate) mod generate;
+pub(crate) mod json_path;
 mod limits;
+pub(crate) mod number;
+pub mod outline;
+pub(crate) mod query;
+pub(crate) mod serialize;
+mod syntax;
+pub mod update;
 
-pub use commands::{Command, CommandOutput, ConvertJson, FormatJson, MinifyJson, ValidateJson};
+pub use diff::{DiffFormat, DiffKind, DiffOptions, DiffReport, DiffStep, Difference};
 pub use entities::{
     ConvertOptions, CsvFormulaPolicy, FormatOptions, IndentStyle, JsonDocument, JsonValue,
     OutputFormat, ValidationReport, ValueKind,
 };
 pub use errors::{DomainError, ErrorCategory, IoOperation, human_bytes, safe_snippet};
 pub use limits::Limits;
+pub use query::{JsonPathQuery, QueryOptions, QueryReport};
+pub use syntax::{Token, TokenKind, tokenize_line};
+
+/// True when `input` contains only the four JSON whitespace characters
+/// (space, tab, LF, CR). Such input is "empty" ([`DomainError::EmptyInput`]);
+/// other Unicode whitespace such as U+00A0 is a syntax error instead.
+///
+/// ```
+/// use jsonfmt_core::domain::is_json_blank;
+/// assert!(is_json_blank(" \r\n\t"));
+/// assert!(is_json_blank(""));
+/// assert!(!is_json_blank("\u{00A0}"));
+/// ```
+pub fn is_json_blank(input: &str) -> bool {
+    input
+        .bytes()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+}
+
+/// Ensures text written to a file or stream ends with exactly one trailing
+/// newline. Both the CLI and the GUI "Save output" action use this, so files
+/// written by either interface are byte-identical (docs/SPEC.md §6).
+///
+/// ```
+/// use jsonfmt_core::with_trailing_newline;
+/// assert_eq!(with_trailing_newline("{}"), "{}\n");
+/// assert_eq!(with_trailing_newline("a,b\r\n"), "a,b\r\n"); // CSV already ends with CRLF
+/// ```
+pub fn with_trailing_newline(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.is_empty() || text.ends_with('\n') {
+        std::borrow::Cow::Borrowed(text)
+    } else {
+        std::borrow::Cow::Owned(format!("{text}\n"))
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trailing_newline_is_added_once() {
+        assert_eq!(with_trailing_newline("{}"), "{}\n");
+        assert_eq!(with_trailing_newline("a\r\n"), "a\r\n");
+        assert_eq!(with_trailing_newline(""), "");
+    }
 
     #[test]
     fn default_options() {
@@ -210,40 +265,6 @@ mod tests {
         assert_eq!(human_bytes(512), "512 bytes");
     }
 
-    #[test]
-    fn command_contracts() {
-        let c: Command = FormatJson {
-            input: "{}".into(),
-            options: FormatOptions::default(),
-        }
-        .into();
-        assert_eq!(c.input(), "{}");
-        assert_eq!(c.name(), "format");
-        let c: Command = MinifyJson {
-            input: "[]".into(),
-            sort_keys: true,
-        }
-        .into();
-        assert_eq!(c.name(), "minify");
-        let c: Command = ValidateJson { input: "1".into() }.into();
-        assert_eq!(c.name(), "validate");
-        let c: Command = ConvertJson {
-            input: "[]".into(),
-            target: OutputFormat::Csv,
-            options: ConvertOptions::default(),
-        }
-        .into();
-        assert_eq!(c.name(), "convert");
-        assert_eq!(CommandOutput::Text("x".into()).text(), Some("x"));
-        assert_eq!(
-            CommandOutput::Valid(ValidationReport {
-                kind: ValueKind::Null
-            })
-            .text(),
-            None
-        );
-    }
-
     /// Task 1013: the domain layer must not reach outward. This is a cheap,
     /// automated version of the manual dependency-rule review.
     #[test]
@@ -251,14 +272,19 @@ mod tests {
         let sources = [
             include_str!("mod.rs"),
             include_str!("entities.rs"),
-            include_str!("commands.rs"),
+            include_str!("serialize.rs"),
+            include_str!("json_path.rs"),
+            include_str!("convert/mod.rs"),
+            include_str!("convert/xml.rs"),
+            include_str!("convert/csv.rs"),
+            include_str!("convert/yaml.rs"),
             include_str!("errors.rs"),
             include_str!("limits.rs"),
         ];
         let forbidden = [
-            ["crate::", "adapters"].concat(),
-            ["crate::", "service_layer"].concat(),
-            ["crate::", "ports"].concat(),
+            ["crate::", "application"].concat(),
+            ["crate::", "infrastructure"].concat(),
+            ["crate::", "composition"].concat(),
             ["use ", "iced"].concat(),
             ["use ", "clap"].concat(),
         ];

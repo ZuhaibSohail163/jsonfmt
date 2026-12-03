@@ -1,0 +1,190 @@
+//! TypeScript and JSON Schema generation (Task 1058), checked with
+//! independent tools:
+//!
+//! * every generated schema is valid against the draft 2020-12 meta-schema
+//!   and accepts the sample it was generated from (`jsonschema` crate);
+//! * generated TypeScript type-checks with a real TypeScript compiler
+//!   (`deno check`). That test needs Deno and is ignored by default; run it
+//!   with `cargo test -p jsonfmt-core --test generation -- --ignored`.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // test code
+
+mod common;
+
+use common::*;
+use jsonfmt_core::{AppContext, ConvertJson, ConvertOptions, IndentStyle, JsonValue, OutputFormat};
+
+fn generate(input: &str, target: OutputFormat, options: ConvertOptions) -> String {
+    AppContext::new()
+        .convert(&ConvertJson {
+            input: input.into(),
+            target,
+            options,
+        })
+        .unwrap()
+}
+
+/// Samples that exercise the inference rules beyond the fixtures.
+const SAMPLES: &[&str] = &[
+    "0",
+    "-1.5e3",
+    "\"text\"",
+    "true",
+    "null",
+    "[]",
+    "{}",
+    "[[]]",
+    "[{}]",
+    r#"[1, "a", null, true, {"k": 1}, [2]]"#,
+    r#"[{"a": 1}, {"b": "x"}, {"a": null, "b": "y", "c": []}]"#,
+    r#"{"nested": {"deeper": {"deepest": [{"x": 1}, {"x": 2.5, "y": null}]}}}"#,
+    r##"{"odd keys": 1, "": 2, "2nd": 3, "é": 4, "a\"b": 5, "$ref": "#/x"}"##,
+    r#"{"root": {"a": 1}, "Root": {"b": 2}, "string": {"c": 3}, "array": [{"d": 4}]}"#,
+];
+
+fn all_inputs() -> Vec<(String, String)> {
+    let mut inputs: Vec<(String, String)> = valid_fixture_names()
+        .into_iter()
+        .map(|name| {
+            let text = read_fixture(&format!("valid/{name}"));
+            (name, text)
+        })
+        .collect();
+    for (i, s) in SAMPLES.iter().enumerate() {
+        inputs.push((format!("sample {i}"), (*s).to_string()));
+    }
+    inputs
+}
+
+#[test]
+fn schemas_are_valid_draft_2020_12_and_accept_their_sample() {
+    for (name, input) in all_inputs() {
+        for sort_keys in [false, true] {
+            let options = ConvertOptions {
+                sort_keys,
+                ..ConvertOptions::default()
+            };
+            let text = generate(&input, OutputFormat::JsonSchema, options);
+            let schema: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(
+                schema["$schema"], "https://json-schema.org/draft/2020-12/schema",
+                "{name}"
+            );
+            jsonschema::meta::validate(&schema)
+                .unwrap_or_else(|e| panic!("{name}: invalid schema: {e}\n{text}"));
+            let validator = jsonschema::validator_for(&schema).unwrap();
+            let sample: serde_json::Value =
+                serde_json::from_str(input.strip_prefix('\u{FEFF}').unwrap_or(&input)).unwrap();
+            if let Err(e) = validator.validate(&sample) {
+                panic!("{name}: sample rejected by its own schema: {e}\n{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn schemas_reject_documents_of_another_shape() {
+    let text = generate(
+        r#"{"id": 1, "tags": ["a"]}"#,
+        OutputFormat::JsonSchema,
+        ConvertOptions::default(),
+    );
+    let schema: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for (doc, ok) in [
+        (r#"{"id": 2, "tags": []}"#, true),
+        (r#"{"id": 2, "tags": [], "extra": 1}"#, true), // objects stay open
+        (r#"{"id": 2}"#, false),                        // missing required member
+        (r#"{"id": 2.5, "tags": []}"#, false),          // integer expected
+        (r#"{"id": 1, "tags": [1]}"#, false),           // string items expected
+        ("[]", false),
+    ] {
+        let v: serde_json::Value = serde_json::from_str(doc).unwrap();
+        assert_eq!(validator.is_valid(&v), ok, "{doc}");
+    }
+}
+
+#[test]
+fn generation_is_deterministic_and_follows_indent() {
+    for (name, input) in all_inputs() {
+        for target in [OutputFormat::TypeScript, OutputFormat::JsonSchema] {
+            let first = generate(&input, target, ConvertOptions::default());
+            assert_eq!(
+                generate(&input, target, ConvertOptions::default()),
+                first,
+                "{name} {target}"
+            );
+            let tabs = generate(
+                &input,
+                target,
+                ConvertOptions {
+                    indent: IndentStyle::Tab,
+                    ..ConvertOptions::default()
+                },
+            );
+            assert!(!tabs.contains("\n  "), "{name} {target}: {tabs}");
+        }
+    }
+}
+
+#[test]
+fn typescript_declares_one_root_and_exported_names_only() {
+    for (name, input) in all_inputs() {
+        let ts = generate(&input, OutputFormat::TypeScript, ConvertOptions::default());
+        assert!(ts.starts_with("// Generated by jsonfmt"), "{name}");
+        let roots = ts
+            .lines()
+            .filter(|l| {
+                l.starts_with("export interface Root {") || l.starts_with("export type Root =")
+            })
+            .count();
+        assert_eq!(roots, 1, "{name}\n{ts}");
+        for line in ts.lines().filter(|l| l.starts_with("export ")) {
+            assert!(
+                line.starts_with("export interface ") || line.starts_with("export type "),
+                "{name}: {line}"
+            );
+        }
+        // Balanced braces: every interface is closed.
+        assert_eq!(ts.matches('{').count(), ts.matches('}').count(), "{name}");
+    }
+}
+
+/// Type-checks every generated declaration file with a real TypeScript
+/// compiler, plus a usage file that assigns each sample to its root type.
+#[test]
+#[ignore = "needs Deno on PATH (deno check); run with --ignored"]
+fn typescript_compiles_with_deno_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for (i, (name, input)) in all_inputs().into_iter().enumerate() {
+        let ts = generate(&input, OutputFormat::TypeScript, ConvertOptions::default());
+        let types = dir.path().join(format!("types{i}.ts"));
+        std::fs::write(&types, &ts).unwrap();
+        // The sample itself must be assignable to the generated root type.
+        let value: JsonValue =
+            serde_json::from_str(input.strip_prefix('\u{FEFF}').unwrap_or(&input)).unwrap();
+        let usage = dir.path().join(format!("use{i}.ts"));
+        std::fs::write(
+            &usage,
+            format!(
+                "// {name}\nimport type {{ Root }} from \"./types{i}.ts\";\nexport const sample: Root = {};\n",
+                serde_json::to_string(&value).unwrap()
+            ),
+        )
+        .unwrap();
+        files.push(types);
+        files.push(usage);
+    }
+    let out = std::process::Command::new("deno")
+        .arg("check")
+        .args(&files)
+        .current_dir(dir.path())
+        .output()
+        .expect("deno must be installed for this test");
+    assert!(
+        out.status.success(),
+        "deno check failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

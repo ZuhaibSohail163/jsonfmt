@@ -1,17 +1,30 @@
 # Implementation status
 
 Source of truth for scope: `JSON_Formatter_Revised_Project_Release_Plan.xlsx` (93 tasks; sheets
-"Project Release Plan-Grid view", "Release Dashboard", "Revision Notes").
-This file maps every task ID to its implementation and evidence. It is updated with each change.
+"Project Release Plan-Grid view", "Release Dashboard", "Revision Notes"), plus the v0.2.0
+preparation tasks 1113–1116 (Phase 2) and 1094–1110 (Phase 3), which are tracked here and in the
+workbook. This file maps every task ID to its implementation and evidence. It is updated with
+each change.
 
-**Last updated:** 2026-11-21 · branch `impl/v0.1.0` (from `first-branch` @ `d9ff60c`) ·
-verified on Windows 11 x64, Rust 1.99.1.
+**History:** v0.1.0 implemented 2026-11-21 on `impl/v0.1.0` and merged to `main` (PR #2) ·
+Phase 1 fix `b74bedd`/`552d68c` · Phase 2 `401038b` · Phase 3 `9efd622`/`f7ced0c` · Phase 4 and
+the v0.2.0 closeout (this update, 2026-12-02): branch `feature/v0.2.0` @ `f7ced0c`,
+**uncommitted**. All verification: Windows 11 x64, Rust 1.99.1. The workspace version is prepared
+as **0.2.0**. It is **not tagged and not released**, and no GitHub Actions result has been
+observed for these changes.
 
-**Overall:** the v0.1.0 *code* (core, CLI, GUI), tests, CI/release automation, packaging
-configuration and documentation are implemented. v0.1.0 is **not yet release-ready**: CI has
-not run on GitHub yet, macOS/Linux have not been exercised on real machines, signing needs
-certificates, and the distribution steps need a published release plus approval. Nothing has
-been published, pushed or committed.
+**Overall:** the v0.1.0 code (core, CLI, GUI), tests, CI/release automation, packaging
+configuration and documentation are implemented and merged. v0.1.0 is **not yet
+release-ready**:
+
+- the commit history (`72e65fc`, `aa07354`, `80e7f12`: CI fixes) shows the CI workflow ran on
+  GitHub, but its results were not observed in these sessions, so CI-dependent tasks stay
+  NEEDS REVIEW;
+- macOS/Linux have not been exercised on real machines;
+- signing needs certificates;
+- distribution needs a published release plus approval.
+
+No tag or release exists.
 
 ## Status legend
 
@@ -32,8 +45,11 @@ been published, pushed or committed.
 | v0.0.3 Desktop GUI | 15 | 9 | 3 | 3 | 0 | 0 |
 | v0.1.0-rc Packaging | 16 | 6 | 2 | 8 | 0 | 0 |
 | v0.1.0 Distribution | 13 | 4 | 1 | 1 | 7 | 0 |
-| v0.2.0 Future | 6 | 0 | 0 | 0 | 0 | 6 |
-| **Total** | **93** | **56** | **7** | **17** | **7** | **6** |
+| v0.2.0 features (Phase 4) | 5 | 3 | 0 | 2 | 0 | 0 |
+| v0.3.0 (deferred from v0.2.0) | 1 | 0 | 1 | 0 | 0 | 0 |
+| Phase 2: repository standardization | 4 | 3 | 0 | 1 | 0 | 0 |
+| Phase 3: architecture, testing, documentation | 17 | 16 | 0 | 1 | 0 | 0 |
+| **Total** | **114** | **78** | **8** | **21** | **7** | **0** |
 
 Before this work: 1 task was complete (1001), 5 were partial (workspace scaffold, hello window,
 repo, CI skeleton, docs), and the rest had not started.
@@ -68,20 +84,20 @@ Paths are relative to the repository root. "core" = `crates/jsonfmt-core`, "cli"
 
 | ID | Task | Implementation | Status | Missing / concerns | Verification |
 |---|---|---|---|---|---|
-| 1014 | Ports | core `src/ports.rs` (`JsonParser`, `JsonSerializer`, `FormatConverter`) | COMPLETE | – | used by fakes and by per-target converter registration |
-| 1015 | handle_format_json | core `service_layer/handlers.rs` | COMPLETE | – | handler tests + golden files incl. top-level primitives |
+| 1014 | Ports | core `application/ports.rs` (`JsonParser`, `JsonSerializer`, `FormatConverter`) | COMPLETE | – | used by fakes and by per-target converter registration |
+| 1015 | handle_format_json | core `application/use_cases.rs` | COMPLETE | – | handler tests + golden files incl. top-level primitives |
 | 1016 | handle_minify_json | same | COMPLETE | – | round-trip, idempotence and property tests |
 | 1017 | handle_validate_json | same | COMPLETE | – | all 6 top-level kinds; diagnostics with locations |
 | 1018 | handle_convert_json | same | COMPLETE | – | unknown target → `UnsupportedFormat`; converter dispatch tests |
-| 1019 | AppContext + dispatcher | core `service_layer/context.rs` | COMPLETE | – | CLI `run.rs` and GUI `worker.rs` both call `dispatch`; parity tests |
-| 1020 | Fake ports | core `service_layer/fakes.rs` | COMPLETE | – | fakes record calls, asserted in handler tests |
+| 1019 | AppContext + dispatcher | core `application/context.rs` (+ `composition.rs`) | COMPLETE | – | CLI `run.rs` and GUI `worker.rs` both call `dispatch`; parity tests |
+| 1020 | Fake ports | core `application/fakes.rs` | COMPLETE | – | fakes record calls, asserted in handler tests |
 | 1021 | Handler test suite | 11 tests | COMPLETE | – | success / empty / parse error / limit / dispatch per handler |
-| 1022 | SerdeJsonParser | core `adapters/json_parser.rs` | COMPLETE | – | line/column (character-based) tests |
-| 1023 | Pretty serializer | core `adapters/serializer.rs` | COMPLETE | – | 2/4/tab, recursive sort, stable output, golden files |
+| 1022 | SerdeJsonParser | core `infrastructure/json_parser.rs` | COMPLETE | – | line/column (character-based) tests |
+| 1023 | Pretty serializer | core `domain/serialize.rs` | COMPLETE | – | 2/4/tab, recursive sort, stable output, golden files |
 | 1024 | Compact serializer | same | COMPLETE | – | unicode, nesting, booleans, null, numeric edge cases |
-| 1025 | XmlConverter | core `adapters/xml.rs` | COMPLETE | – | goldens, quick-xml well-formedness on fixtures and properties, lossy cases in SPEC §4.2 |
-| 1026 | CsvConverter | core `adapters/csv.rs` | COMPLETE | – | quotes, commas, multiline, header order, sparse rows, formula cells; csv-crate parse-back |
-| 1027 | YamlConverter | core `adapters/yaml.rs` (in-house emitter; `serde_yaml_ng` only for tests) | COMPLETE | scope decision D2 | round trip on fixtures and properties; ambiguous-string test. Maintenance review: no runtime YAML dependency; `serde_yaml` is archived |
+| 1025 | XmlConverter | core `domain/convert/xml.rs` | COMPLETE | – | goldens, quick-xml well-formedness on fixtures and properties, lossy cases in SPEC §4.2 |
+| 1026 | CsvConverter | core `domain/convert/csv.rs` | COMPLETE | – | quotes, commas, multiline, header order, sparse rows, formula cells; csv-crate parse-back |
+| 1027 | YamlConverter | core `domain/convert/yaml.rs` (in-house emitter; `serde_yaml_ng` only for tests) | COMPLETE | scope decision D2 | round trip on fixtures and properties; ambiguous-string test. Maintenance review: no runtime YAML dependency; `serde_yaml` is archived |
 | 1028 | Adapter edge-case tests | core `tests/edge_cases.rs`, `tests/properties.rs` | COMPLETE | – | unicode, escapes, large integers, deep nesting, malformed docs, limits |
 | 1029 | Integration tests | core `tests/engine.rs`; cli `tests/parity.rs` | COMPLETE | – | 13 end-to-end tests; parity over ~270 cases |
 | 1064 | Headless CLI commands | cli `src/args.rs`, `src/run.rs`, `src/main.rs` | COMPLETE | – | `jsonfmt --help` lists commands/options; every operation goes through the dispatcher |
@@ -89,9 +105,9 @@ Paths are relative to the repository root. "core" = `crates/jsonfmt-core`, "cli"
 | 1068 | Number & key-order policy | SPEC §2; `arbitrary_precision` + `preserve_order` | COMPLETE | exponent marker normalization (`1E5`→`1e+5`) documented as an accepted, value-preserving change | `number_policy_fixtures` (u64::MAX, >u64, high-precision decimal, exponents), `key_order_policy` |
 | 1070 | Size limits & resource handling | core `domain/limits.rs`, depth pre-scan, bounded reads | COMPLETE | peak memory ≈ 11–13× input (BENCHMARKS.md) | 64 MiB+1 stdin → exit 5; 10⁶ `[` → `NestingTooDeep`; same `Limits` in GUI and CLI |
 | 1071 | CSV formula-injection protection | `CsvFormulaPolicy` (escape default / reject / off), CLI `--csv-formula`, GUI picker | COMPLETE | – | unit, integration, CLI and property tests |
-| 1072 | Fuzz & property tests | core `tests/properties.rs` (8 properties incl. arbitrary bytes and mutations); `proptest-regressions/` corpus | NEEDS REVIEW | runs in CI with `PROPTEST_CASES=2048` once CI runs; no cargo-fuzz target (needs nightly) | 256 cases/property locally, all pass |
+| 1072 | Fuzz & property tests | core `tests/properties.rs` (11 properties incl. arbitrary bytes and mutations; 3 added in Phase 3); corpus `tests/properties.proptest-regressions` | NEEDS REVIEW | CI run at `PROPTEST_CASES=2048` not observed here; no cargo-fuzz target (needs nightly) | all pass locally at 256 **and** 2,048 cases/property; a Phase 3 property found a real CSV defect (fixed) and its seed is replayed from the corpus |
 | 1080 | Stable exit codes & diagnostics | `ErrorCategory::exit_code`; `--help` table; docs/CLI.md §3 | COMPLETE | – | tests for every code 0–5; stderr-only diagnostics |
-| 1081 | stdin/stdout & file I/O | cli `run.rs`, core `adapters/fs.rs` | COMPLETE | – | stdout has only data; atomic `-o`; failed run leaves the file intact; UTF-8/BOM/UTF-16; PowerShell 5.1 + 7 pipes |
+| 1081 | stdin/stdout & file I/O | cli `run.rs`/`io.rs`, core `infrastructure/fs.rs` | COMPLETE | – | stdout has only data; atomic `-o`; failed run leaves the file intact; UTF-8/BOM/UTF-16; PowerShell 5.1 + 7 pipes |
 | 1082 | CLI flags | `--indent`, `--sort-keys`, `--to`, `--csv-formula`, `-o`, `--force`, `-q` | COMPLETE | – | incompatible combinations → exit 2 (tested) |
 | 1083 | CLI black-box tests across platforms | cli `tests/cli.rs` (20), `tests/parity.rs` | NEEDS REVIEW | executed on Windows only; Linux/macOS via the CI matrix | all pass locally against the built binary without `DISPLAY` |
 | 1092 | Batch & overwrite policy | docs/CLI.md "Batch and overwrite policy"; single input for transforms, multi-file `validate` | COMPLETE | – | `format a b` → exit 2; overwrite tests |
@@ -100,7 +116,7 @@ Paths are relative to the repository root. "core" = `crates/jsonfmt-core`, "cli"
 
 | ID | Task | Implementation | Status | Missing / concerns | Verification |
 |---|---|---|---|---|---|
-| 1030 | App state & Message | gui `src/app.rs` | COMPLETE | – | every interaction is a `Message`; tests |
+| 1030 | App state & Message | gui `src/app/` | COMPLETE | – | every interaction is a `Message`; tests |
 | 1031 | update() wired to dispatcher | `App::update` → `Effect`; `worker.rs` → `AppContext::dispatch` | COMPLETE | – | no JSON logic in the GUI; effect assertions; stale-result tests |
 | 1032 | Split-pane layout | gui `src/view.rs` (`responsive`: side by side ≥ 760 px, stacked below) | COMPLETE | stacked layout not yet seen on screen | screenshot (Windows): two panes resize with the window; typing updates state (tests) |
 | 1033 | Toolbar | `view.rs` toolbar | COMPLETE | – | every control maps to core behavior; format list comes from `supported_targets()` |
@@ -111,7 +127,7 @@ Paths are relative to the repository root. "core" = `crates/jsonfmt-core`, "cli"
 | 1038 | Light/dark theme | `ThemeChoice` (System/Light/Dark); iced's built-in OS detection replaces the `dark-light` crate | COMPLETE | Light/Dark forced modes and macOS/Linux not yet seen on screen | System → dark on Windows (screenshot); fallback is iced's light theme |
 | 1039 | update() unit tests | gui `src/app/tests.rs` (28) | COMPLETE | – | every Message variant; job identity; old work never overwrites |
 | 1040 | Large-file handling | off-thread work; 2 MiB editable / 64 KiB preview; 1 MiB output preview; shared limits | PARTIAL | GUI responsiveness with a 10 MB file not measured on screen; no percentage progress (indeterminate "in progress" + Cancel) | engine/CLI memory benchmarked; preview-mode tests |
-| 1073 | Async cancellation & stale results | job ids + input revisions in `app.rs` | COMPLETE | cancellation is cooperative: the worker finishes, its result is dropped | 4 dedicated tests |
+| 1073 | Async cancellation & stale results | job ids + input revisions in `app/mod.rs` | COMPLETE | cancellation is cooperative: the worker finishes, its result is dropped | 4 dedicated tests |
 | 1074 | Safe save & unsaved work | confirmations for open/new/close; overwrite dialog; atomic write | COMPLETE | possible double overwrite prompt with native dialogs (documented) | tests: cancel preserves edits; failed save leaves the file; overwrite needs confirmation |
 | 1075 | Keyboard accessibility & screen readers | shortcuts for all primary tasks; text labels on statuses | PARTIAL | iced 0.14 has no screen-reader support and no Tab focus for buttons/pick-lists (toolkit limit) | documented in GUI.md; contrast fixed after screenshot review |
 | 1076 | Benchmark core + GUI + CLI | core `examples/bench.rs`; docs/BENCHMARKS.md with thresholds | PARTIAL | macOS/Linux numbers missing; GUI measured by design (no UI-thread work), not by instrumentation | Windows engine + CLI results recorded; thresholds pass |
@@ -155,16 +171,90 @@ Paths are relative to the repository root. "core" = `crates/jsonfmt-core`, "cli"
 | 1079 | Rollback & hotfix protocol | docs/RELEASE_CHECKLIST.md | COMPLETE | dry-run procedure documented, not yet exercised | – |
 | 1088 | CLI quickstart & shell examples | docs/CLI.md §1 | COMPLETE | macOS/Linux shells not run (the Bash syntax was run in Git Bash) | commands run in Git Bash, PowerShell 7 and 5.1 |
 
-### v0.2.0: Future (not started by rule)
+### v0.2.0: features (Phase 4, 2026-12-02)
 
-| ID | Task | Status |
-|---|---|---|
-| 1058 | JSON → TypeScript/Schema | NOT STARTED |
-| 1059 | JSONPath query pane | NOT STARTED |
-| 1060 | JSON diff view | NOT STARTED |
-| 1061 | Tree view | NOT STARTED |
-| 1062 | Syntax highlighting | NOT STARTED |
-| 1063 | Auto-update check | NOT STARTED (would add network access; must be opt-in) |
+Task definitions were taken from the workbook (rows 59–64) and not renumbered. 1059's
+"jq-style querying" was implemented as standardized RFC 9535 JSONPath (the task title says
+JSONPath; jq syntax is not supported). Design decisions are in ADR 0011 (Proposed).
+
+| ID | Task | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| 1058 | JSON → TypeScript/Schema | `domain/generate/` (shared inference; separate TypeScript and draft 2020-12 renderers); `convert --to typescript\|json-schema`; GUI Convert picker; SPEC §4.5–4.6 | COMPLETE | types describe one sample (stated in the output) | unit + 4 integration + property tests; every schema meta-valid and accepting its sample (independent `jsonschema` crate); **`deno check` type-checks every generated file** and assigns each sample to its root type (opt-in test, run 2026-12-02); 14 new goldens; CLI and GUI parity |
+| 1059 | JSONPath query pane | `domain/query/` (RFC 9535 parser + bounded evaluator); `jsonfmt query [--paths]`; GUI JSONPath box; SPEC §4.7 | COMPLETE | `match()`/`search()` unsupported (no regex engine); GUI not clicked through by hand | RFC 9535 Table 2; **JSONPath Compliance Test Suite 672/672 applicable cases** (66 regex cases skipped); CLI black-box and parity; GUI state tests (trimming, invalid, stale) |
+| 1060 | JSON diff view | `domain/diff.rs`; `AppContext::{parse, compare}`; `jsonfmt diff [--format json-patch]` (exit 6 when different); GUI *Compare with file/clipboard* with colored lines; SPEC §4.8 | COMPLETE | arrays compared by position (documented); GUI not clicked through by hand | unit tests; property test: applying the JSON Patch to the left document yields the right one (2,048 cases); CLI black-box (exit 0/6, errors name the file); GUI state tests |
+| 1061 | Tree view | GUI `tree.rs` (expansion state, 500-child chunks, viewport window) over `domain::outline`; Text/Tree switch | NEEDS REVIEW | not exercised by hand: expand/collapse and large-tree scrolling were not interactively verified (see "GUI interaction attempt" below); mouse-only (iced) | 7 tree tests incl. a 1,000,000-element document; GUI state tests (never modifies the input, stale rebuild); view smoke test (only the viewport's rows built) |
+| 1062 | Syntax highlighting | GUI `highlight.rs`: iced `Highlighter` over `domain::tokenize_line`, theme-dependent colors; input and JSON/diff outputs | NEEDS REVIEW | light theme not viewed on screen; selection/editing with highlighting not exercised by hand; a key whose `:` is on the next line is colored as a string | token classification tests; **WCAG AA contrast ≥ 4.5:1 test for every color in light and dark**; window captures on Windows show highlighting in the dark system theme in the input and, after a real (window-posted) click on Format, in the formatted output |
+
+**GUI interaction attempt (2026-12-02).** To avoid global input, mouse and keyboard messages were
+posted only to the `jsonfmt-gui` window started for the test, and only that window was captured
+(`PrintWindow`). One click (Format) took effect: the formatted output appeared with highlighting.
+Later clicks (Tree view, theme picker) and all typed text did not reach the app or were not
+repainted. iced/winit ignore keyboard input while the window is not truly focused, and taking
+real focus would need global input, which was not used. So **none of the following was verified
+by hand**: light/dark theme switching, typing and selecting text, clipboard copy and paste,
+tree expand/collapse and large-tree scrolling, typing a JSONPath query, comparison,
+TypeScript/JSON Schema conversion through the picker, file open/save dialogs, error banners from
+interaction, and the narrow layout. All of these are covered by automated state and view tests
+(TESTING.md), and must be checked by hand with TESTING.md steps 11–15 before release.
+
+### v0.3.0 backlog (deferred from v0.2.0)
+
+| ID | Task | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| 1063 | Auto-update check | Moved to v0.3.0 with its original ID (decision D18, 2026-12-02). Groundwork only: `domain::update` (SemVer 2.0.0, channels, GitHub response parsing) and `application::update` (`ReleaseSource` port, `UpdateChecker`, 10 s timeout), unused by both applications; SPEC §10 | PARTIAL | not in v0.2.0: no network client, no settings file, no GUI controls; v0.2.0 is offline | 8 unit tests with fakes; architecture test rejects HTTP/TLS crates in every workspace member |
+
+### Phase 2: Repository standardization (v0.2.0 preparation)
+
+No application behavior, architecture, CLI contract or release configuration was changed in
+this phase. Everything below was verified on Windows 11 (PowerShell 7, Windows PowerShell 5.1,
+Git Bash). Linux/macOS use the same Cargo commands and `scripts/check.sh`, but were not run by hand.
+
+| ID | Task | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| 1113 | Standardize Git line-ending policy | `.gitattributes` rewritten: LF for source/config/docs/shell; CRLF working copy for `.ps1/.bat/.cmd`; `-text` for `*.csv` and `fixtures/**`; explicit binary types (incl. `.rgba`, `.icns`, installers) | COMPLETE | – (`sample.json`, an unreferenced manual-test artifact in the repository root, was removed) | temporary-index `git add --renormalize`: **0 files change in the repository**; `git check-attr` per file type; `.ps1` now `i/lf w/crlf`; no binary changed; CRLF warning reproduced and explained |
+| 1114 | Standardize GUI and CLI run commands | `.cargo/config.toml` aliases `run-gui`, `run-cli` | COMPLETE | the CLI alias cannot take Cargo flags (use the long form for `--release`) | `cargo run-gui -- "path with spaces"` opened the window with that file; `cargo run-cli` with `--help`, `--version`, file, stdin, `-o`, a path with spaces, exit codes 0/1/2, in Bash and PowerShell |
+| 1115 | Standardize formatting and lint commands | aliases `fmt-check`, `lint`, `test-all`, `build-all`; `scripts/check.sh` + `scripts/check.ps1` (fail-fast gate) | COMPLETE | – | each alias run, exit 0; gate success path run end to end; failure path proven with a failing `cargo` stub (exit 7, stops at step 1) in Bash, PS 5.1 and PS 7 |
+| 1116 | Document and verify developer workflow | docs/DEVELOPMENT.md (new), CONTRIBUTING.md (new), README "Development", BUILD.md cross-link, `.gitignore` review | NEEDS REVIEW | commands not yet run by hand on Linux/macOS (CI runs the same Cargo commands there) | every documented command executed on Windows; `git diff --check` clean |
+
+### Phase 3: Clean architecture, testing standards, documentation (v0.2.0 preparation)
+
+IDs 1094–1110 were confirmed unused in this file and in the workbook before assignment. The
+earlier proposal text for these IDs was not available, so the titles were derived from the
+Phase 3 milestones. They were reviewed against the Phase 3 requirements on 2026-11-21 (D15):
+titles and descriptions kept; in the workbook, completed tasks 1101, 1105 and 1107 now depend
+on 1097–1099 instead of the PARTIAL task 1100, and the acceptance criteria of 1100, 1106 and
+1108 state what "done" means rather than the current status. No v0.2.0 product feature was
+started. The baseline before Phase 3 was 176 tests passing (Windows).
+
+| ID | Task | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| 1094 | Architecture audit and refactoring plan | docs/architecture/REFACTORING_PLAN.md | COMPLETE | – | written before refactoring; outcome section updated |
+| 1095 | Domain layer boundaries | `domain/`: model, errors, limits, `is_json_blank` (deduplicated), `with_trailing_newline`, pure `serialize.rs`, `convert/{xml,csv,yaml}.rs`, `json_path.rs` | COMPLETE | `serde_json::Value` as domain model (ADR 0006) | architecture test: no outward imports, no I/O APIs; all golden files byte-identical |
+| 1096 | Application layer: commands, ports, use cases | `application/{commands,ports,use_cases,context,fakes}.rs`; `AppContext` no longer imports adapters | COMPLETE | – | 11 use-case tests with fakes; live probe (infrastructure import) made the architecture test fail |
+| 1097 | Infrastructure layer and composition root | `infrastructure/{json_parser,fs,adapters}.rs`; `composition.rs` (`AppContext::new`) | COMPLETE | – | adapter and composition tests; CLI/GUI use `infrastructure::fs` |
+| 1098 | CLI presentation separation | cli `run.rs` (workflows), `io.rs` (sources/streams/destination checks), `failure.rs` (stderr + exit code) | COMPLETE | – | 21 black-box tests and parity unchanged and passing; 4 new unit tests; headless (0 GUI crates) |
+| 1099 | GUI presentation separation | gui `app/{mod,state,message}.rs`, `launch.rs`, `effects.rs`; `mod.rs` convention | COMPLETE | `effects.rs`/`main.rs` remain manual-test only | 52 GUI tests pass; `cargo run-gui -- <file>` opened the window with the file (title checked) |
+| 1100 | Visibility, error handling, module conventions | narrowed visibility (use cases `pub(crate)`, CSV helpers private); `mod.rs` everywhere; one domain error type (ADR 0005); **Phase 4:** GUI `TaskError` (`Domain`, `Document`, `Crashed`) via `effects::settle` (ADR 0010) | COMPLETE | ADR 0010 awaits formal acceptance (D17) | clippy and rustdoc `-D warnings` clean; regression tests: a crashed worker is not an I/O error, and a real panicking worker thread is reported as a crash; engine error categories unchanged (parity tests) |
+| 1101 | Unit test standards and gaps | coverage-driven tests: error messages, composition, fs stream errors, GUI state values, view smoke test | COMPLETE | – | +12 tests; coverage 84.9% → 93.3% lines |
+| 1102 | Integration tests and regression fixtures | 7 new fixtures (escapes, CRLF, nested, escaped duplicate key, unterminated string, NBSP, truncated document), goldens, fixtures/README.md catalog; GUI parity over every fixture | COMPLETE | fixtures not moved (directory-driven tests) | existing goldens unchanged; CLI parity now ≈375 cases |
+| 1103 | Property-based tests | 3 new properties (minify∘format, sort order independence, lossless flat-string CSV) | COMPLETE | – | pass at 256 and 2,048 cases; found and fixed a CSV defect (single-column empty row) |
+| 1104 | Code coverage | cargo-llvm-cov documented (DEVELOPMENT.md, TESTING.md); CI `coverage` job (lcov artifact, no threshold) | COMPLETE | CI job not yet run | measured locally: 93.30% lines / 93.41% regions |
+| 1105 | Architecture enforcement | `crates/jsonfmt-core/tests/architecture.rs` (cargo metadata crate rules, layer rules, CI coverage) | COMPLETE | layer rules use source scanning (ADR 0008) | 6 tests; negative tests; live probes (`iced` in CLI, infrastructure import in application) failed as expected |
+| 1106 | CI quality coverage | ci.yml: rustdoc `-D warnings` step, `coverage` job; architecture/doc tests run inside `cargo test` | NEEDS REVIEW | not yet run on GitHub | YAML parses; each command passes locally |
+| 1107 | README and architecture documentation | README (status, platforms, architecture, structure, docs map); docs/ARCHITECTURE.md rewritten with Mermaid diagrams | COMPLETE | – | doc link test passes |
+| 1108 | Architecture decision records | docs/architecture/decisions/ 0001–0010 + template + index | COMPLETE | ADR 0010 stays *Proposed* until implemented (see 1100) | statuses reviewed by the maintainer (D14): 0003 and 0008 Accepted after their wording was checked against the code |
+| 1109 | CLAUDE.md and developer guides | root CLAUDE.md; DEVELOPMENT.md §7 (architecture, docs, coverage) and §12 (extending); CONTRIBUTING/TESTING corrections | COMPLETE | – | every command in CLAUDE.md verified |
+| 1110 | Rustdoc and documentation consistency | `#![warn(missing_docs)]` in core (82 items documented, 4 doctests); `tests/docs.rs` link/anchor checker | COMPLETE | – | found and fixed a broken SPEC anchor (GUI.md) and missing files; rustdoc `-D warnings` clean |
+
+**Externally visible change in Phase 3** (the only one): CSV output with exactly one column now
+writes an empty cell as `""` instead of a blank line, because CSV readers skip blank lines and
+silently lost the row. Multi-column CSV is unchanged. See SPEC.md §4.3 and ADR 0004.
+
+**Status reconciliation (Phase 3):** no existing status was changed. The evidence was rechecked
+for CI-dependent tasks (1006, 1069, 1072, 1083, 1085, 1091): CI demonstrably ran (fix commits),
+but no run result was observable, so they stay NEEDS REVIEW. Task 1072's evidence was updated
+(11 properties, corpus file, 2,048-case local run). Module paths in the v0.1.0 rows were updated
+to the Phase 3 layout.
 
 ## Decisions to confirm
 
@@ -184,6 +274,13 @@ Minor, reversible defaults chosen during implementation. Each is documented wher
 | D10 | GUI large-file read-only mode above 2 MiB | GUI.md | `EDITOR_MAX_BYTES` |
 | D11 | Windows installer is per-user NSIS (no MSI in v0.1.0) | BUILD.md | packager `formats` / `installer-mode` |
 | D12 | MSRV 1.92 (required by rfd 0.18) | Cargo.toml | – |
+| D13 | **Approved 2026-11-21.** Single-column CSV writes empty cells as `""` (Phase 3 fix) | SPEC.md §4.3 | `domain/convert/csv.rs` |
+| D14 | **Decided 2026-11-21.** ADR 0003 (layers) and 0008 (test organization) Accepted; 0010 (GUI error type) stays Proposed until implemented | docs/architecture/decisions/ | ADR status field |
+| D15 | **Reviewed 2026-11-21.** Phase 3 tasks 1094–1110: titles kept, dependencies and acceptance criteria corrected (see Phase 3 above) | this file, workbook | workbook rows 95–111 |
+| D16 | **Approved 2026-12-02.** `jsonfmt diff` exits **6** when the documents differ (0 when equal); 1 already means invalid input. Report on stdout in both cases, stderr empty (tested) | CLI.md §3, SPEC.md §4.8 | `DIFFERENCES_FOUND` in cli `run.rs` |
+| D17 | **Approved 2026-12-02.** ADR 0010 (GUI `TaskError`) and ADR 0011 (v0.2.0 feature design) reviewed against the code, wording corrected, both Accepted | docs/architecture/decisions/ | ADR status field |
+| D18 | **Deferred 2026-12-02.** No update checking in v0.2.0; task 1063 moved to v0.3.0 with its ID. v0.2.0 stays offline: no HTTP/TLS dependency, settings file or update controls | SPEC.md §10, PRIVACY.md | workbook row 64 (release v0.3.0) |
+| D19 | **Approved 2026-12-02.** RFC 9535 JSONPath is the query language; jq syntax is not supported (tested: jq input exits 2) | SPEC.md §4.7, CLI.md, GUI.md | – |
 
 ## Contradictions and ambiguities in the plan
 
@@ -219,6 +316,15 @@ Minor, reversible defaults chosen during implementation. Each is documented wher
 | `quick-xml` advisories RUSTSEC-2026-0194/0195 (test dependency + `wayland-scanner` build dependency) | dev-dependency → 0.42; `wayland-scanner` → 0.31.11 (quick-xml 0.41) |
 | Yanked `async-executor` 1.14.0, `clipboard-win` 5.4.1 | updated in `Cargo.lock` |
 | Low-contrast success text in the dark theme (found by screenshot) | status bar uses semantic container styles |
+| *Phase 3:* single-column CSV row with an empty value written as a blank line; readers skip it and the row is lost (found by a new property test) | written as `""`; regression unit test + corpus seed |
+| *Phase 3:* GUI.md linked to a SPEC.md anchor that never existed (`…-gui-and-cli` vs `…-task-1089`) | fixed; `tests/docs.rs` now checks all links and anchors |
+| *Phase 3:* TESTING/CONTRIBUTING/.gitignore named a `proptest-regressions/` directory; proptest actually writes `tests/properties.proptest-regressions` | docs corrected; the file is committed |
+| *Phase 3:* README said release assets "are published" although no release exists; listed Intel macOS as CI-tested | README states the real release and platform status |
+| *Phase 3:* the GUI parity test covered 4 hard-coded fixtures | now iterates every valid fixture |
+| *Phase 4:* `cargo deny` failed on `pin-project-lite` 0.2.17 (a GUI transitive dependency), which was yanked upstream after Phase 3 | `cargo update -p pin-project-lite` → 0.2.19 (only change in `Cargo.lock` besides the new dev-dependency) |
+| *Phase 4:* a crashed GUI worker was reported as an I/O error (task 1100) | `TaskError::Crashed` (ADR 0010) |
+| *Closeout:* the CI `cargo-deny` job failed ("advisories FAILED") on the committed lockfile (`f7ced0c`, also `main`): `pin-project-lite` 0.2.17 is **yanked** (`yanked = "deny"`); no RUSTSEC/GHSA advisory is involved | already fixed in the working tree (0.2.19); reproduced locally by running `cargo deny` 0.22 on the committed trees; the `license-not-encountered` lines are warnings only |
+| *Closeout:* `jsonfmt query '$.a | .b'` reported "whitespace is not allowed at the end of a query" | the error now names the first non-blank character (`unexpected character '|'`); unit and CLI tests |
 
 ## Release-by-release summary
 
@@ -234,54 +340,44 @@ Minor, reversible defaults chosen during implementation. Each is documented wher
 - **v0.1.0 Distribution:** documentation complete. Store manifests prepared and validated
   (WinGet). Publication, tap creation, signing and store submissions are blocked on credentials
   and your approval.
+- **v0.2.0 features:** generation, query and diff complete on Windows (CLI and GUI); tree view
+  and highlighting implemented and tested, with manual checks pending; update checking deferred to
+  v0.3.0 (D18). Release-candidate preparation is in RELEASE_CHECKLIST.md ("v0.2.0 release candidate").
 
 ## Handoff: next steps in order
 
-1. Review the changes and commit them (suggested grouping below). Then push `impl/v0.1.0` and
-   open a PR to `main`. Watch the first CI run and fix anything platform-specific.
-2. Enable branch protection with the required checks (RELEASE_CHECKLIST Gate 0).
-3. Confirm decisions D1–D12, and contradiction #1 (unsigned v0.1.0 allowed?).
-4. Tag `v0.1.0-rc.1` → review the draft release and the installer smoke results; download and
-   spot-check assets.
-5. Manual GUI smoke tests on Windows (steps 3–10), macOS and Linux; record them in TESTING.md;
-   add macOS/Linux benchmark numbers.
-6. Signing (if required by the decision in step 3), then tag `v0.1.0`, publish the draft
-   (approval), run "Packaging manifests", create the tap, and submit to WinGet.
+1. Review and commit (suggested groups below), push `feature/v0.2.0`, and confirm that the CI
+   `cargo-deny` job now passes (it failed on `f7ced0c` because of the yanked crate) and that
+   the test jobs pass on Linux, Windows and macOS (tasks 1106, 1069).
+2. Run the manual GUI smoke test steps 1–15 on Windows, macOS and Linux; this completes 1061
+   and 1062. Decide the earlier D1–D12.
+3. v0.3.0: task 1063 (update checking) needs the transport, settings and privacy decisions
+   listed in SPEC.md §10.
+4. Enable branch protection with the required checks (RELEASE_CHECKLIST Gate 0) if not done.
+5. Release path for v0.1.0 is unchanged: tag `v0.1.0-rc.1` → review the draft release and
+   installer smoke results → manual GUI smoke on Windows/macOS/Linux → signing decision →
+   publish (approval) → packaging manifests.
+6. Then the v0.2.0 release candidate (RELEASE_CHECKLIST "v0.2.0 release candidate").
 
 ## Suggested commits
 
-Nothing has been committed. Suggested logical groups (run from the repo root):
+v0.1.0 was committed as `a39d2e0` (merged in PR #2), Phase 1 as `b74bedd`/`552d68c`, and
+Phase 2 as `401038b`, and Phase 3 as `9efd622`/`f7ced0c`. Phase 4 plus the closeout are suggested
+as two commits (code, dependencies, version and tests; then documentation and tracking). The exact
+PowerShell commands and the independent gate results are in the closeout report. The version
+bump lives in commit 1 because `Cargo.toml` and `Cargo.lock` must change together for `--locked`
+builds. `scripts/check.sh` (pre-existing mode change) stays out.
+ Phase 3's suggestion is kept
+below for history. Phase 3 was suggested as two commits, because the core module moves,
+the CLI/GUI import paths and the tests only compile together. Each commit's tree was checked
+on its own with the full local gate. `scripts/check.sh` has a pre-existing mode-only change
+that is not part of Phase 3; the path lists below leave it out.
 
 ```bash
-git add Cargo.toml Cargo.lock rustfmt.toml clippy.toml .editorconfig .gitattributes .gitignore \
-        crates/jsonfmt-core fixtures
-git commit -m "Add shared JSON engine: domain, ports, adapters, AppContext and tests
-
-Tasks 1002, 1005, 1009-1029, 1067-1072. Exact-number/key-order policy, duplicate-key
-rejection, XML/CSV/YAML converters, CSV formula protection, size/depth limits,
-atomic file writes; unit, integration, golden, edge-case and property tests."
-
-git add crates/jsonfmt-cli scripts/smoke-cli.sh scripts/smoke-cli.ps1
-git commit -m "Add headless jsonfmt CLI with stable exit codes and black-box tests
-
-Tasks 1064, 1065, 1080-1083, 1089, 1092."
-
-git add crates/jsonfmt-gui assets
-git commit -m "Build iced desktop app on the shared engine
-
-Tasks 1003, 1030-1043, 1073-1075: async processing with stale-result protection,
-unsaved-work and overwrite confirmations, clipboard, shortcuts, themes, icons."
-
-git add .github deny.toml about.toml about.hbs LICENSE packaging scripts
-git commit -m "Add CI, supply-chain checks, release and packaging automation
-
-Tasks 1006, 1044-1048, 1056, 1069, 1084-1087, 1090, 1091."
-
-git add README.md BUILD.md docs
-git commit -m "Document spec, CLI, GUI, testing, benchmarks and release process
-
-Tasks 1007, 1066-1068, 1076-1079, 1088, 1093."
+git add -- crates ':!crates/jsonfmt-core/tests/docs.rs' fixtures .github/workflows/ci.yml \
+  .gitattributes .gitignore docs/SPEC.md
+git commit -m "refactor: establish clean architecture boundaries and enforce them in tests"
+git add -- crates/jsonfmt-core/tests/docs.rs README.md CLAUDE.md CONTRIBUTING.md docs \
+  JSON_Formatter_Revised_Project_Release_Plan.xlsx
+git commit -m "docs: establish architecture and development standards"
 ```
-
-The workbook `JSON_Formatter_Revised_Project_Release_Plan.xlsx` is untracked and was left
-untouched. Commit it only if you want it versioned.
