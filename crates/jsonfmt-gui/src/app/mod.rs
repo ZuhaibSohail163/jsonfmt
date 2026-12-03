@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use iced::widget::text_editor;
 use jsonfmt_core::domain::outline;
+use jsonfmt_core::domain::update::RELEASE_PAGE_PREFIX;
 use jsonfmt_core::{
     AppContext, CommandOutput, DiffReport, DomainError, JsonDocument, JsonPathQuery, OutputFormat,
     QueryOptions, human_bytes, with_trailing_newline,
@@ -55,6 +56,8 @@ pub struct App {
     pub right_pane: RightPane,
     /// Name of the second document of the running comparison (Task 1060).
     pub compare_with: Option<String>,
+    /// The About / update dialog, while open (Task 1063).
+    pub update_dialog: Option<UpdateDialog>,
 }
 
 impl std::fmt::Debug for App {
@@ -98,6 +101,7 @@ impl App {
             tree: None,
             right_pane: RightPane::Output,
             compare_with: None,
+            update_dialog: None,
         }
     }
 
@@ -168,6 +172,38 @@ impl App {
                 message,
                 Message::ConfirmAccepted
                     | Message::ConfirmDismissed
+                    | Message::Escape
+                    | Message::Enter
+                    | Message::KeyPressed(..)
+                    | Message::JobFinished { .. }
+                    | Message::TreeBuilt { .. }
+                    | Message::CompareFinished { .. }
+                    | Message::CompareFileLoaded(_)
+                    | Message::FileLoaded(_)
+                    | Message::Saved { .. }
+                    | Message::OutputAction(_)
+                    | Message::TreeScrolled { .. }
+                    | Message::CloseRequested(_)
+                    | Message::UpdateChecked { .. }
+                    | Message::UpdateLinkOpened(_)
+            )
+        {
+            return Effect::None;
+        }
+        // The update dialog is modal as well: only its own messages, keys and
+        // background completions get through.
+        if self.confirm.is_none()
+            && self.update_dialog.is_some()
+            && !matches!(
+                message,
+                Message::HelpSelected(_)
+                    | Message::UpdateCheckRequested
+                    | Message::UpdatePrereleasesToggled(_)
+                    | Message::UpdateChecked { .. }
+                    | Message::UpdateOpenLink(_)
+                    | Message::UpdateLinkOpened(_)
+                    | Message::UpdateCopy(_)
+                    | Message::UpdateDialogClosed
                     | Message::Escape
                     | Message::Enter
                     | Message::KeyPressed(..)
@@ -470,7 +506,10 @@ impl App {
                 Effect::None
             }
             Message::Escape => {
-                if self.confirm.take().is_none() && self.running.is_some() {
+                if self.confirm.take().is_some() || self.update_dialog.take().is_some() {
+                    return Effect::None;
+                }
+                if self.running.is_some() {
                     return self.update(Message::Cancel);
                 }
                 Effect::None
@@ -483,6 +522,87 @@ impl App {
                 self.status = None;
                 Effect::None
             }
+            Message::HelpSelected(item) => {
+                self.update_dialog.get_or_insert_with(UpdateDialog::default);
+                match item {
+                    HelpItem::About => Effect::None,
+                    HelpItem::CheckForUpdates => self.start_update_check(),
+                }
+            }
+            Message::UpdateCheckRequested => self.start_update_check(),
+            Message::UpdatePrereleasesToggled(on) => {
+                if let Some(d) = &mut self.update_dialog
+                    && d.check != UpdateCheck::Checking
+                {
+                    d.include_prereleases = on;
+                }
+                Effect::None
+            }
+            Message::UpdateChecked { id, result } => {
+                // A closed dialog or a newer check makes this result stale.
+                if let Some(d) = &mut self.update_dialog
+                    && d.check_id == id
+                    && d.check == UpdateCheck::Checking
+                {
+                    d.check = match result {
+                        Ok(report) => UpdateCheck::Done(report),
+                        Err(e) => UpdateCheck::Failed(e),
+                    };
+                }
+                Effect::None
+            }
+            Message::UpdateOpenLink(url) => {
+                let Some(d) = &mut self.update_dialog else {
+                    return Effect::None;
+                };
+                if url.starts_with(RELEASE_PAGE_PREFIX) && !url.chars().any(char::is_whitespace) {
+                    d.notice = None;
+                    Effect::OpenLink(url)
+                } else {
+                    d.notice = Some((
+                        "That address is not a JSON Formatter release; it was not opened.".into(),
+                        true,
+                    ));
+                    Effect::None
+                }
+            }
+            Message::UpdateLinkOpened(result) => {
+                if let Some(d) = &mut self.update_dialog {
+                    d.notice = Some(match result {
+                        Ok(()) => ("Opened in your web browser.".into(), false),
+                        Err(e) => (format!("{e}. Use \"Copy link\" instead."), true),
+                    });
+                }
+                Effect::None
+            }
+            Message::UpdateCopy(text) => {
+                if let Some(d) = &mut self.update_dialog {
+                    d.notice = Some(("Copied to the clipboard.".into(), false));
+                }
+                Effect::CopyToClipboard(Arc::new(text))
+            }
+            Message::UpdateDialogClosed => {
+                self.update_dialog = None;
+                Effect::None
+            }
+        }
+    }
+
+    /// Starts an update check from the dialog (opening it if needed). Only
+    /// one check runs at a time.
+    fn start_update_check(&mut self) -> Effect {
+        let id = self.next_job_id;
+        let dialog = self.update_dialog.get_or_insert_with(UpdateDialog::default);
+        if dialog.check == UpdateCheck::Checking {
+            return Effect::None;
+        }
+        self.next_job_id += 1;
+        dialog.check = UpdateCheck::Checking;
+        dialog.check_id = id;
+        dialog.notice = None;
+        Effect::CheckForUpdates {
+            id,
+            channel: dialog.channel(),
         }
     }
 

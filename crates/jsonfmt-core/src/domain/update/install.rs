@@ -1,0 +1,666 @@
+//! Which download fits this installation, and how to install it by hand.
+//!
+//! The asset names are the release contract of BUILD.md "Release assets"
+//! (checked by `tests/update_assets.rs`). An installation is classified from
+//! facts gathered by `infrastructure::update` (executable path, neighbouring
+//! files, package-manager records); the classification itself is pure.
+
+use super::{RELEASES_PAGE, REPOSITORY, Release, ReleaseAsset, Version};
+
+/// Operating system of a build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    /// Windows.
+    Windows,
+    /// Linux (glibc).
+    Linux,
+    /// macOS.
+    MacOs,
+}
+
+/// CPU architecture of a build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arch {
+    /// x86-64 / AMD64.
+    X86_64,
+    /// 64-bit ARM.
+    Aarch64,
+}
+
+/// The platform an executable was built for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Platform {
+    /// Operating system.
+    pub os: Os,
+    /// CPU architecture.
+    pub arch: Arch,
+}
+
+impl Platform {
+    /// From `std::env::consts::{OS, ARCH}`; `None` for anything jsonfmt is
+    /// never built for.
+    pub fn from_consts(os: &str, arch: &str) -> Option<Self> {
+        let os = match os {
+            "windows" => Os::Windows,
+            "linux" => Os::Linux,
+            "macos" => Os::MacOs,
+            _ => return None,
+        };
+        let arch = match arch {
+            "x86_64" => Arch::X86_64,
+            "aarch64" => Arch::Aarch64,
+            _ => return None,
+        };
+        Some(Self { os, arch })
+    }
+
+    /// The Rust target triple used in release asset names.
+    pub fn target_triple(self) -> &'static str {
+        match (self.os, self.arch) {
+            (Os::Windows, Arch::X86_64) => "x86_64-pc-windows-msvc",
+            (Os::Windows, Arch::Aarch64) => "aarch64-pc-windows-msvc",
+            (Os::Linux, Arch::X86_64) => "x86_64-unknown-linux-gnu",
+            (Os::Linux, Arch::Aarch64) => "aarch64-unknown-linux-gnu",
+            (Os::MacOs, Arch::X86_64) => "x86_64-apple-darwin",
+            (Os::MacOs, Arch::Aarch64) => "aarch64-apple-darwin",
+        }
+    }
+}
+
+/// How the running copy of jsonfmt was installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallMethod {
+    /// Per-user NSIS installer (`%LOCALAPPDATA%\JSON Formatter`, with `uninstall.exe`).
+    WindowsInstaller,
+    /// Extracted Windows portable archive (GUI + CLI, no installer).
+    WindowsPortable,
+    /// Debian package (`/usr/bin`, recorded by dpkg).
+    LinuxDeb,
+    /// Extracted Linux portable archive (GUI + CLI).
+    LinuxPortable,
+    /// `JSON Formatter.app` from the macOS disk image.
+    MacApp,
+    /// Extracted CLI-only archive (only the `jsonfmt` command).
+    CliArchive,
+    /// Homebrew formula (`jsonfmt`).
+    HomebrewFormula,
+    /// Homebrew cask (`jsonfmt-gui`).
+    HomebrewCask,
+    /// WinGet package.
+    WinGet,
+    /// A build from source (a Cargo `target/` directory).
+    Development,
+    /// Could not be determined.
+    Unknown,
+}
+
+impl InstallMethod {
+    /// Stable machine-readable name.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::WindowsInstaller => "windows-installer",
+            Self::WindowsPortable => "windows-portable",
+            Self::LinuxDeb => "deb",
+            Self::LinuxPortable => "linux-portable",
+            Self::MacApp => "macos-app",
+            Self::CliArchive => "cli-archive",
+            Self::HomebrewFormula => "homebrew-formula",
+            Self::HomebrewCask => "homebrew-cask",
+            Self::WinGet => "winget",
+            Self::Development => "development",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// Human-readable description.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::WindowsInstaller => "Windows installer",
+            Self::WindowsPortable => "Windows portable archive",
+            Self::LinuxDeb => "Debian package (.deb)",
+            Self::LinuxPortable => "Linux portable archive",
+            Self::MacApp => "macOS app (disk image)",
+            Self::CliArchive => "command-line archive",
+            Self::HomebrewFormula => "Homebrew formula",
+            Self::HomebrewCask => "Homebrew cask",
+            Self::WinGet => "WinGet",
+            Self::Development => "development build",
+            Self::Unknown => "unknown installation",
+        }
+    }
+}
+
+/// What `infrastructure::update` found out about the running executable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InstallFacts {
+    /// Absolute path of the running executable, symlinks resolved.
+    pub exe: String,
+    /// The running executable is the desktop app.
+    pub is_gui: bool,
+    /// `jsonfmt-gui` is next to the running executable.
+    pub has_gui_sibling: bool,
+    /// The NSIS uninstaller is next to the running executable.
+    pub has_uninstaller: bool,
+    /// dpkg lists the executable as part of an installed package.
+    pub dpkg_owned: bool,
+    /// A Homebrew cask `jsonfmt-gui` is installed.
+    pub brew_cask: bool,
+}
+
+/// The running installation: how it was installed and where.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installation {
+    /// Installation method.
+    pub method: InstallMethod,
+    /// Path of the running executable (empty if unknown).
+    pub exe: String,
+}
+
+/// Classifies an installation. Package managers win over file layout,
+/// because their files must only be replaced through the package manager.
+pub fn classify_installation(os: Os, facts: &InstallFacts) -> InstallMethod {
+    let path = facts.exe.replace('\\', "/");
+    let lower = path.to_ascii_lowercase();
+    let has_gui = facts.is_gui || facts.has_gui_sibling;
+    if lower.is_empty() {
+        return InstallMethod::Unknown;
+    }
+    if lower.contains("/target/debug/") || lower.contains("/target/release/") {
+        return InstallMethod::Development;
+    }
+    if lower.contains("/caskroom/") || (os == Os::MacOs && facts.brew_cask && has_gui) {
+        return InstallMethod::HomebrewCask;
+    }
+    if lower.contains("/cellar/") || lower.contains("/linuxbrew/") {
+        return InstallMethod::HomebrewFormula;
+    }
+    if lower.contains("/microsoft/winget/packages/") || lower.contains("/microsoft/winget/links/") {
+        return InstallMethod::WinGet;
+    }
+    match os {
+        Os::Windows if facts.has_uninstaller && has_gui => InstallMethod::WindowsInstaller,
+        Os::Windows if has_gui => InstallMethod::WindowsPortable,
+        Os::Linux if facts.dpkg_owned => InstallMethod::LinuxDeb,
+        Os::Linux if has_gui => InstallMethod::LinuxPortable,
+        Os::MacOs if path.contains(".app/Contents/MacOS/") => InstallMethod::MacApp,
+        // A lone `jsonfmt-gui` outside any known layout: never offer the CLI
+        // archive, which would not contain it.
+        _ if has_gui => InstallMethod::Unknown,
+        _ => InstallMethod::CliArchive,
+    }
+}
+
+/// The kind of release file an installation is updated from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetKind {
+    /// Windows NSIS installer (`-setup.exe`).
+    Installer,
+    /// Portable GUI + CLI archive (Windows `.zip`, Linux `.tar.gz`).
+    Portable,
+    /// Debian package.
+    Deb,
+    /// macOS disk image.
+    DiskImage,
+    /// CLI-only archive.
+    CliArchive,
+}
+
+impl AssetKind {
+    /// The asset kind an installation method updates from; `None` when a
+    /// package manager or a source build owns the files.
+    pub fn for_method(method: InstallMethod) -> Option<Self> {
+        match method {
+            InstallMethod::WindowsInstaller => Some(Self::Installer),
+            InstallMethod::WindowsPortable | InstallMethod::LinuxPortable => Some(Self::Portable),
+            InstallMethod::LinuxDeb => Some(Self::Deb),
+            InstallMethod::MacApp => Some(Self::DiskImage),
+            InstallMethod::CliArchive => Some(Self::CliArchive),
+            InstallMethod::HomebrewFormula
+            | InstallMethod::HomebrewCask
+            | InstallMethod::WinGet
+            | InstallMethod::Development
+            | InstallMethod::Unknown => None,
+        }
+    }
+}
+
+/// The release file name for `version` (`X.Y.Z`; release candidates use the
+/// same names), `platform` and `kind`, following BUILD.md "Release assets".
+/// `None` for combinations that are never built (a Linux installer, say).
+pub fn asset_name(version: &Version, platform: Platform, kind: AssetKind) -> Option<String> {
+    let v = format!("{}.{}.{}", version.major, version.minor, version.patch);
+    let t = platform.target_triple();
+    let archive = if platform.os == Os::Windows {
+        "zip"
+    } else {
+        "tar.gz"
+    };
+    match (kind, platform.os) {
+        (AssetKind::CliArchive, _) => Some(format!("jsonfmt-cli-{v}-{t}.{archive}")),
+        (AssetKind::Installer, Os::Windows) => Some(format!("jsonfmt-gui-{v}-{t}-setup.exe")),
+        (AssetKind::Portable, Os::Windows | Os::Linux) => {
+            Some(format!("jsonfmt-gui-{v}-{t}-portable.{archive}"))
+        }
+        (AssetKind::Deb, Os::Linux) => Some(format!("jsonfmt-gui-{v}-{t}.deb")),
+        (AssetKind::DiskImage, Os::MacOs) => Some(format!("jsonfmt-gui-{v}-{t}.dmg")),
+        _ => None,
+    }
+}
+
+/// What the user should download, if anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Download {
+    /// The release has the matching file.
+    Asset(ReleaseAsset),
+    /// The matching file is missing from the release (or this platform has
+    /// no builds); the user is sent to the release page.
+    NotPublished {
+        /// The file name that would fit, if this platform has one.
+        expected: Option<String>,
+    },
+    /// A package manager owns the installation; it must do the update.
+    PackageManager {
+        /// The command to run.
+        command: String,
+    },
+    /// No specific file applies (development build, unknown installation).
+    ReleasePage,
+}
+
+/// Chooses the download for `method` on `platform` from `release`. Never
+/// offers a CLI-only archive to a desktop installation: the method decides
+/// the kind of file.
+pub fn choose_download(
+    release: &Release,
+    platform: Option<Platform>,
+    method: InstallMethod,
+) -> Download {
+    match method {
+        InstallMethod::HomebrewFormula => {
+            return Download::PackageManager {
+                command: "brew upgrade jsonfmt".into(),
+            };
+        }
+        InstallMethod::HomebrewCask => {
+            return Download::PackageManager {
+                command: "brew upgrade --cask jsonfmt-gui".into(),
+            };
+        }
+        InstallMethod::WinGet => {
+            return Download::PackageManager {
+                command: "winget upgrade --id ZuhaibSohail.JSONFormatter".into(),
+            };
+        }
+        _ => {}
+    }
+    let Some(kind) = AssetKind::for_method(method) else {
+        return Download::ReleasePage;
+    };
+    let expected = platform.and_then(|p| asset_name(&release.version, p, kind));
+    match &expected {
+        Some(name) => match release.assets.iter().find(|a| &a.name == name) {
+            Some(asset) => Download::Asset(asset.clone()),
+            None => Download::NotPublished { expected },
+        },
+        None => Download::NotPublished { expected: None },
+    }
+}
+
+/// Step-by-step manual update instructions, one line per step.
+pub fn instructions(
+    release: &Release,
+    installation: &Installation,
+    download: &Download,
+) -> Vec<String> {
+    let mut steps = Vec::new();
+    let file = match download {
+        Download::PackageManager { command } => {
+            steps.push(format!(
+                "This copy is managed by {}. Update it with: {command}",
+                installation.method.label()
+            ));
+            return steps;
+        }
+        Download::ReleasePage => {
+            if installation.method == InstallMethod::Development {
+                steps.push(
+                    "This is a development build. Update the source (git pull) and rebuild with cargo build --release --locked."
+                        .into(),
+                );
+            } else {
+                steps.push(format!(
+                    "Download the file for your system from {} and install it the way you installed this copy.",
+                    release.url
+                ));
+            }
+            return steps;
+        }
+        Download::NotPublished { expected } => {
+            steps.push(match expected {
+                Some(name) => format!(
+                    "This release has no {name}. Check {} for a file for your system.",
+                    release.url
+                ),
+                None => format!(
+                    "There is no release build for this system. See {} for the source code and other downloads.",
+                    release.url
+                ),
+            });
+            return steps;
+        }
+        Download::Asset(asset) => asset,
+    };
+    let name = &file.name;
+    steps.push(format!("Download {name}: {}", file.url));
+    steps.push(match &file.sha256 {
+        Some(sum) => format!(
+            "Check the download: its SHA-256 must be {sum} (the same value is in SHA256SUMS on the release page)."
+        ),
+        None => "Check the download against SHA256SUMS on the release page.".into(),
+    });
+    steps.push(format!(
+        "Optional, with the GitHub CLI: gh attestation verify {name} --repo {REPOSITORY} (shows the build that produced it)."
+    ));
+    let folder = folder_of(&installation.exe);
+    match installation.method {
+        InstallMethod::WindowsInstaller => {
+            steps.push(format!(
+                "Close JSON Formatter, then run {name}. It updates the existing installation in place and keeps the PATH entry."
+            ));
+            steps.push(
+                "Windows may warn that the installer is not signed; continue only if the SHA-256 matches."
+                    .into(),
+            );
+        }
+        InstallMethod::WindowsPortable | InstallMethod::LinuxPortable => {
+            steps.push(format!(
+                "Extract it to a new folder, close JSON Formatter, then replace the files in {folder} with the extracted ones."
+            ));
+        }
+        InstallMethod::LinuxDeb => {
+            steps.push(format!("Install it with: sudo apt install ./{name}"));
+        }
+        InstallMethod::MacApp => {
+            steps.push(format!(
+                "Quit JSON Formatter, open {name} and drag JSON Formatter to Applications, replacing the old copy."
+            ));
+            steps.push(
+                "macOS may block the first launch because the app is not notarized; see TROUBLESHOOTING.md."
+                    .into(),
+            );
+        }
+        _ => {
+            steps.push(format!(
+                "Extract it and replace jsonfmt in {folder} with the extracted jsonfmt."
+            ));
+        }
+    }
+    steps
+}
+
+fn folder_of(exe: &str) -> String {
+    match exe.rfind(['/', '\\']) {
+        Some(i) if i > 0 => exe[..i].to_string(),
+        _ => "the current folder".into(),
+    }
+}
+
+/// The page to send a user to when no specific release is known.
+pub(super) fn releases_page() -> &'static str {
+    RELEASES_PAGE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::update::{RELEASE_DOWNLOAD_PREFIX, RELEASE_PAGE_PREFIX};
+
+    fn facts(exe: &str) -> InstallFacts {
+        InstallFacts {
+            exe: exe.into(),
+            ..InstallFacts::default()
+        }
+    }
+
+    #[test]
+    fn platforms_map_to_release_targets() {
+        let p = |os, arch| Platform::from_consts(os, arch).map(Platform::target_triple);
+        assert_eq!(p("windows", "x86_64"), Some("x86_64-pc-windows-msvc"));
+        assert_eq!(p("linux", "x86_64"), Some("x86_64-unknown-linux-gnu"));
+        assert_eq!(p("macos", "aarch64"), Some("aarch64-apple-darwin"));
+        assert_eq!(p("macos", "x86_64"), Some("x86_64-apple-darwin"));
+        assert_eq!(p("linux", "aarch64"), Some("aarch64-unknown-linux-gnu"));
+        assert_eq!(p("freebsd", "x86_64"), None);
+        assert_eq!(p("linux", "riscv64"), None);
+    }
+
+    #[test]
+    fn installations_are_classified() {
+        use InstallMethod::*;
+        let win = r"C:\Users\a\AppData\Local\JSON Formatter\jsonfmt.exe";
+        let cases: Vec<(Os, InstallFacts, InstallMethod)> = vec![
+            (
+                Os::Windows,
+                InstallFacts {
+                    has_gui_sibling: true,
+                    has_uninstaller: true,
+                    ..facts(win)
+                },
+                WindowsInstaller,
+            ),
+            (
+                Os::Windows,
+                InstallFacts {
+                    is_gui: true,
+                    ..facts(r"D:\tools\jsonfmt\jsonfmt-gui.exe")
+                },
+                WindowsPortable,
+            ),
+            (Os::Windows, facts(r"D:\bin\jsonfmt.exe"), CliArchive),
+            (
+                Os::Windows,
+                facts(r"C:\Users\a\AppData\Local\Microsoft\WinGet\Packages\x\jsonfmt.exe"),
+                WinGet,
+            ),
+            (
+                Os::Linux,
+                InstallFacts {
+                    dpkg_owned: true,
+                    has_gui_sibling: true,
+                    ..facts("/usr/bin/jsonfmt")
+                },
+                LinuxDeb,
+            ),
+            (
+                Os::Linux,
+                InstallFacts {
+                    is_gui: true,
+                    ..facts("/home/a/apps/jsonfmt/jsonfmt-gui")
+                },
+                LinuxPortable,
+            ),
+            (Os::Linux, facts("/home/a/.local/bin/jsonfmt"), CliArchive),
+            (
+                Os::Linux,
+                facts("/home/linuxbrew/.linuxbrew/Cellar/jsonfmt/0.2.0/bin/jsonfmt"),
+                HomebrewFormula,
+            ),
+            (
+                Os::MacOs,
+                facts("/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt"),
+                MacApp,
+            ),
+            (
+                Os::MacOs,
+                InstallFacts {
+                    is_gui: true,
+                    brew_cask: true,
+                    ..facts("/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt-gui")
+                },
+                HomebrewCask,
+            ),
+            (
+                Os::MacOs,
+                facts("/opt/homebrew/Cellar/jsonfmt/0.2.0/bin/jsonfmt"),
+                HomebrewFormula,
+            ),
+            (
+                Os::MacOs,
+                facts("/Users/a/repo/target/release/jsonfmt"),
+                Development,
+            ),
+            (
+                Os::Windows,
+                facts(r"C:\src\jsonfmt\target\debug\jsonfmt.exe"),
+                Development,
+            ),
+            (
+                Os::Linux,
+                InstallFacts {
+                    is_gui: true,
+                    dpkg_owned: false,
+                    ..facts("/opt/somewhere/jsonfmt-gui")
+                },
+                LinuxPortable,
+            ),
+            (Os::Linux, facts(""), Unknown),
+        ];
+        for (os, f, want) in cases {
+            assert_eq!(classify_installation(os, &f), want, "{}", f.exe);
+        }
+    }
+
+    #[test]
+    fn a_desktop_installation_never_gets_the_cli_archive() {
+        for os in [Os::Windows, Os::Linux, Os::MacOs] {
+            let f = InstallFacts {
+                is_gui: true,
+                ..facts("/somewhere/odd/jsonfmt-gui")
+            };
+            let method = classify_installation(os, &f);
+            assert_ne!(method, InstallMethod::CliArchive, "{os:?}");
+            assert_ne!(AssetKind::for_method(method), Some(AssetKind::CliArchive));
+        }
+    }
+
+    fn v(s: &str) -> Version {
+        s.parse().unwrap()
+    }
+
+    fn release_with(names: &[&str]) -> Release {
+        let mut r = Release::new(
+            v("0.3.0"),
+            format!("{RELEASE_PAGE_PREFIX}tag/v0.3.0"),
+            false,
+        );
+        r.assets = names
+            .iter()
+            .map(|n| ReleaseAsset {
+                name: (*n).into(),
+                size: 100,
+                url: format!("{RELEASE_DOWNLOAD_PREFIX}v0.3.0/{n}"),
+                sha256: None,
+            })
+            .collect();
+        r
+    }
+
+    #[test]
+    fn asset_names_follow_the_release_contract() {
+        let win = Platform::from_consts("windows", "x86_64").unwrap();
+        let mac = Platform::from_consts("macos", "aarch64").unwrap();
+        let rc = v("0.3.0-rc.2");
+        assert_eq!(
+            asset_name(&rc, win, AssetKind::Installer).as_deref(),
+            Some("jsonfmt-gui-0.3.0-x86_64-pc-windows-msvc-setup.exe"),
+            "release candidates use the plain version"
+        );
+        assert_eq!(
+            asset_name(&rc, mac, AssetKind::CliArchive).as_deref(),
+            Some("jsonfmt-cli-0.3.0-aarch64-apple-darwin.tar.gz")
+        );
+        assert_eq!(asset_name(&rc, mac, AssetKind::Portable), None);
+        assert_eq!(asset_name(&rc, mac, AssetKind::Installer), None);
+        assert_eq!(asset_name(&rc, win, AssetKind::Deb), None);
+    }
+
+    #[test]
+    fn downloads_are_chosen_per_method_and_missing_files_are_reported() {
+        let linux = Platform::from_consts("linux", "x86_64");
+        let r = release_with(&[
+            "jsonfmt-cli-0.3.0-x86_64-unknown-linux-gnu.tar.gz",
+            "jsonfmt-gui-0.3.0-x86_64-unknown-linux-gnu.deb",
+        ]);
+        match choose_download(&r, linux, InstallMethod::LinuxDeb) {
+            Download::Asset(a) => assert!(a.name.ends_with(".deb")),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            choose_download(&r, linux, InstallMethod::LinuxPortable),
+            Download::NotPublished {
+                expected: Some("jsonfmt-gui-0.3.0-x86_64-unknown-linux-gnu-portable.tar.gz".into())
+            }
+        );
+        assert!(matches!(
+            choose_download(&r, linux, InstallMethod::HomebrewFormula),
+            Download::PackageManager { command } if command == "brew upgrade jsonfmt"
+        ));
+        assert_eq!(
+            choose_download(&r, linux, InstallMethod::Development),
+            Download::ReleasePage
+        );
+        assert_eq!(
+            choose_download(&r, None, InstallMethod::CliArchive),
+            Download::NotPublished { expected: None },
+            "unknown platform"
+        );
+        let arm = Platform::from_consts("linux", "aarch64");
+        assert_eq!(
+            choose_download(&r, arm, InstallMethod::CliArchive),
+            Download::NotPublished {
+                expected: Some("jsonfmt-cli-0.3.0-aarch64-unknown-linux-gnu.tar.gz".into())
+            },
+            "no ARM64 Linux builds are published"
+        );
+    }
+
+    #[test]
+    fn instructions_never_suggest_running_anything_automatically() {
+        let win = Platform::from_consts("windows", "x86_64");
+        let mut r = release_with(&["jsonfmt-gui-0.3.0-x86_64-pc-windows-msvc-setup.exe"]);
+        r.assets[0].sha256 = Some("ab".repeat(32));
+        let inst = Installation {
+            method: InstallMethod::WindowsInstaller,
+            exe: r"C:\Users\a\AppData\Local\JSON Formatter\jsonfmt-gui.exe".into(),
+        };
+        let d = choose_download(&r, win, inst.method);
+        let steps = instructions(&r, &inst, &d);
+        assert!(steps[0].starts_with(
+            "Download jsonfmt-gui-0.3.0-x86_64-pc-windows-msvc-setup.exe: https://github.com/"
+        ));
+        assert!(steps[1].contains(&"ab".repeat(32)));
+        assert!(steps[2].contains("gh attestation verify"));
+        assert!(steps.iter().any(|s| s.contains("Close JSON Formatter")));
+
+        let cli = Installation {
+            method: InstallMethod::CliArchive,
+            exe: "/home/a/.local/bin/jsonfmt".into(),
+        };
+        let r = release_with(&["jsonfmt-cli-0.3.0-x86_64-unknown-linux-gnu.tar.gz"]);
+        let steps = instructions(
+            &r,
+            &cli,
+            &choose_download(&r, Platform::from_consts("linux", "x86_64"), cli.method),
+        );
+        assert!(steps.last().unwrap().contains("/home/a/.local/bin"));
+
+        let dev = Installation {
+            method: InstallMethod::Development,
+            exe: String::new(),
+        };
+        let steps = instructions(&r, &dev, &Download::ReleasePage);
+        assert_eq!(steps.len(), 1);
+        assert!(steps[0].contains("development build"));
+        assert!(releases_page().ends_with("/releases"));
+    }
+}

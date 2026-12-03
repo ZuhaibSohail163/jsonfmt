@@ -77,6 +77,7 @@ pub fn run(cli: Cli, ctx: &AppContext, streams: &mut Streams<'_>) -> u8 {
             })
         }
         CommandArgs::Validate(a) => return validate(ctx, streams, &a.inputs, a.quiet),
+        CommandArgs::Update(a) => return crate::update::run(&a, streams),
         CommandArgs::Diff(a) => {
             return match diff(ctx, streams, &a) {
                 Ok(code) => code,

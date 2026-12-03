@@ -8,9 +8,12 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Font, Length, Size};
 use jsonfmt_core::domain::TokenKind;
+use jsonfmt_core::domain::update::Download;
 use jsonfmt_core::{CsvFormulaPolicy, IndentStyle, OutputFormat, ValueKind, human_bytes};
 
-use crate::app::{App, Message, RightPane, StatusLevel, ThemeChoice};
+use crate::app::{
+    App, HelpItem, Message, RightPane, StatusLevel, ThemeChoice, UpdateCheck, UpdateDialog,
+};
 use crate::highlight::{self, Highlight, Highlighter, Language};
 use crate::tree::{self, ROW_HEIGHT, Row, RowKind, TreeView};
 use crate::worker::Operation;
@@ -147,7 +150,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .spacing(8)
         .padding(10);
     match &app.confirm {
-        None => main.into(),
         Some(confirm) => {
             let (prompt, accept) = confirm.prompt();
             let dialog = container(
@@ -171,24 +173,168 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .padding(20)
             .max_width(480)
             .style(container::bordered_box);
-            stack![
-                main,
-                opaque(center(dialog).style(|_theme| {
-                    container::Style {
-                        background: Some(
-                            iced::Color {
-                                a: 0.45,
-                                ..iced::Color::BLACK
-                            }
-                            .into(),
-                        ),
-                        ..container::Style::default()
+            modal(main.into(), dialog.into())
+        }
+        None => match &app.update_dialog {
+            Some(dialog) => modal(main.into(), update_dialog(dialog)),
+            None => main.into(),
+        },
+    }
+}
+
+/// Shows `dialog` centered over a dimmed, inert `main`.
+fn modal<'a>(main: Element<'a, Message>, dialog: Element<'a, Message>) -> Element<'a, Message> {
+    stack![
+        main,
+        opaque(center(dialog).style(|_theme| {
+            container::Style {
+                background: Some(
+                    iced::Color {
+                        a: 0.45,
+                        ..iced::Color::BLACK
                     }
-                }))
-            ]
-            .into()
+                    .into(),
+                ),
+                ..container::Style::default()
+            }
+        }))
+    ]
+    .into()
+}
+
+/// The About / update dialog (Task 1063). It shows what a check found and
+/// offers links; it never downloads or installs anything itself.
+fn update_dialog(d: &UpdateDialog) -> Element<'_, Message> {
+    let checking = d.check == UpdateCheck::Checking;
+    let prereleases = checkbox(d.include_prereleases).label("Include pre-releases");
+    let prereleases = if checking {
+        prereleases
+    } else {
+        prereleases.on_toggle(Message::UpdatePrereleasesToggled)
+    };
+    let mut body = column![
+        text(format!("JSON Formatter {}", env!("CARGO_PKG_VERSION"))).size(18),
+        text(
+            "Checking for updates contacts api.github.com over HTTPS, only when you ask. \
+             Your documents are never sent, and nothing is downloaded or installed automatically."
+        )
+        .size(12)
+        .style(text::secondary),
+        prereleases,
+    ]
+    .spacing(10);
+    let secondary = |label: &'static str, msg: Message| {
+        button(text(label)).style(button::secondary).on_press(msg)
+    };
+    let mut buttons = row![].spacing(8);
+    match &d.check {
+        UpdateCheck::NotChecked => {
+            buttons = buttons
+                .push(button(text("Check for updates")).on_press(Message::UpdateCheckRequested))
+                .push(secondary("Close", Message::UpdateDialogClosed));
+        }
+        UpdateCheck::Checking => {
+            body = body.push(text("Checking for updates…"));
+            buttons = buttons.push(secondary("Cancel", Message::UpdateDialogClosed));
+        }
+        UpdateCheck::Failed(e) => {
+            body = body.push(text(e.to_string()).style(text::danger));
+            buttons = buttons
+                .push(button(text("Try again")).on_press(Message::UpdateCheckRequested))
+                .push(secondary("Close", Message::UpdateDialogClosed));
+        }
+        UpdateCheck::Done(report) => {
+            body = body.push(text(report.headline()).size(15));
+            body = body.push(
+                text(format!(
+                    "Installed: {} ({})",
+                    report.current,
+                    report.installation.method.label()
+                ))
+                .size(13),
+            );
+            if !report.installation.exe.is_empty() {
+                body = body.push(
+                    text(report.installation.exe.as_str())
+                        .size(11)
+                        .style(text::secondary),
+                );
+            }
+            match report.available() {
+                Some(release) => {
+                    let date = release
+                        .published
+                        .as_deref()
+                        .map(|d| format!(", published {d}"))
+                        .unwrap_or_default();
+                    body = body.push(text(format!("Latest: {}{date}", release.version)).size(13));
+                    if let Some(download) = report.download_summary() {
+                        body = body.push(text(format!("Download: {download}")).size(13));
+                    }
+                    let mut details = column![].spacing(6);
+                    if !release.notes.is_empty() {
+                        details = details
+                            .push(text("Release notes").size(14))
+                            .push(text(release.notes.as_str()).size(13));
+                    }
+                    details = details.push(text("How to update").size(14));
+                    for (i, step) in report.steps.iter().enumerate() {
+                        details = details.push(text(format!("{}. {step}", i + 1)).size(12));
+                    }
+                    body = body.push(scrollable(details).height(Length::Fixed(220.0)));
+                    let mut link = release.url.clone();
+                    match &report.download {
+                        Some(Download::Asset(asset)) => {
+                            link.clone_from(&asset.url);
+                            buttons = buttons.push(
+                                button(text("Download"))
+                                    .style(button::primary)
+                                    .on_press(Message::UpdateOpenLink(asset.url.clone())),
+                            );
+                        }
+                        Some(Download::PackageManager { command }) => {
+                            buttons = buttons.push(
+                                button(text("Copy command"))
+                                    .style(button::primary)
+                                    .on_press(Message::UpdateCopy(command.clone())),
+                            );
+                        }
+                        _ => {}
+                    }
+                    buttons = buttons
+                        .push(secondary(
+                            "Release page",
+                            Message::UpdateOpenLink(release.url.clone()),
+                        ))
+                        .push(secondary("Copy link", Message::UpdateCopy(link)))
+                        .push(secondary("Later", Message::UpdateDialogClosed));
+                }
+                None => {
+                    buttons = buttons
+                        .push(button(text("Check again")).on_press(Message::UpdateCheckRequested))
+                        .push(secondary("Close", Message::UpdateDialogClosed));
+                }
+            }
         }
     }
+    if let Some((notice, is_error)) = &d.notice {
+        let notice = text(notice.as_str()).size(12);
+        body = body.push(if *is_error {
+            notice.style(text::danger)
+        } else {
+            notice.style(text::success)
+        });
+    }
+    body = body.push(buttons).push(
+        text("Esc closes this window.")
+            .size(12)
+            .style(text::secondary),
+    );
+    container(body)
+        .padding(20)
+        .max_width(600)
+        .style(container::bordered_box)
+        .into()
 }
 
 fn toolbar(app: &App) -> Element<'_, Message> {
@@ -311,6 +457,7 @@ fn toolbar(app: &App) -> Element<'_, Message> {
             button::secondary
         ),
         space::horizontal(),
+        pick_list(HelpItem::ALL, None::<HelpItem>, Message::HelpSelected).placeholder("Help"),
         pick_list(ThemeChoice::ALL, Some(app.theme), Message::ThemeSelected),
     ]
     .spacing(6)
@@ -733,6 +880,72 @@ mod tests {
 
     /// Smoke test for the v0.2.0 states: query results, comparison output,
     /// tree view (in both themes), and the pane switch.
+    #[test]
+    fn view_builds_every_update_dialog_state() {
+        use crate::app::{HelpItem, UpdateFailure};
+        use jsonfmt_core::domain::update::{
+            InstallMethod, Installation, RELEASE_DOWNLOAD_PREFIX, RELEASE_PAGE_PREFIX, Release,
+            ReleaseAsset, ReleaseChannel, UpdateCheckError, UpdateReport,
+        };
+        let report = |method: InstallMethod, newer: bool| {
+            let tag = if newer {
+                "9.0.0"
+            } else {
+                env!("CARGO_PKG_VERSION")
+            };
+            let mut r = Release::new(
+                tag.parse().unwrap(),
+                format!("{RELEASE_PAGE_PREFIX}tag/v{tag}"),
+                false,
+            );
+            r.notes = "Notes".into();
+            let name = format!("jsonfmt-gui-{tag}-x86_64-pc-windows-msvc-setup.exe");
+            r.assets = vec![ReleaseAsset {
+                url: format!("{RELEASE_DOWNLOAD_PREFIX}v{tag}/{name}"),
+                name,
+                size: 10,
+                sha256: None,
+            }];
+            Arc::new(UpdateReport::build(
+                env!("CARGO_PKG_VERSION").parse().unwrap(),
+                ReleaseChannel::Stable,
+                &[r],
+                Installation {
+                    method,
+                    exe: "C:\\x\\jsonfmt-gui.exe".into(),
+                },
+                jsonfmt_core::domain::update::Platform::from_consts("windows", "x86_64"),
+            ))
+        };
+        let mut app = App::new(AppContext::new());
+        app.update(Message::HelpSelected(HelpItem::About));
+        render_all(&app); // not checked
+        app.update(Message::UpdateCheckRequested);
+        render_all(&app); // checking
+        let id = app.update_dialog.as_ref().unwrap().check_id;
+        app.update(Message::UpdateChecked {
+            id,
+            result: Err(UpdateFailure::Check(UpdateCheckError::Timeout)),
+        });
+        render_all(&app); // failed
+        for (method, newer) in [
+            (InstallMethod::WindowsInstaller, true),
+            (InstallMethod::WinGet, true),
+            (InstallMethod::Development, true),
+            (InstallMethod::WindowsInstaller, false),
+        ] {
+            app.update(Message::UpdateCheckRequested);
+            let id = app.update_dialog.as_ref().unwrap().check_id;
+            app.update(Message::UpdateChecked {
+                id,
+                result: Ok(report(method, newer)),
+            });
+            render_all(&app); // available (asset / package manager / page) or up to date
+        }
+        app.update(Message::UpdateCopy("x".into()));
+        render_all(&app); // notice
+    }
+
     #[test]
     fn view_builds_query_comparison_and_tree_states() {
         let mut app = App::new(AppContext::new());

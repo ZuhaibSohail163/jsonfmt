@@ -1,16 +1,17 @@
-//! Update checking use case (Task 1063, docs/SPEC.md §10).
+//! Update checking use case (Task 1063, docs/SPEC.md §10, ADR 0012).
 //!
 //! [`ReleaseSource`] is the port to the network. It receives no document
 //! content and no user data: only the time limit. [`UpdateChecker`] combines a
-//! source with the pure rules in `domain::update`. This build has **no
-//! production `ReleaseSource`**, so the shipped applications never contact
-//! the network. Update checking is deferred to v0.3.0 (decision D18); neither
-//! application uses this module in v0.2.0.
+//! source with the pure rules in `domain::update`. The production source is
+//! `infrastructure::update::GithubReleaseSource`, wired in only by
+//! `jsonfmt_core::update_checker` and used only when the user asks for a check
+//! (`jsonfmt update`, the GUI's Help menu). Nothing here downloads or installs.
 
 use std::time::Duration;
 
 use crate::domain::update::{
-    ReleaseChannel, UpdateCheckError, UpdateStatus, Version, evaluate, parse_github_releases,
+    Installation, Platform, ReleaseChannel, UpdateCheckError, UpdateReport, UpdateStatus, Version,
+    evaluate, parse_github_releases,
 };
 
 /// Time limit for one check, connection included.
@@ -24,7 +25,8 @@ pub trait ReleaseSource: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`UpdateCheckError::Timeout`] or [`UpdateCheckError::Network`].
+    /// Any [`UpdateCheckError`] except `BadResponse` for transport problems;
+    /// `BadResponse` for an unexpected status, content type or size.
     fn fetch(&self, timeout: Duration) -> Result<String, UpdateCheckError>;
 }
 
@@ -33,6 +35,7 @@ pub struct UpdateChecker {
     source: Box<dyn ReleaseSource>,
     current: Version,
     channel: ReleaseChannel,
+    timeout: Duration,
 }
 
 impl std::fmt::Debug for UpdateChecker {
@@ -40,18 +43,28 @@ impl std::fmt::Debug for UpdateChecker {
         f.debug_struct("UpdateChecker")
             .field("current", &self.current)
             .field("channel", &self.channel)
+            .field("timeout", &self.timeout)
             .finish_non_exhaustive()
     }
 }
 
 impl UpdateChecker {
-    /// A checker for the running `current` version on `channel`.
+    /// A checker for the running `current` version on `channel`, with the
+    /// default [`UPDATE_CHECK_TIMEOUT`].
     pub fn new(source: Box<dyn ReleaseSource>, current: Version, channel: ReleaseChannel) -> Self {
         Self {
             source,
             current,
             channel,
+            timeout: UPDATE_CHECK_TIMEOUT,
         }
+    }
+
+    /// Replaces the time limit (tests use short ones).
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     /// Runs one check. Blocking: call it from a worker thread.
@@ -60,9 +73,31 @@ impl UpdateChecker {
     ///
     /// The source's error, or [`UpdateCheckError::BadResponse`].
     pub fn check(&self) -> Result<UpdateStatus, UpdateCheckError> {
-        let body = self.source.fetch(UPDATE_CHECK_TIMEOUT)?;
+        let body = self.source.fetch(self.timeout)?;
         let releases = parse_github_releases(&body)?;
         Ok(evaluate(&self.current, self.channel, &releases))
+    }
+
+    /// Runs one check and plans the manual update for `installation` on
+    /// `platform`. Blocking: call it from a worker thread.
+    ///
+    /// # Errors
+    ///
+    /// As [`UpdateChecker::check`].
+    pub fn report(
+        &self,
+        installation: Installation,
+        platform: Option<Platform>,
+    ) -> Result<UpdateReport, UpdateCheckError> {
+        let body = self.source.fetch(self.timeout)?;
+        let releases = parse_github_releases(&body)?;
+        Ok(UpdateReport::build(
+            self.current.clone(),
+            self.channel,
+            &releases,
+            installation,
+            platform,
+        ))
     }
 }
 
@@ -146,7 +181,8 @@ mod tests {
         for err in [
             UpdateCheckError::Timeout,
             UpdateCheckError::Network("dns".into()),
-            UpdateCheckError::Unavailable,
+            UpdateCheckError::Offline("refused".into()),
+            UpdateCheckError::RateLimited,
         ] {
             assert_eq!(
                 checker(Err(err.clone()), "0.2.0", ReleaseChannel::Stable).check(),
@@ -166,6 +202,32 @@ mod tests {
         };
         source.fetch(UPDATE_CHECK_TIMEOUT).unwrap();
         assert_eq!(*source.seen.lock().unwrap(), Some(Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn report_uses_the_configured_timeout_and_plans_the_update() {
+        use crate::domain::update::{InstallMethod, Installation, Platform};
+        let checker = UpdateChecker::new(
+            Box::new(FakeSource {
+                answer: Ok(body(&[("v0.3.0", false), ("v0.4.0-rc.1", true)])),
+                seen: Mutex::new(None),
+            }),
+            "0.2.0".parse().unwrap(),
+            ReleaseChannel::Stable,
+        )
+        .with_timeout(Duration::from_millis(250));
+        let report = checker
+            .report(
+                Installation {
+                    method: InstallMethod::Development,
+                    exe: String::new(),
+                },
+                Platform::from_consts("linux", "x86_64"),
+            )
+            .unwrap();
+        assert_eq!(report.available().unwrap().version.to_string(), "0.3.0");
+        assert!(report.steps[0].contains("development build"));
+        assert!(format!("{checker:?}").contains("250ms"));
     }
 
     #[test]

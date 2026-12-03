@@ -14,6 +14,7 @@ publish = false
 serde_json.workspace = true
 serde.workspace = true
 tempfile.workspace = true
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 proptest.workspace = true

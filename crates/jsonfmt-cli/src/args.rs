@@ -18,12 +18,14 @@ Examples:
   jsonfmt convert --to typescript sample.json -o types.ts
   jsonfmt query '$.items[*].id' data.json
   jsonfmt diff old.json new.json
+  jsonfmt update --check
 
 Exit status:
   0  success
   1  invalid input (syntax error, duplicate key, bad encoding, empty input)
   2  usage error (bad arguments or option values)
-  3  I/O error (unreadable input, unwritable output, output exists)
+  3  I/O error (unreadable input, unwritable output, output exists,
+     or an update check that could not reach or read the release list)
   4  conversion error (valid JSON the target format cannot represent)
   5  limit exceeded (input larger than 64 MiB or nested deeper than 100)
   6  documents differ (diff only; not an error)";
@@ -57,6 +59,8 @@ pub enum CommandArgs {
     Query(QueryArgs),
     /// Compare two JSON documents structurally (exit status 6 when they differ)
     Diff(DiffArgs),
+    /// Check GitHub for a newer release and show how to update (never installs anything)
+    Update(UpdateArgs),
 }
 
 #[derive(Debug, Args)]
@@ -173,6 +177,20 @@ pub struct DiffArgs {
     /// Indentation of json-patch output: spaces (1-16) or "tab" [default: 2]
     #[arg(short, long, value_name = "N|tab", value_parser = parse_indent)]
     pub indent: Option<IndentStyle>,
+}
+
+/// `jsonfmt update`: the only command that uses the network (docs/CLI.md).
+#[derive(Debug, Args)]
+pub struct UpdateArgs {
+    /// Only report whether a newer version exists (no release notes or steps)
+    #[arg(long)]
+    pub check: bool,
+    /// Also offer pre-releases (release candidates)
+    #[arg(long)]
+    pub pre: bool,
+    /// Print the result as JSON for scripts
+    #[arg(long)]
+    pub json: bool,
 }
 
 fn parse_diff_format(s: &str) -> Result<DiffFormat, String> {
