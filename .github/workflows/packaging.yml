@@ -16,16 +16,22 @@ on:
 permissions:
   contents: read
 
+# The input reaches shell code only through this variable, validated in the first step.
+env:
+  VERSION: ${{ inputs.version }}
+
 jobs:
   render:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate the version input
+        run: '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || { echo "::error::version must be X.Y.Z or X.Y.Z-rc.N"; exit 1; }'
       - name: Download SHA256SUMS from the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download "v${{ inputs.version }}" --pattern SHA256SUMS --dir dist
-      - run: scripts/render-packaging.sh "${{ inputs.version }}" dist/SHA256SUMS dist/packaging
+        run: gh release download "v$VERSION" --pattern SHA256SUMS --dir dist
+      - run: bash scripts/render-packaging.sh "$VERSION" dist/SHA256SUMS dist/packaging
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packaging-${{ inputs.version }}
@@ -50,7 +56,7 @@ jobs:
           brew audit --formula local/jsonfmt-test/jsonfmt || true
           brew install --formula local/jsonfmt-test/jsonfmt
           brew test local/jsonfmt-test/jsonfmt
-          jsonfmt --version | grep -qx "jsonfmt ${{ inputs.version }}"
+          jsonfmt --version | grep -qx "jsonfmt $VERSION"
           file "$(command -v jsonfmt)"
           brew uninstall --formula jsonfmt
           brew install --cask local/jsonfmt-test/jsonfmt-gui
@@ -70,4 +76,4 @@ jobs:
           path: packaging
       - name: Validate manifests
         shell: pwsh
-        run: winget validate --manifest "packaging/winget/manifests/z/ZuhaibSohail/JSONFormatter/${{ inputs.version }}"
+        run: winget validate --manifest "packaging/winget/manifests/z/ZuhaibSohail/JSONFormatter/$env:VERSION"

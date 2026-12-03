@@ -1,0 +1,95 @@
+# Publication of a reviewed DRAFT release (the only step that makes a release public).
+#
+# MANUAL ONLY and gated three ways:
+#   1. someone with write access starts it with "Run workflow";
+#   2. the `confirm` input must read exactly "publish <tag>";
+#   3. the job uses the `release` environment: configure it under Settings →
+#      Environments with required reviewers (and "Prevent self-review") so a
+#      second maintainer must approve before the job starts.
+# It re-downloads the draft's assets, re-verifies SHA256SUMS, manifest.json,
+# archive contents and the build provenance of every asset, and only then
+# publishes. Publishing creates the tag at the commit the draft was built from. Alternative: publish the draft by hand
+# in the GitHub web UI after the same review (docs/RELEASE_CHECKLIST.md).
+name: Publish release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of the reviewed draft release, e.g. v0.2.0"
+        required: true
+        type: string
+      confirm:
+        description: "Type exactly: publish <tag>   (e.g. publish v0.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish ${{ inputs.tag }}
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+      CONFIRM: ${{ inputs.confirm }}
+    steps:
+      - name: Confirmation
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || { echo "::error::'$TAG' is not vX.Y.Z or vX.Y.Z-rc.N"; exit 1; }
+          [[ "$CONFIRM" == "publish $TAG" ]] || { echo "::error::confirm must be exactly 'publish $TAG'"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git token on disk for later steps
+      - name: The release must be an existing draft
+        run: |
+          info="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish,url)" \
+            || { echo "::error::no release $TAG"; exit 1; }
+          [[ "$(jq -r .isDraft <<<"$info")" == "true" ]] || { echo "::error::$TAG is already published"; exit 1; }
+          echo "PRERELEASE=$(jq -r .isPrerelease <<<"$info")" >> "$GITHUB_ENV"
+          echo "TARGET_SHA=$(jq -r .targetCommitish <<<"$info")" >> "$GITHUB_ENV"
+          echo "Draft: $(jq -r .url <<<"$info") @ $(jq -r .targetCommitish <<<"$info")" >> "$GITHUB_STEP_SUMMARY"
+      - name: Re-verify the draft's assets
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          v="${TAG#v}"; v="${v%%-*}"
+          bash scripts/verify-release-assets.sh dist "$v" --complete
+      - name: Verify build provenance of every asset
+        run: |
+          # Each file must carry an attestation from this repository's Release workflow.
+          awk '{sub(/^\*/, "", $2); print $2}' dist/SHA256SUMS | while read -r f; do
+            gh attestation verify "dist/$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" >/dev/null
+            echo "provenance OK: $f"
+          done
+      - name: Publish
+        run: |
+          # A tag pushed after the draft was made would be used as-is by GitHub;
+          # refuse if it exists and points anywhere but the reviewed commit.
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null || true)"
+          if [[ -n "$existing" && "$existing" != "$TARGET_SHA" ]]; then
+            echo "::error::tag $TAG already exists at $existing, not at the reviewed commit $TARGET_SHA"; exit 1
+          fi
+          latest=true; [[ "$PRERELEASE" == "true" ]] && latest=false
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,url --jq '"Published: \(.url) (draft=\(.isDraft))"' >> "$GITHUB_STEP_SUMMARY"
+      - name: Tag check
+        run: |
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null || true)"
+          echo "Tag $TAG -> ${sha:-missing} (draft target: $TARGET_SHA)" >> "$GITHUB_STEP_SUMMARY"
+          [[ -n "$sha" ]] || { echo "::error::tag $TAG was not created"; exit 1; }
+          # Drafts made by release.yml target a full commit SHA; the tag must point at it.
+          if [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ && "$sha" != "$TARGET_SHA" ]]; then
+            echo "::error::tag $TAG points at $sha, not at the reviewed commit $TARGET_SHA"; exit 1
+          fi

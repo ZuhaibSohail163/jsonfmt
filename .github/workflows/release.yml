@@ -1,66 +1,128 @@
-# Release pipeline (Tasks 1045, 1046, 1047, 1085, 1086, 1087, 1090).
+# Release packaging and draft-release preparation (Tasks 1045, 1046, 1047, 1085,
+# 1086, 1087, 1090). See BUILD.md "Release pipeline" and docs/RELEASE_CHECKLIST.md.
 #
-# Trigger: pushing a tag vX.Y.Z or vX.Y.Z-rc.N. It always creates a DRAFT
-# GitHub release: a maintainer reviews the assets and publishes by hand
-# (docs/RELEASE_CHECKLIST.md). `workflow_dispatch` runs everything except the
-# draft-release upload, as a dry run.
+# MANUAL ONLY: started with "Run workflow" (workflow_dispatch). There is no
+# push or tag trigger, so no ordinary push can build or publish a release.
 #
-# Declared support matrix for v0.1.0 (nothing else is promised):
-#   x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu,
-#   aarch64-apple-darwin, x86_64-apple-darwin
+# Stages:
+#   1. prepare   version consistency, release-ref rules, notices, release notes
+#   2. build     per target: tests, binaries, archives, desktop packages, and
+#                verification of every asset on the runner that built it
+#   3. assemble  SHA256SUMS + manifest.json, full asset-set verification,
+#                uploaded as the workflow artifact "release-assets"
+#   4. draft     ONLY if create_draft is ticked: a DRAFT GitHub release with
+#                the verified assets. Drafts are invisible to the public and
+#                create no tag until published.
+# Publishing is a separate, approved step: .github/workflows/publish-release.yml
+# (or the GitHub web UI). This workflow never publishes.
+#
+# Supported targets (decision D3): every target ships the desktop app plus the CLI.
+#   x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu (glibc 2.35+),
+#   aarch64-apple-darwin, x86_64-apple-darwin (macOS 11+)
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without v: X.Y.Z (final, only from main) or X.Y.Z-rc.N (release candidate)"
+        required: true
+        type: string
+      create_draft:
+        description: "Create a DRAFT GitHub release with the verified assets (never published by this workflow)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
+  INPUT_VERSION: ${{ inputs.version }}
 
 jobs:
-  version:
-    name: check version
+  prepare:
+    name: prepare (version, notices, notes)
     runs-on: ubuntu-24.04
     outputs:
-      version: ${{ steps.v.outputs.version }}
-      prerelease: ${{ steps.v.outputs.prerelease }}
+      version: ${{ steps.v.outputs.VERSION }}
+      tag: ${{ steps.v.outputs.TAG }}
+      prerelease: ${{ steps.v.outputs.PRERELEASE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git token on disk for later steps
       - id: v
-        name: Tag must match the workspace version
+        name: Version consistency (Cargo.toml, Cargo.lock, cargo metadata, CHANGELOG)
+        run: bash scripts/check-version.sh "$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+      - name: Release ref rules
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ steps.v.outputs.PRERELEASE }}
+          TAG: ${{ steps.v.outputs.TAG }}
         run: |
-          version="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "(.*)"/\1/')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            tag="${GITHUB_REF_NAME#v}"
-            base="${tag%%-*}"
-            [[ "$base" == "$version" ]] || { echo "::error::tag $GITHUB_REF_NAME does not match Cargo version $version"; exit 1; }
-            [[ "$tag" == *-* ]] && echo "prerelease=true" >> "$GITHUB_OUTPUT" || echo "prerelease=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          # A final release must be built from main; release candidates may come from any branch.
+          if [[ "$PRERELEASE" == "false" && "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::final release $TAG must be run on main (this run: $GITHUB_REF)"; exit 1
           fi
+          # An existing tag must point at the commit being built.
+          remote="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null || true)"
+          if [[ -n "$remote" && "$remote" != "$GITHUB_SHA" ]]; then
+            echo "::error::tag $TAG already exists at $remote, not at $GITHUB_SHA"; exit 1
+          fi
+          echo "Building $TAG from $GITHUB_REF @ $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+      - name: Third-party notices (one file for every package)
+        run: |
+          cargo install cargo-about --locked --features cli --version "=0.9.3"
+          cargo about generate --workspace about.hbs -o THIRD-PARTY-NOTICES.html
+      - name: Release notes from CHANGELOG.md
+        run: bash scripts/release-notes.sh "$INPUT_VERSION" > release-notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-inputs
+          path: |
+            THIRD-PARTY-NOTICES.html
+            release-notes.md
+          if-no-files-found: error
 
   build:
     name: build ${{ matrix.target }}
-    needs: version
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, formats: nsis, native: true }
-          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, formats: "deb,appimage", native: true }
-          - { os: macos-latest, target: aarch64-apple-darwin, formats: "app,dmg", native: true }
-          # Cross-compiled on Apple Silicon; tested only via Rosetta smoke run.
-          - { os: macos-latest, target: x86_64-apple-darwin, formats: "app,dmg", native: false }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, formats: nsis }
+          # Oldest supported glibc (2.35) for the Linux binaries.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, formats: deb }
+          - { os: macos-15, target: aarch64-apple-darwin, formats: "app,dmg" }
+          # Native Intel runner, so the x86_64 build is tested, not only cross-compiled.
+          - { os: macos-15-intel, target: x86_64-apple-darwin, formats: "app,dmg" }
     runs-on: ${{ matrix.os }}
     env:
-      VERSION: ${{ needs.version.outputs.version }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git token on disk for later steps
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-inputs
+          path: release-inputs
+      - run: cp release-inputs/THIRD-PARTY-NOTICES.html .
       - name: Linux GUI build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev xvfb
@@ -70,50 +132,45 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.target }}
+          key: release-${{ matrix.target }}
 
-      - name: Tests (native targets)
-        if: matrix.native
-        run: cargo test --workspace --locked --release
+      - name: Tests (release profile, native target)
+        run: cargo test --workspace --locked --release --target "$TARGET"
 
       - name: Build GUI and CLI
-        run: cargo build --release --locked --target ${{ matrix.target }} -p jsonfmt-gui -p jsonfmt-cli
+        run: cargo build --workspace --release --locked --target "$TARGET"
 
-      - name: Third-party notices
-        shell: bash
+      - name: Binary version metadata
         run: |
-          cargo install cargo-about --locked --features cli --version "^0.9"
-          cargo about generate --workspace about.hbs -o THIRD-PARTY-NOTICES.html
+          x=""; [[ "$TARGET" == *windows* ]] && x=".exe"
+          bash scripts/check-version.sh "$INPUT_VERSION" \
+            --bin "target/$TARGET/release/jsonfmt$x" --bin "target/$TARGET/release/jsonfmt-gui$x"
 
-      - name: CLI smoke test (built binary, no display)
-        shell: bash
+      - name: Archives (CLI; portable GUI + CLI on Windows and Linux)
         run: |
-          bin=target/${{ matrix.target }}/release/jsonfmt
-          [[ "${{ runner.os }}" == "Windows" ]] && bin="$bin.exe"
-          RUN_WITHOUT_DISPLAY=1 scripts/smoke-cli.sh "$bin"
-          "$bin" --version | grep -qx "jsonfmt ${VERSION}"
-
-      - name: CLI archive
-        shell: bash
-        run: |
-          bin=target/${{ matrix.target }}/release/jsonfmt
-          [[ "${{ runner.os }}" == "Windows" ]] && bin="$bin.exe"
-          scripts/package-cli.sh ${{ matrix.target }} "$bin" dist
+          x=""; [[ "$TARGET" == *windows* ]] && x=".exe"
+          bash scripts/package-cli.sh "$TARGET" "target/$TARGET/release/jsonfmt$x" dist
+          if [[ "$TARGET" != *apple-darwin ]]; then
+            bash scripts/package-portable.sh "$TARGET" "target/$TARGET/release" dist
+          fi
 
       - name: Desktop packages (cargo-packager)
-        shell: bash
         run: |
-          cargo install cargo-packager --locked --version "^0.11"
-          cargo packager --release -p jsonfmt-gui --target ${{ matrix.target }} \
-            --formats ${{ matrix.formats }} --out-dir target/${{ matrix.target }}/release
-          # Normalise names: jsonfmt-gui-<version>-<target>.<ext>
-          shopt -s nullglob
-          for f in target/${{ matrix.target }}/release/*.dmg; do cp "$f" "dist/jsonfmt-gui-${VERSION}-${{ matrix.target }}.dmg"; done
-          for f in target/${{ matrix.target }}/release/*-setup.exe; do cp "$f" "dist/jsonfmt-gui-${VERSION}-${{ matrix.target }}-setup.exe"; done
-          for f in target/${{ matrix.target }}/release/*.deb; do cp "$f" "dist/jsonfmt-gui-${VERSION}-${{ matrix.target }}.deb"; done
-          for f in target/${{ matrix.target }}/release/*.AppImage; do cp "$f" "dist/jsonfmt-gui-${VERSION}-${{ matrix.target }}.AppImage"; done
+          cargo install cargo-packager --locked --version "=0.11.8"
+          # Absolute: cargo-packager resolves a relative --out-dir against crates/jsonfmt-gui.
+          out="$(pwd)/target/packager/$TARGET"
+          rm -rf "$out"
+          cargo packager --release -p jsonfmt-gui --target "$TARGET" --formats "${{ matrix.formats }}" --out-dir "$out"
+          # Normalise names: jsonfmt-gui-<version>-<target>[-setup].<ext>; exactly one of each.
+          one() { local m=("$out"/$1); [[ ${#m[@]} -eq 1 && -f "${m[0]}" ]] || { echo "::error::expected one $1, found: ${m[*]}"; exit 1; }; cp "${m[0]}" "dist/$2"; }
+          case "$TARGET" in
+            *windows*) one '*-setup.exe' "jsonfmt-gui-${VERSION}-${TARGET}-setup.exe" ;;
+            *linux*)   one '*.deb'       "jsonfmt-gui-${VERSION}-${TARGET}.deb" ;;
+            *darwin*)  one '*.dmg'       "jsonfmt-gui-${VERSION}-${TARGET}.dmg" ;;
+          esac
           ls -la dist
-        # Signing hooks (Tasks 1054, 1055) are enabled once certificates exist:
+        # Signing (Tasks 1054, 1055) stays disabled until certificates exist and
+        # the signing decision is approved; see BUILD.md "Code signing". Example:
         # env:
         #   APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
         #   APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -121,32 +178,27 @@ jobs:
         #   APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
         #   APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
-      - name: Installer smoke test (Windows, clean runner)
+      - name: Verify this target's assets (contents, permissions, extraction, version, CLI smoke, GUI launch)
+        env:
+          GUI_LAUNCH_WRAPPER: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
+        run: bash scripts/verify-release-assets.sh dist "$VERSION" --target "$TARGET" --run --gui
+
+      - name: Installer test (Windows NSIS; clean runner)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: scripts/smoke-installer-windows.ps1 -Installer "dist/jsonfmt-gui-$env:VERSION-${{ matrix.target }}-setup.exe"
+        run: scripts/smoke-installer-windows.ps1 -Installer "dist/jsonfmt-gui-$env:VERSION-$env:TARGET-setup.exe"
 
-      - name: Installer smoke test (Linux .deb, clean runner)
+      - name: Installer test (Linux .deb; clean runner)
         if: runner.os == 'Linux'
-        shell: bash
         run: |
-          sudo apt-get install -y "./dist/jsonfmt-gui-${VERSION}-${{ matrix.target }}.deb"
+          deb="./dist/jsonfmt-gui-${VERSION}-${TARGET}.deb"
+          sudo apt-get install -y "$deb"
           command -v jsonfmt && command -v jsonfmt-gui
-          RUN_WITHOUT_DISPLAY=1 scripts/smoke-cli.sh jsonfmt
-          # GUI must start (software rendering under Xvfb) and keep running.
+          RUN_WITHOUT_DISPLAY=1 bash scripts/smoke-cli.sh jsonfmt
           code=0; xvfb-run -a timeout 10 jsonfmt-gui || code=$?
           [[ $code -eq 124 ]] || { echo "GUI exited with $code before the timeout"; exit 1; }
-          sudo apt-get remove -y "$(dpkg-deb -f "./dist/jsonfmt-gui-${VERSION}-${{ matrix.target }}.deb" Package)"
+          sudo apt-get remove -y "$(dpkg-deb -f "$deb" Package)"
           if command -v jsonfmt; then echo "jsonfmt still installed after removal"; exit 1; fi
-
-      - name: App bundle smoke test (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          app="$(ls -d target/${{ matrix.target }}/release/*.app | head -1)"
-          scripts/smoke-cli.sh "$app/Contents/MacOS/jsonfmt"
-          "$app/Contents/MacOS/jsonfmt-gui" & pid=$!
-          sleep 8; kill -0 $pid || { echo "GUI exited early"; exit 1; }; kill $pid
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -154,30 +206,85 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  publish:
-    name: checksums + draft release
-    needs: [version, build]
+  assemble:
+    name: checksums + full verification + provenance
+    needs: [prepare, build]
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: read
+      id-token: write # Sigstore signing of the provenance attestations
+      attestations: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git token on disk for later steps
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           pattern: dist-*
           merge-multiple: true
-      - name: SHA-256 checksums, manifest and verification
-        run: scripts/checksums.sh dist "${{ needs.version.outputs.version }}"
+      - name: Libraries for the Linux GUI check (same set as the build job)
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev xvfb
+      - name: SHA-256 checksums and manifest
+        run: bash scripts/checksums.sh dist "$VERSION"
+      - name: Verify the complete asset set (Linux assets are also run here)
+        env:
+          HOST_TARGET: x86_64-unknown-linux-gnu
+          GUI_LAUNCH_WRAPPER: xvfb-run -a
+        run: bash scripts/verify-release-assets.sh dist "$VERSION" --complete --run --gui
+      # Signed build provenance (Sigstore, stored by GitHub) for every file in
+      # SHA256SUMS: users and the publish workflow can check that an asset was
+      # built by this workflow from this repository:
+      #   gh attestation verify <file> --repo ZuhaibSohail163/jsonfmt
+      # Free for public repositories; private ones need GitHub Enterprise.
+      - name: Build provenance attestations
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: Summary
+        run: |
+          { echo "### Release assets for $INPUT_VERSION"; echo; echo '```'; cat dist/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets
           path: dist/*
-      - name: Draft GitHub release (never published automatically)
-        if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+          if-no-files-found: error
+
+  draft:
+    name: draft GitHub release (not published)
+    if: inputs.create_draft
+    needs: [prepare, assemble]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          draft: true
-          prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
-          files: dist/*
-          fail_on_unmatched_files: true
+          name: release-assets
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-inputs
+          path: release-inputs
+      - name: Re-verify checksums of the assets to upload
+        run: cd dist && sha256sum --check --strict SHA256SUMS
+      - name: Create the draft (refuses to touch an existing release)
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::a release $TAG already exists; delete the old draft first if it should be replaced"; exit 1
+          fi
+          flags=(--draft --target "$GITHUB_SHA" --title "JSON Formatter $TAG" --notes-file release-inputs/release-notes.md)
+          [[ "$PRERELEASE" == "true" ]] && flags+=(--prerelease)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" dist/*
+      - name: Confirm it is a draft with every asset
+        run: |
+          info="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url)"
+          [[ "$(jq -r .isDraft <<<"$info")" == "true" ]] || { echo "::error::release is not a draft"; exit 1; }
+          [[ "$(jq '.assets | length' <<<"$info")" -eq "$(ls dist | wc -l)" ]] || { echo "::error::asset count differs"; exit 1; }
+          echo "Draft release (not published): $(jq -r .url <<<"$info")" >> "$GITHUB_STEP_SUMMARY"

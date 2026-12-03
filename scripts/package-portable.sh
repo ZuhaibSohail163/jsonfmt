@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Builds the portable desktop archive (GUI + CLI, no installer) for one target.
+# Usage: bash scripts/package-portable.sh <target-triple> <dir-with-both-binaries> <out-dir>
+# Produces jsonfmt-gui-<version>-<target>-portable.zip (Windows) or .tar.gz
+# (Linux) containing jsonfmt-gui, jsonfmt, LICENSE, README.md, CLI.md, GUI.md
+# and THIRD-PARTY-NOTICES.html (if generated). macOS ships the .dmg instead:
+# a loose .app outside a disk image is not a supported macOS download.
+set -euo pipefail
+[[ $# -eq 3 ]] || { echo "usage: package-portable.sh <target> <binary-dir> <out-dir>" >&2; exit 2; }
+target="$1"; bindir="$(cd "$2" && pwd)"; mkdir -p "$3"; out="$(cd "$3" && pwd)"
+cd "$(dirname "$0")/.."
+source scripts/archive-lib.sh
+[[ "$target" != *apple-darwin ]] || { echo "portable archives are not built for macOS (use the .dmg)" >&2; exit 2; }
+version="$(workspace_version)"
+x="$(exe_suffix "$target")"
+name="jsonfmt-gui-${version}-${target}-portable"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+stage="$tmp/$name"
+mkdir -p "$stage"
+cp "$bindir/jsonfmt-gui$x" "$bindir/jsonfmt$x" "$stage/"
+cp LICENSE README.md docs/CLI.md docs/GUI.md "$stage/"
+if [[ -f THIRD-PARTY-NOTICES.html ]]; then cp THIRD-PARTY-NOTICES.html "$stage/"; fi
+chmod 755 "$stage/jsonfmt-gui$x" "$stage/jsonfmt$x"
+chmod 644 "$stage/LICENSE" "$stage/README.md" "$stage/CLI.md" "$stage/GUI.md"
+make_archive "$target" "$tmp" "$name" "$out"
+ls -la "$out"
