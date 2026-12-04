@@ -59,14 +59,21 @@ and nothing is installed automatically.
 
 ## Not code-signed
 
-These builds are **not code-signed or notarized** yet:
+These builds are **not code-signed (Windows) or notarized (macOS)** yet, so the first launch
+shows a warning. Verify the download first (above), then allow only that program. Never turn
+off SmartScreen or Gatekeeper as a whole.
 
-- **Windows:** SmartScreen may show "Windows protected your PC". Choose *More info → Run anyway*
-  only if the SHA-256 matches \`SHA256SUMS\`.
-- **macOS:** Gatekeeper blocks the app on first launch. After checking the SHA-256, right-click
-  the app → *Open*, or run \`xattr -dr com.apple.quarantine "/Applications/JSON Formatter.app"\`.
-  For the CLI archive: \`xattr -d com.apple.quarantine jsonfmt\`.
-- **Linux:** packages are not signed; verify with \`SHA256SUMS\`.
+- **Windows:** SmartScreen may show "Windows protected your PC" for the installer or for
+  programs from a downloaded \`.zip\`. Choose *More info → Run anyway* only if the SHA-256
+  matches \`SHA256SUMS\`.
+- **macOS:** Gatekeeper blocks the app on first launch, and Control-click → *Open* no longer
+  bypasses it on macOS 15 and later. Open the app once, then go to *System Settings → Privacy &
+  Security*, click *Open Anyway* (available for about an hour after the attempt) and confirm
+  with your password. The CLI from a browser-downloaded archive extracted in Finder is blocked
+  the same way: allow it like the app, or remove the download mark from that one verified file
+  with \`xattr -d com.apple.quarantine ./jsonfmt\`.
+- **Linux:** the \`.deb\` and archives are not GPG-signed; verify with \`SHA256SUMS\` before
+  installing.
 
-Details: [TROUBLESHOOTING.md]($repo_url/blob/main/docs/TROUBLESHOOTING.md#installation).
+Step-by-step instructions: [TROUBLESHOOTING.md]($repo_url/blob/main/docs/TROUBLESHOOTING.md#installation).
 EOF

@@ -693,4 +693,40 @@ mod tests {
         assert!(steps[0].contains("development build"));
         assert!(releases_page().ends_with("/releases"));
     }
+
+    #[test]
+    fn every_download_gets_a_checksum_step_and_the_platform_warning() {
+        // Without GitHub's digest the steps still require a checksum check.
+        let mac = Installation {
+            method: InstallMethod::MacApp,
+            exe: "/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt-gui".into(),
+        };
+        let r = release_with(&["jsonfmt-gui-0.3.0-aarch64-apple-darwin.dmg"]);
+        assert_eq!(r.assets[0].sha256, None);
+        let d = choose_download(&r, Platform::from_consts("macos", "aarch64"), mac.method);
+        let steps = instructions(&r, &mac, &d);
+        assert_eq!(
+            steps[1],
+            "Check the download against SHA256SUMS on the release page."
+        );
+        assert!(
+            steps
+                .last()
+                .unwrap()
+                .contains("not notarized; see TROUBLESHOOTING.md"),
+            "{steps:?}"
+        );
+
+        let deb = Installation {
+            method: InstallMethod::LinuxDeb,
+            exe: "/usr/bin/jsonfmt".into(),
+        };
+        let r = release_with(&["jsonfmt-gui-0.3.0-x86_64-unknown-linux-gnu.deb"]);
+        let d = choose_download(&r, Platform::from_consts("linux", "x86_64"), deb.method);
+        let steps = instructions(&r, &deb, &d);
+        assert_eq!(
+            steps.last().unwrap(),
+            "Install it with: sudo apt install ./jsonfmt-gui-0.3.0-x86_64-unknown-linux-gnu.deb"
+        );
+    }
 }

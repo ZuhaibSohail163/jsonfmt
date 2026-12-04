@@ -305,6 +305,52 @@ fn large_files_open_in_read_only_preview_mode_but_process_fully() {
     let out = a.output.clone().unwrap();
     assert!(out.truncated && out.full.len() > OUTPUT_PREVIEW_BYTES);
     assert!(a.output_view.text().len() <= OUTPUT_PREVIEW_BYTES);
+    // The preview is display-only: Copy and Save carry the complete result.
+    assert_eq!(
+        a.update(Message::CopyOutput),
+        Effect::CopyToClipboard(Arc::clone(&out.full))
+    );
+    a.update(Message::SaveRequested);
+    match a.update(Message::SavePicked(Some(PathBuf::from("big.min.json")))) {
+        Effect::WriteFile { contents, .. } => {
+            assert_eq!(
+                contents.len(),
+                out.full.len() + 1,
+                "full output plus newline"
+            );
+            assert!(contents.starts_with(out.full.as_str()));
+        }
+        other => panic!("expected WriteFile, got {other:?}"),
+    }
+}
+
+#[test]
+fn large_input_preview_shows_the_first_mebibyte() {
+    // Regression: the read-only preview of a large input stopped after 64 KiB,
+    // so large documents looked cut off midway. It now shows 1 MiB, the same
+    // as the output preview (the editor loads text on the UI thread, so it is
+    // not larger; see INPUT_PREVIEW_BYTES).
+    assert_eq!(INPUT_PREVIEW_BYTES, 1024 * 1024);
+    assert_eq!(OUTPUT_PREVIEW_BYTES, INPUT_PREVIEW_BYTES);
+
+    // A 3 MiB file: the read-only preview holds exactly its first 1 MiB.
+    let mut a = app();
+    let big = format!("[{}1]", "1,".repeat(3 * 1024 * 1024 / 2));
+    a.update(Message::FileLoaded(Ok(Loaded {
+        path: "big.json".into(),
+        text: Arc::new(big.clone()),
+    })));
+    assert!(a.large_input.is_some());
+    let shown = a.input.text();
+    assert!(
+        shown.len() > INPUT_PREVIEW_BYTES - 16 && shown.len() <= INPUT_PREVIEW_BYTES + 1,
+        "preview has {} bytes",
+        shown.len()
+    );
+    assert!(big.starts_with(shown.trim_end_matches('\n')));
+    // Operations still use all 3 MiB.
+    let (_, _, _, input) = expect_process(a.update(Message::Run(Operation::Validate)));
+    assert_eq!(input.len(), big.len());
 }
 
 #[test]
@@ -500,6 +546,9 @@ fn dismiss_status_and_unknown_completion() {
 #[test]
 fn char_boundary_prefix() {
     assert_eq!(prefix_at_char_boundary("héllo", 2), "h");
+    // A 4-byte character is never split either.
+    assert_eq!(prefix_at_char_boundary("a😀b", 4), "a");
+    assert_eq!(prefix_at_char_boundary("a😀b", 5), "a😀");
     assert_eq!(prefix_at_char_boundary("abc", 10), "abc");
 }
 

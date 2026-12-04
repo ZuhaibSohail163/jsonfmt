@@ -88,8 +88,14 @@ fn action<'a>(
     with_tip(b, tip)
 }
 
+/// Width of the JSONPath box. Fixed rather than `Fill`, so the tools row can
+/// wrap in a narrow window (a `Fill` child of a wrapping row takes a whole
+/// line, and in a plain row it shrank to nothing while the buttons after it
+/// were cut off). At the default window size the whole row fits on one line.
+const QUERY_INPUT_WIDTH: f32 = 300.0;
+
 /// Tools row: JSONPath query (Task 1059; Enter in the box runs it), compare
-/// (Task 1060) and tree view (Task 1061).
+/// (Task 1060) and tree view (Task 1061). Wraps in narrow windows.
 fn query_bar(app: &App) -> Element<'_, Message> {
     let can_run = app.running.is_none() && !app.loading_file && !app.input_is_empty();
     let enable_tip = |tip: &'static str| {
@@ -105,7 +111,7 @@ fn query_bar(app: &App) -> Element<'_, Message> {
             .on_input(Message::QueryChanged)
             .on_submit(Message::RunQuery)
             .font(Font::MONOSPACE)
-            .width(Length::Fill),
+            .width(Length::Fixed(QUERY_INPUT_WIDTH)),
         checkbox(app.query_paths)
             .label("Show paths")
             .on_toggle(Message::QueryPathsToggled),
@@ -116,7 +122,6 @@ fn query_bar(app: &App) -> Element<'_, Message> {
             enable_tip("Select values with the JSONPath query; results replace the output"),
             button::primary
         ),
-        rule::vertical(1),
         action(
             "Compare with file…",
             Message::CompareFileRequested,
@@ -140,8 +145,9 @@ fn query_bar(app: &App) -> Element<'_, Message> {
         ),
     ]
     .spacing(8)
-    .height(Length::Shrink)
     .align_y(Alignment::Center)
+    .wrap()
+    .vertical_spacing(6)
     .into()
 }
 
@@ -350,7 +356,10 @@ fn toolbar(app: &App) -> Element<'_, Message> {
     };
     let tip = |base: &'static str| if run_tip.is_empty() { base } else { run_tip };
 
-    let ops = row![
+    // Both toolbar rows wrap: in a narrow window the controls flow onto the
+    // next line instead of widening the layout past the window edge, which
+    // would clip the query bar, the status bar and the panes as well.
+    let mut ops = row![
         action(
             "Format",
             Message::Run(Operation::Format),
@@ -388,11 +397,6 @@ fn toolbar(app: &App) -> Element<'_, Message> {
             Some(TargetLabel(app.settings.target)),
             |t| Message::TargetSelected(t.0),
         ),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
-
-    let mut options = row![
         pick_list(
             INDENTS.map(IndentLabel),
             Some(IndentLabel(app.settings.indent)),
@@ -402,10 +406,10 @@ fn toolbar(app: &App) -> Element<'_, Message> {
             .label("Sort keys")
             .on_toggle(Message::SortKeysToggled),
     ]
-    .spacing(10)
+    .spacing(6)
     .align_y(Alignment::Center);
     if app.settings.target == OutputFormat::Csv {
-        options = options.push(pick_list(
+        ops = ops.push(pick_list(
             CsvFormulaPolicy::ALL.map(FormulaLabel),
             Some(FormulaLabel(app.settings.csv_formula)),
             |p| Message::CsvFormulaSelected(p.0),
@@ -456,7 +460,6 @@ fn toolbar(app: &App) -> Element<'_, Message> {
             },
             button::secondary
         ),
-        space::horizontal(),
         pick_list(HelpItem::ALL, None::<HelpItem>, Message::HelpSelected).placeholder("Help"),
         pick_list(ThemeChoice::ALL, Some(app.theme), Message::ThemeSelected),
     ]
@@ -464,10 +467,8 @@ fn toolbar(app: &App) -> Element<'_, Message> {
     .align_y(Alignment::Center);
 
     column![
-        row![ops, space::horizontal(), options]
-            .spacing(10)
-            .align_y(Alignment::Center),
-        files
+        ops.wrap().vertical_spacing(6),
+        files.wrap().vertical_spacing(6)
     ]
     .spacing(8)
     .into()
@@ -490,7 +491,13 @@ fn status_bar(app: &App) -> Element<'_, Message> {
             StatusLevel::Success => "✓ ",
             StatusLevel::Error => "Error: ",
         };
-        bar = bar.push(text(format!("{prefix}{}", status.text)).width(Length::Fill));
+        // Messages can hold long paths without spaces; wrap them inside the
+        // bar instead of pushing the text and the Dismiss button off-screen.
+        bar = bar.push(
+            text(format!("{prefix}{}", status.text))
+                .wrapping(EDITOR_WRAPPING)
+                .width(Length::Fill),
+        );
         bar = bar.push(
             button(text("Dismiss"))
                 .style(button::secondary)
@@ -577,8 +584,9 @@ fn input_pane(app: &App) -> iced::widget::Column<'_, Message> {
     if let Some(large) = &app.large_input {
         input_col = input_col.push(
             text(format!(
-                "Large file ({}): showing a read-only preview. Operations use the whole file. Use New to start over.",
-                human_bytes(large.text.len() as u64)
+                "Large file ({}): showing the first {} as a read-only preview. Operations use the whole file. Use New to start over.",
+                human_bytes(large.text.len() as u64),
+                human_bytes(crate::app::INPUT_PREVIEW_BYTES as u64)
             ))
             .size(13)
             .style(text::warning),
@@ -590,11 +598,18 @@ fn input_pane(app: &App) -> iced::widget::Column<'_, Message> {
             .on_action(Message::InputAction)
             .key_binding(editor_binding(dialog_open))
             .font(Font::MONOSPACE)
+            .wrapping(EDITOR_WRAPPING)
             .height(Length::Fill)
             .highlight_with::<Highlighter>(Language::Json, highlight::format),
     );
     input_col
 }
+
+/// Line wrapping of the input and output editors. Compact JSON has no spaces,
+/// so word wrapping alone cannot break it and the widget has no horizontal
+/// scrollbar: everything past the right edge was hidden. Wrap at words, and
+/// inside a "word" when it does not fit on a line.
+pub(crate) const EDITOR_WRAPPING: text::Wrapping = text::Wrapping::WordOrGlyph;
 
 /// "Text | Tree" switch for the right pane.
 fn pane_switch(app: &App) -> Element<'_, Message> {
@@ -656,6 +671,7 @@ fn output_pane(app: &App) -> iced::widget::Column<'_, Message> {
             .on_action(Message::OutputAction)
             .key_binding(editor_binding(dialog_open))
             .font(Font::MONOSPACE)
+            .wrapping(EDITOR_WRAPPING)
             .height(Length::Fill)
             .highlight_with::<Highlighter>(language, highlight::format),
     );
@@ -810,6 +826,20 @@ mod tests {
             }
             other => panic!("expected Process, got {other:?}"),
         }
+    }
+
+    /// Regression: compact JSON (one long line without spaces) was cut off at
+    /// the right edge of the input and output panes, because word wrapping
+    /// cannot break it and the editor has no horizontal scrollbar.
+    #[test]
+    fn editors_wrap_long_lines_without_spaces() {
+        assert_eq!(EDITOR_WRAPPING, text::Wrapping::WordOrGlyph);
+        let compact = format!("[{}1]", "{\"key\":\"value\",\"n\":12345},".repeat(2_000));
+        assert!(!compact.contains(' ') && !compact.contains('\n'));
+        let mut app = App::new(AppContext::new());
+        app.update(Message::Pasted(Some(compact)));
+        run_op(&mut app, Operation::Minify);
+        render_all(&app); // both panes hold one ~55 KB line
     }
 
     /// Smoke test: building the widget tree never panics in any UI state.

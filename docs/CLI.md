@@ -242,7 +242,7 @@ for servers and CI.
 | CLI archive (`jsonfmt-cli-<ver>-<target>.tar.gz` / `.zip`) | – | wherever you extract it | add it yourself (e.g. `~/.local/bin`) |
 
 The executable bit is set in `.tar.gz` archives and `.deb`/`.app` packages. Shell completion is
-not provided in v0.1.0.
+not provided.
 
 `jsonfmt-gui FILE` opens FILE in the desktop window. The GUI never runs headless commands; for
 example, `jsonfmt-gui format x.json` prints a pointer to `jsonfmt` and exits with code 2.

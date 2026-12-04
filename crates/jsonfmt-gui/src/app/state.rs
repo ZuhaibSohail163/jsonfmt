@@ -15,8 +15,11 @@ use crate::worker::Operation;
 /// Files larger than this open in read-only "large file" mode: the editor
 /// shows a preview, operations use the full text (Task 1040).
 pub const EDITOR_MAX_BYTES: usize = 2 * 1024 * 1024;
-/// Size of the read-only preview shown for large inputs.
-pub const INPUT_PREVIEW_BYTES: usize = 64 * 1024;
+/// Size of the read-only preview shown for large inputs (was 64 KiB). Loading
+/// text into the editor runs on the UI thread and costs about 1.3 s per MiB of
+/// formatted JSON (0.26 s for minified) on a current desktop (release build,
+/// 2026-12-04), so previews stop at 1 MiB, the same as outputs.
+pub const INPUT_PREVIEW_BYTES: usize = 1024 * 1024;
 /// Outputs larger than this are previewed; Save/Copy still use the full text.
 pub const OUTPUT_PREVIEW_BYTES: usize = 1024 * 1024;
 

@@ -10,19 +10,8 @@ tool**. Both are written in Rust and share one engine, so they always give the s
 | Needs a display | yes | **no**: works over SSH, in containers and in CI |
 | Docs | [docs/GUI.md](docs/GUI.md) | [docs/CLI.md](docs/CLI.md) |
 
-## Release status
-
-**v0.1.0: feature-complete, not yet released.** No release has been tagged or published, so
-there are no downloadable binaries yet; build from source (below). The remaining release gates
-(clean-machine installer tests, macOS/Linux manual checks, code signing, store publication) are
-tracked in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) and
-[docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
-
-**v0.2.0: merged into `main`, being prepared as the first public release; not tagged or
-released yet.** It adds TypeScript/JSON Schema generation, JSONPath queries, structural diff,
-tree view and syntax highlighting, and an update check you start yourself (`jsonfmt update`,
-*Help → Check for updates…*) that shows the right download but never installs anything. Release builds are produced by a manually started workflow and published only after
-review. Status: the v0.2.0 section of the release checklist.
+Version 0.2.0 is the first version distributed as pre-built packages (earlier versions were
+source-only); changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
@@ -32,20 +21,20 @@ review. Status: the v0.2.0 section of the release checklist.
   `invalid JSON at line 3, column 1: trailing comma`, or for incomplete input
   `… the object opened at line 1, column 1 is not closed`.
 - **Convert**: JSON → XML, CSV (with spreadsheet formula-injection protection) or YAML.
-- **Generate types** (v0.2.0): TypeScript declarations or a JSON Schema (draft 2020-12) inferred
-  from a sample document.
-- **Query** (v0.2.0): RFC 9535 JSONPath, e.g. `$.store.book[?@.price < 10].title`.
-- **Diff** (v0.2.0): structural comparison of two documents (formatting and member order
-  ignored), as readable text or RFC 6902 JSON Patch.
-- **Tree view and syntax highlighting** (v0.2.0, desktop app): a read-only expandable tree that
-  stays fast on large documents, and colored JSON in both themes.
+- **Generate types**: TypeScript declarations or a JSON Schema (draft 2020-12) inferred from a
+  sample document.
+- **Query**: RFC 9535 JSONPath, e.g. `$.store.book[?@.price < 10].title`.
+- **Diff**: structural comparison of two documents (formatting and member order ignored), as
+  readable text or RFC 6902 JSON Patch.
+- **Tree view and syntax highlighting** (desktop app): a read-only expandable tree that stays
+  fast on large documents, and colored JSON in the light and dark themes.
 - **Faithful**: numbers keep every digit (no float rounding), input key order is kept, and
   duplicate keys are reported instead of silently dropped.
 - **Safe files**: atomic writes, no overwrite without confirmation or `--force`, bounded memory
   for huge or hostile input (64 MiB / nesting depth 100).
-- **Update check** (v0.2.0): `jsonfmt update --check` or *Help → Check for updates…* compares
-  your version with the newest GitHub release and shows the matching download and steps. It
-  runs only when you ask, and never downloads or installs anything by itself.
+- **Update check**: `jsonfmt update --check` or *Help → Check for updates…* compares your
+  version with the newest GitHub release and shows the matching download and steps. It runs
+  only when you ask, and never downloads or installs anything by itself.
 - **Private**: works offline. The only network request is the update check you start; no
   telemetry, and documents never leave your computer ([docs/PRIVACY.md](docs/PRIVACY.md)).
 
@@ -54,14 +43,68 @@ Exact behavior, including every conversion rule and lossy case, is specified in
 
 ## Supported platforms
 
-| Platform | Target | Status |
-|---|---|---|
-| Windows 10/11 x64 | `x86_64-pc-windows-msvc` | developed and tested locally (Windows 11) |
-| Linux x86_64, glibc 2.35+ | `x86_64-unknown-linux-gnu` | in the CI build + test matrix; not manually verified |
-| macOS 11+ Apple Silicon | `aarch64-apple-darwin` | in the CI build + test matrix; not manually verified |
-| macOS 11+ Intel | `x86_64-apple-darwin` | built and tested on a native Intel runner by the release workflow; not manually verified |
+| Platform | Minimum | Rust target | Desktop app + CLI | CLI only |
+|---|---|---|---|---|
+| Windows x64 | Windows 10 | `x86_64-pc-windows-msvc` | installer, portable `.zip` | `.zip` |
+| Linux x86_64 | glibc 2.35 (e.g. Ubuntu 22.04, Debian 12) | `x86_64-unknown-linux-gnu` | `.deb`, portable `.tar.gz` | `.tar.gz` |
+| macOS Apple Silicon | macOS 11 | `aarch64-apple-darwin` | `.dmg` | `.tar.gz` |
+| macOS Intel | macOS 11 | `x86_64-apple-darwin` | `.dmg` | `.tar.gz` |
 
-## Quick start
+Each package is built and tested on a native GitHub-hosted runner for its platform. Other
+platforms (ARM Linux or Windows, Linux without glibc) can build from source.
+
+## Installation
+
+Download the package for your platform from the
+[Releases page](https://github.com/ZuhaibSohail163/jsonfmt/releases), together with
+`SHA256SUMS`. File names follow `jsonfmt-gui-<version>-<target>…` (desktop app, always with the
+CLI included) and `jsonfmt-cli-<version>-<target>…` (CLI only); the full list is in
+[BUILD.md](BUILD.md#release-assets).
+
+**1. Verify the download** before opening it:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS        # Linux
+shasum -a 256 --check --ignore-missing SHA256SUMS    # macOS
+```
+
+```powershell
+(Get-FileHash .\<file> -Algorithm SHA256).Hash.ToLower()   # Windows: compare with SHA256SUMS
+```
+
+A matching checksum shows the file is intact. To check that it was built from this repository
+by the release workflow, verify its signed build provenance with the
+[GitHub CLI](https://cli.github.com):
+`gh attestation verify <file> --repo ZuhaibSohail163/jsonfmt`.
+
+**2. Install.**
+
+| Platform | Desktop app + CLI | CLI only |
+|---|---|---|
+| Windows | Run `…-x86_64-pc-windows-msvc-setup.exe`: a per-user install (no administrator rights) to `%LOCALAPPDATA%\JSON Formatter` with a Start-menu entry; it adds `jsonfmt` to your user PATH (open a new terminal). Or extract `…-portable.zip` and run `jsonfmt-gui.exe`; `jsonfmt.exe` is in the same folder. | Extract `jsonfmt-cli-…-x86_64-pc-windows-msvc.zip` and put `jsonfmt.exe` on your PATH. |
+| Linux | `sudo apt install ./jsonfmt-gui-<version>-x86_64-unknown-linux-gnu.deb` installs `/usr/bin/jsonfmt-gui` (with a desktop entry) and `/usr/bin/jsonfmt`. Or extract `…-portable.tar.gz` and run `./jsonfmt-gui` (needs an X11 or Wayland desktop). | `tar -xzf jsonfmt-cli-<version>-x86_64-unknown-linux-gnu.tar.gz` and copy `jsonfmt` to e.g. `~/.local/bin`. Needs no display or GUI libraries. |
+| macOS | Open `…-aarch64-apple-darwin.dmg` (Apple Silicon) or `…-x86_64-apple-darwin.dmg` (Intel) and drag *JSON Formatter* to *Applications*. The CLI is inside the app; to use it from a terminal: `ln -s "/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt" /usr/local/bin/jsonfmt`. | `tar -xzf jsonfmt-cli-<version>-<arch>-apple-darwin.tar.gz` and copy `jsonfmt` to a directory on your PATH. |
+
+**3. First launch.** The packages are not yet code-signed (Windows) or notarized (macOS), so
+Windows SmartScreen and macOS Gatekeeper warn on first launch. On macOS 15 and later,
+Control-click → *Open* no longer works: open the app once, then use *System Settings → Privacy &
+Security → Open Anyway*. Only do this for a file whose checksum you verified, and never turn
+these protections off globally. Step-by-step instructions for every platform, including the CLI:
+[TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#installation).
+
+**Uninstall:** Windows: *Settings → Apps → JSON Formatter*. Linux: `sudo apt remove jsonfmt-gui`.
+macOS: move the app to the Trash (and delete the symlink, if you made one). Portable and CLI
+archives: delete the extracted files.
+
+**Updates:** run `jsonfmt update --check` or choose *Help → Check for updates…* in the app. It
+asks GitHub for the newest release only when you request it and shows the download that fits
+your installation, its SHA-256 and the steps. Nothing is downloaded or installed automatically;
+install the new version the same way as above ([CLI.md](docs/CLI.md),
+[PRIVACY.md](docs/PRIVACY.md)).
+
+Homebrew and WinGet packages are prepared ([packaging/](packaging/)) but not yet published.
+
+## Build from source
 
 Requires Rust 1.92+ via [rustup](https://rustup.rs). On Linux the GUI also needs the X11/Wayland
 development packages listed in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#1-toolchain-setup); the
@@ -100,23 +143,6 @@ Paste, type or open JSON on the left, and pick an action from the toolbar (or pr
 Cmd/Ctrl+Shift+F/M/L/E). The result appears on the right; save or copy it from there. Work
 runs off the UI thread, unsaved edits are protected, and large files open in a read-only
 preview. See [docs/GUI.md](docs/GUI.md).
-
-## Installation (after the first release)
-
-Release builds will be published on the GitHub Releases page with `SHA256SUMS` and
-`manifest.json`. Every desktop download also contains the `jsonfmt` CLI:
-
-| Platform | Desktop + CLI | CLI only |
-|---|---|---|
-| Windows x64 | `jsonfmt-gui-<ver>-x86_64-pc-windows-msvc-setup.exe` (per-user; adds `jsonfmt` to PATH) or `…-portable.zip` | `jsonfmt-cli-<ver>-x86_64-pc-windows-msvc.zip` |
-| macOS (`aarch64` or `x86_64`) | `jsonfmt-gui-<ver>-<arch>-apple-darwin.dmg` | `jsonfmt-cli-<ver>-<arch>-apple-darwin.tar.gz` |
-| Linux x86_64 | `.deb` (installs `/usr/bin/jsonfmt` and `/usr/bin/jsonfmt-gui`) or `…-portable.tar.gz` | `jsonfmt-cli-<ver>-x86_64-unknown-linux-gnu.tar.gz` |
-
-The exact file names are in [BUILD.md](BUILD.md#release-assets).
-
-Homebrew and WinGet packages are prepared ([packaging/](packaging/)) but not published.
-Builds are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper will warn
-([TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#installation)).
 
 ## Development
 

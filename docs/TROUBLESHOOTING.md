@@ -68,15 +68,45 @@ it to a minimal example first.
 
 ## Installation
 
-- **Windows "Windows protected your PC" (SmartScreen):** builds are not code-signed yet. Click
-  *More info → Run anyway* only if the SHA-256 matches `SHA256SUMS` from the release.
-- **macOS "cannot be opened because the developer cannot be verified":** builds are not
-  notarized yet. Verify the checksum, then right-click the app → *Open*, or run
-  `xattr -dr com.apple.quarantine "/Applications/JSON Formatter.app"`. For the CLI from a
-  browser-downloaded archive: `xattr -d com.apple.quarantine ./jsonfmt`.
-- **Verify a download:** `sha256sum --check --ignore-missing SHA256SUMS` (Linux),
+Release builds are **not code-signed (Windows) or notarized (macOS)**, so the operating system
+warns before the first launch. Always **verify the download first** (next item); only then
+allow the program, and only that one program. Never turn off SmartScreen or Gatekeeper as a
+whole (for example with `spctl --master-disable`).
+
+- **Verify a download:** download `SHA256SUMS` from the same release page, then
+  `sha256sum --check --ignore-missing SHA256SUMS` (Linux),
   `shasum -a 256 --check --ignore-missing SHA256SUMS` (macOS), or on Windows
-  `(Get-FileHash <file> -Algorithm SHA256).Hash.ToLower()` and compare with `SHA256SUMS`.
+  `(Get-FileHash <file> -Algorithm SHA256).Hash.ToLower()` and compare with the line for that
+  file. A matching checksum proves the file is intact. To also prove it was built by this
+  repository's release workflow, run
+  `gh attestation verify <file> --repo ZuhaibSohail163/jsonfmt` (needs the
+  [GitHub CLI](https://cli.github.com)); it must report a verified attestation from
+  `.github/workflows/release.yml`.
+- **Windows "Windows protected your PC" (SmartScreen):** shown for the installer, and for
+  programs from a downloaded `.zip`. Click *More info → Run anyway* only if the checksum
+  matched. Browsers may also say the file "isn't commonly downloaded"; choose *Keep* only after
+  the same check.
+- **macOS blocks the desktop app** (a message such as "Apple could not verify "JSON Formatter"
+  is free of malware", or "cannot be opened because the developer cannot be verified" on older
+  versions): since macOS 15, Control-click → *Open* no longer bypasses this check. These steps
+  work on every supported version (macOS 11 and later). After verifying the checksum:
+  1. Copy *JSON Formatter* from the disk image to *Applications* and open it once; close the
+     message when macOS blocks it (do not choose *Move to Trash*).
+  2. Open *System Settings → Privacy & Security* (macOS 12 and earlier: *System Preferences →
+     Security & Privacy → General*), scroll to *Security*, and click *Open Anyway* next to the
+     message about *JSON Formatter* (the button appears for about an hour after the blocked
+     attempt).
+  3. Confirm with your login password, then click *Open*. macOS remembers this exception.
+- **macOS: the CLI from the `.tar.gz` archive is blocked:** a browser marks the downloaded
+  archive, and extracting it in Finder passes that mark on to `jsonfmt`. Either allow it as
+  above (run `./jsonfmt --version` once, then *Open Anyway*), or remove the mark from that one
+  verified file only: `xattr -d com.apple.quarantine ./jsonfmt`. Archives downloaded with
+  `curl` or extracted with `tar -xzf` in Terminal are not marked, so this step is not needed
+  there; verify the checksum either way. (The quarantine attribute is how macOS records that a
+  file was downloaded; removing it from a single file you have verified is equivalent to
+  *Open Anyway* for that file and changes no system setting.)
+- **Linux:** the `.deb` and archives are not GPG-signed; `sudo apt install ./<file>.deb`
+  installs a local file without a signature check, so verify the checksum first.
 - **`jsonfmt` not found after installing on Windows:** open a *new* terminal; already-open
   terminals keep their old PATH. Check with `Get-Command jsonfmt`. The entry is
   `%LOCALAPPDATA%\JSON Formatter` in your *user* PATH.
