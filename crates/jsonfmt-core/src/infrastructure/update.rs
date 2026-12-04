@@ -199,20 +199,47 @@ fn facts_for(exe: &Path, os: Option<Os>) -> InstallFacts {
     }
 }
 
-/// True if `dir` is a Cargo output directory (a profile directory such as
-/// `debug` or `release`, or its `deps` subdirectory, where test binaries
-/// live), wherever the target directory is (`CARGO_TARGET_DIR`,
-/// `--target-dir`, `--target <triple>`, cargo-llvm-cov). Cargo keeps its lock
-/// files and fingerprints there; release packages never contain them.
+/// True if `dir` is a Cargo output directory, wherever the target directory
+/// is (`CARGO_TARGET_DIR`, `--target-dir`, `--target <triple>`,
+/// cargo-llvm-cov). Only these fixed shapes are accepted, each anchored at a
+/// profile directory (`debug`, `release`, ...) that holds Cargo's lock files
+/// or fingerprints, which release packages never contain:
+///
+/// - `<profile>/`: final binaries;
+/// - `<profile>/deps/`: test binaries (classic layout);
+/// - `<profile>/build/<package>/<hex hash>/out/`: test binaries (newer
+///   Cargo's build-directory layout).
+///
+/// No other ancestor is examined.
 fn is_cargo_output_dir(dir: &Path) -> bool {
     let marked = |d: &Path| {
-        [".cargo-lock", ".cargo-artifact-lock"]
+        [".cargo-lock", ".cargo-artifact-lock", ".cargo-build-lock"]
             .iter()
             .any(|f| d.join(f).is_file())
             || d.join(".fingerprint").is_dir()
     };
-    marked(dir)
-        || (dir.file_name().is_some_and(|n| n == "deps") && dir.parent().is_some_and(marked))
+    let named = |d: &Path, name: &str| d.file_name().is_some_and(|n| n == name);
+    let is_hash = |d: &Path| {
+        d.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    if marked(dir) {
+        return true;
+    }
+    if named(dir, "deps") {
+        return dir.parent().is_some_and(marked);
+    }
+    if named(dir, "out") {
+        // out -> <hex hash> -> <package> -> build -> <profile>
+        let hash = dir.parent().filter(|d| is_hash(d));
+        let build = hash.and_then(Path::parent).and_then(Path::parent);
+        return build
+            .filter(|d| named(d, "build"))
+            .and_then(Path::parent)
+            .is_some_and(marked);
+    }
+    false
 }
 
 /// True if a dpkg file list (`<package>.list` in `info_dir`) of a package
@@ -463,6 +490,116 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         std::fs::create_dir(other.path().join(".fingerprint")).unwrap();
         assert!(is_cargo_output_dir(other.path()), "fingerprints alone");
+    }
+
+    /// `<profile>/build/<package>/<hash>/out`, the layout of the Linux coverage
+    /// job: target/llvm-cov-target/debug/build/jsonfmt-core/<hash>/out/.
+    fn nested_out_dir(profile: &Path, package: &str, hash: &str) -> std::path::PathBuf {
+        let out = profile.join("build").join(package).join(hash).join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        out
+    }
+
+    #[test]
+    fn test_binaries_in_the_build_dir_layout_are_development_builds() {
+        // Regression: the coverage job's unit-test binary lived in
+        // .../debug/build/jsonfmt-core/7b24784134c194f3/out/ and was
+        // classified as a CLI archive.
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("llvm-cov-target").join("debug");
+        let out = nested_out_dir(&profile, "jsonfmt-core", "7b24784134c194f3");
+        let exe = out.join(format!(
+            "jsonfmt_core-7b24784134c194f3{}",
+            std::env::consts::EXE_SUFFIX
+        ));
+        std::fs::write(&exe, "").unwrap();
+        assert!(!is_cargo_output_dir(&out), "no Cargo markers yet");
+
+        for marker in [".cargo-lock", ".cargo-artifact-lock", ".cargo-build-lock"] {
+            std::fs::write(profile.join(marker), "").unwrap();
+            assert!(is_cargo_output_dir(&out), "{marker}");
+            for os in [Os::Windows, Os::Linux, Os::MacOs] {
+                let f = facts_for(&exe, Some(os));
+                assert_eq!(classify_installation(os, &f), InstallMethod::Development);
+            }
+            std::fs::remove_file(profile.join(marker)).unwrap();
+        }
+        std::fs::create_dir(profile.join(".fingerprint")).unwrap();
+        assert!(is_cargo_output_dir(&out), ".fingerprint");
+
+        // Any package name, any hex hash, any target directory or triple.
+        let cross = root
+            .path()
+            .join("t")
+            .join("x86_64-unknown-linux-gnu")
+            .join("release");
+        std::fs::create_dir_all(&cross).unwrap();
+        std::fs::write(cross.join(".cargo-lock"), "").unwrap();
+        assert!(is_cargo_output_dir(&nested_out_dir(
+            &cross, "other", "0aF9"
+        )));
+    }
+
+    #[test]
+    fn look_alike_directories_are_not_development_builds() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("debug");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(profile.join(".cargo-lock"), "").unwrap();
+        let not = |d: &Path, why: &str| assert!(!is_cargo_output_dir(d), "{why}: {}", d.display());
+
+        // The right shape, but the hash is not hexadecimal.
+        not(
+            &nested_out_dir(&profile, "pkg", "not-a-hash"),
+            "non-hex hash",
+        );
+        not(
+            &nested_out_dir(&profile, "pkg", "7b24784134c194fz"),
+            "non-hex hash",
+        );
+        // One level too shallow or too deep.
+        let shallow = profile.join("build").join("0abc").join("out");
+        std::fs::create_dir_all(&shallow).unwrap();
+        not(&shallow, "missing package level");
+        let deep = profile
+            .join("build")
+            .join("a")
+            .join("pkg")
+            .join("0abc")
+            .join("out");
+        std::fs::create_dir_all(&deep).unwrap();
+        not(&deep, "extra level");
+        // The right shape, but the level that must be `build` is not.
+        let renamed = profile.join("bin").join("pkg").join("0abc").join("out");
+        std::fs::create_dir_all(&renamed).unwrap();
+        not(&renamed, "not under build/");
+        // Intermediate directories of the layout are not output directories.
+        not(&profile.join("build").join("pkg").join("0abc"), "hash dir");
+        not(&profile.join("build"), "build dir");
+
+        // The exact shape anywhere without Cargo's markers, e.g. a CLI archive
+        // a user extracted into ~/build/tools/0123/out/.
+        let plain = tempfile::tempdir().unwrap();
+        let out = nested_out_dir(plain.path(), "tools", "0123");
+        not(&out, "no markers");
+        not(&plain.path().join("build"), "no markers");
+        let deps = plain.path().join("deps");
+        std::fs::create_dir(&deps).unwrap();
+        not(&deps, "deps without a marked parent");
+        let exe = out.join(format!("jsonfmt{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&exe, "").unwrap();
+        assert_eq!(
+            classify_installation(Os::Linux, &facts_for(&exe, Some(Os::Linux))),
+            InstallMethod::CliArchive
+        );
+
+        // Markers above the profile directory do not count.
+        let above = tempfile::tempdir().unwrap();
+        std::fs::write(above.path().join(".cargo-lock"), "").unwrap();
+        not(
+            &nested_out_dir(&above.path().join("debug"), "pkg", "0abc"),
+            "marker too high",
+        );
     }
 
     #[test]
