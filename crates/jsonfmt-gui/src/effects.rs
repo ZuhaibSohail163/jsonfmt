@@ -4,10 +4,12 @@
 
 use std::sync::Arc;
 
-use crate::app::{App, Effect, Loaded, Message, TaskError};
+use crate::app::{App, Effect, Loaded, Message, TaskError, UpdateFailure};
 use crate::worker;
 use iced::{Task, window};
+use jsonfmt_core::domain::update::RELEASE_PAGE_PREFIX;
 use jsonfmt_core::infrastructure::fs::{read_input_file, write_output_file};
+use jsonfmt_core::infrastructure::update::{current_platform, detect_installation};
 
 /// Turns a worker's outcome into a message result (ADR 0010, Task 1100).
 /// `None` means the worker thread stopped without sending a result, which
@@ -148,15 +150,103 @@ pub(crate) fn run_effect(app: &App, effect: Effect) -> Task<Message> {
                 },
             )
         }
+        // The only network access of the desktop app, and only after the
+        // user chose "Check for updates" (ADR 0012).
+        Effect::CheckForUpdates { id, channel } => Task::perform(
+            worker::off_thread(move || {
+                jsonfmt_core::update_checker(channel)
+                    .report(detect_installation(), current_platform())
+            }),
+            move |outcome| Message::UpdateChecked {
+                id,
+                result: match outcome {
+                    Some(Ok(report)) => Ok(Arc::new(report)),
+                    Some(Err(e)) => Err(UpdateFailure::Check(e)),
+                    None => Err(UpdateFailure::Crashed),
+                },
+            },
+        ),
+        Effect::OpenLink(url) => Task::perform(
+            worker::off_thread(move || open_in_browser(&url)),
+            |outcome| {
+                Message::UpdateLinkOpened(
+                    outcome.unwrap_or_else(|| Err("internal error while opening the link".into())),
+                )
+            },
+        ),
         Effect::CopyToClipboard(text) => iced::clipboard::write(text.as_ref().clone()),
         Effect::ReadClipboard => iced::clipboard::read().map(Message::Pasted),
         Effect::CloseWindow(id) => window::close(id).chain(iced::exit()),
     }
 }
 
+/// Accepts only links to this repository's releases, as one plain token.
+fn checked_link(url: &str) -> Result<&str, String> {
+    let plain = url
+        .chars()
+        .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '<' | '>' | '`' | '\\'));
+    if url.starts_with(RELEASE_PAGE_PREFIX) && url.len() < 512 && plain {
+        Ok(url)
+    } else {
+        Err("refusing to open an unexpected address".into())
+    }
+}
+
+/// Hands a release link to the system's default web browser. The link is
+/// passed as a single argument (no shell), and nothing is downloaded or run
+/// by the app itself.
+fn open_in_browser(url: &str) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let url = checked_link(url)?;
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let mut c = Command::new(format!(r"{root}\System32\rundll32.exe"));
+        c.args(["url.dll,FileProtocolHandler", url]);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut c = Command::new("/usr/bin/open");
+        c.arg(url);
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut c = Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not start the web browser ({e})"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_release_links_are_opened() {
+        let ok = "https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.3.0/jsonfmt-cli-0.3.0-x86_64-unknown-linux-gnu.tar.gz";
+        assert_eq!(checked_link(ok), Ok(ok));
+        for bad in [
+            "https://evil.example/jsonfmt/releases/",
+            "http://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v1.0.0",
+            "https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v1 & calc",
+            "https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/\"x\"",
+            "https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/a\\b",
+            "file:///etc/passwd",
+            "",
+        ] {
+            assert!(checked_link(bad).is_err(), "{bad}");
+            assert!(open_in_browser(bad).is_err(), "{bad}");
+        }
+    }
     use jsonfmt_core::{DomainError, ErrorCategory};
 
     /// Regression test for Task 1100: a crashed worker used to be reported as

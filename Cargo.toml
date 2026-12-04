@@ -10,7 +10,6 @@ rust-version = "1.92"
 license = "MIT"
 authors = ["Zuhaib Sohail"]
 repository = "https://github.com/ZuhaibSohail163/jsonfmt"
-homepage = "https://github.com/ZuhaibSohail163/jsonfmt"
 
 [workspace.dependencies]
 jsonfmt-core = { path = "crates/jsonfmt-core", version = "0.2.0" }

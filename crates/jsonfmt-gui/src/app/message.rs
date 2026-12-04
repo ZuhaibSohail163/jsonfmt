@@ -11,7 +11,9 @@ use jsonfmt_core::{
     OutputFormat, QueryOptions,
 };
 
-use super::state::{Loaded, RightPane, TaskError, ThemeChoice};
+use jsonfmt_core::domain::update::{ReleaseChannel, UpdateReport};
+
+use super::state::{HelpItem, Loaded, RightPane, TaskError, ThemeChoice, UpdateFailure};
 use crate::tree::NodeId;
 use crate::worker::{Operation, Settings};
 
@@ -80,6 +82,23 @@ pub enum Message {
     Escape,
     Enter,
     DismissStatus,
+    /// Help menu entry chosen (Task 1063).
+    HelpSelected(HelpItem),
+    /// "Check for updates" / "Check again" in the update dialog.
+    UpdateCheckRequested,
+    UpdatePrereleasesToggled(bool),
+    UpdateChecked {
+        id: u64,
+        result: Result<Arc<UpdateReport>, UpdateFailure>,
+    },
+    /// Open a release page or download link in the web browser. Only
+    /// addresses under this repository's releases are accepted.
+    UpdateOpenLink(String),
+    UpdateLinkOpened(Result<(), String>),
+    /// Copy a link or command from the update dialog.
+    UpdateCopy(String),
+    /// Close / Later / Cancel: closes the dialog and abandons a running check.
+    UpdateDialogClosed,
 }
 
 /// A side effect requested by `update`, executed by `effects::run_effect`.
@@ -125,6 +144,14 @@ pub enum Effect {
         contents: Arc<String>,
         overwrite: bool,
     },
+    /// Ask the release source for updates on a worker thread (the only
+    /// network access of the GUI; only on explicit request).
+    CheckForUpdates {
+        id: u64,
+        channel: ReleaseChannel,
+    },
+    /// Hand a validated release link to the system web browser.
+    OpenLink(String),
     CopyToClipboard(Arc<String>),
     ReadClipboard,
     CloseWindow(window::Id),

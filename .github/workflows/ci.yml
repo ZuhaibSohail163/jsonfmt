@@ -97,6 +97,39 @@ jobs:
         env:
           RUN_WITHOUT_DISPLAY: "1"
 
+  release-scripts:
+    # Keeps the release tooling working between releases. The real release
+    # build is manual (.github/workflows/release.yml); this job only packages
+    # and verifies the Linux CLI archive and publishes nothing.
+    name: release scripts (Linux CLI archive)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Shell syntax and ShellCheck (errors only)
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done
+          shellcheck --severity=error scripts/*.sh
+      - name: Version consistency (Cargo.toml, Cargo.lock, CHANGELOG)
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' Cargo.toml)"
+          bash scripts/check-version.sh "$version"
+          bash scripts/release-notes.sh "$version" > /dev/null
+      - name: Build, package and verify the CLI archive
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' Cargo.toml)"
+          cargo build -p jsonfmt-cli --locked --release --target x86_64-unknown-linux-gnu
+          bin=target/x86_64-unknown-linux-gnu/release/jsonfmt
+          bash scripts/check-version.sh "$version" --bin "$bin"
+          # Stand-in notices file: the release workflow generates the real one with cargo-about.
+          echo "<!-- CI placeholder -->" > THIRD-PARTY-NOTICES.html
+          bash scripts/package-cli.sh x86_64-unknown-linux-gnu "$bin" dist
+          bash scripts/checksums.sh dist "$version"
+          bash scripts/verify-release-assets.sh dist "$version" --target x86_64-unknown-linux-gnu --cli-only --complete --run
+
   msrv:
     name: MSRV (1.92) build
     runs-on: ubuntu-24.04

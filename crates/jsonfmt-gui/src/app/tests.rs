@@ -1131,3 +1131,236 @@ fn outputs_carry_the_language_used_for_highlighting() {
         assert_eq!(a.output.as_ref().unwrap().language, language, "{target}");
     }
 }
+
+// --- update checks (Task 1063) ------------------------------------------------
+
+mod updates {
+    use super::*;
+    use jsonfmt_core::domain::update::{
+        Download, InstallMethod, Installation, RELEASE_DOWNLOAD_PREFIX, RELEASE_PAGE_PREFIX,
+        Release, ReleaseAsset, ReleaseChannel, UpdateCheckError, UpdateReport,
+    };
+
+    fn expect_check(effect: Effect) -> (u64, ReleaseChannel) {
+        match effect {
+            Effect::CheckForUpdates { id, channel } => (id, channel),
+            other => panic!("expected CheckForUpdates, got {other:?}"),
+        }
+    }
+
+    pub(crate) fn report(newer: bool) -> Arc<UpdateReport> {
+        let tag = if newer {
+            "9.0.0"
+        } else {
+            env!("CARGO_PKG_VERSION")
+        };
+        let mut r = Release::new(
+            tag.parse().unwrap(),
+            format!("{RELEASE_PAGE_PREFIX}tag/v{tag}"),
+            false,
+        );
+        r.notes = "### Fixed\n- things".into();
+        let name = format!("jsonfmt-gui-{tag}-x86_64-pc-windows-msvc-setup.exe");
+        r.assets = vec![ReleaseAsset {
+            url: format!("{RELEASE_DOWNLOAD_PREFIX}v{tag}/{name}"),
+            name,
+            size: 5_000_000,
+            sha256: None,
+        }];
+        Arc::new(UpdateReport::build(
+            env!("CARGO_PKG_VERSION").parse().unwrap(),
+            ReleaseChannel::Stable,
+            &[r],
+            Installation {
+                method: InstallMethod::WindowsInstaller,
+                exe: r"C:\Users\a\AppData\Local\JSON Formatter\jsonfmt-gui.exe".into(),
+            },
+            jsonfmt_core::domain::update::Platform::from_consts("windows", "x86_64"),
+        ))
+    }
+
+    #[test]
+    fn nothing_is_checked_unless_the_user_asks() {
+        let app = app();
+        assert!(
+            app.update_dialog.is_none(),
+            "no dialog and no check at start-up"
+        );
+        let mut app = app;
+        assert_eq!(
+            app.update(Message::HelpSelected(HelpItem::About)),
+            Effect::None
+        );
+        let d = app.update_dialog.as_ref().unwrap();
+        assert_eq!(d.check, UpdateCheck::NotChecked);
+    }
+
+    #[test]
+    fn check_runs_off_thread_and_shows_the_result() {
+        let mut app = app();
+        let (id, channel) =
+            expect_check(app.update(Message::HelpSelected(HelpItem::CheckForUpdates)));
+        assert_eq!(channel, ReleaseChannel::Stable);
+        assert_eq!(
+            app.update_dialog.as_ref().unwrap().check,
+            UpdateCheck::Checking
+        );
+        // A second request while checking does not start another one.
+        assert_eq!(app.update(Message::UpdateCheckRequested), Effect::None);
+        // Toggling the channel is ignored while a check runs.
+        app.update(Message::UpdatePrereleasesToggled(true));
+        assert!(!app.update_dialog.as_ref().unwrap().include_prereleases);
+
+        let r = report(true);
+        app.update(Message::UpdateChecked {
+            id,
+            result: Ok(r.clone()),
+        });
+        assert_eq!(
+            app.update_dialog.as_ref().unwrap().check,
+            UpdateCheck::Done(r.clone())
+        );
+        assert!(matches!(r.download, Some(Download::Asset(_))));
+    }
+
+    #[test]
+    fn prerelease_channel_is_opt_in_per_dialog() {
+        let mut app = app();
+        app.update(Message::HelpSelected(HelpItem::About));
+        app.update(Message::UpdatePrereleasesToggled(true));
+        let (_, channel) = expect_check(app.update(Message::UpdateCheckRequested));
+        assert_eq!(channel, ReleaseChannel::Prerelease);
+        app.update(Message::UpdateDialogClosed);
+        let (_, channel) =
+            expect_check(app.update(Message::HelpSelected(HelpItem::CheckForUpdates)));
+        assert_eq!(
+            channel,
+            ReleaseChannel::Stable,
+            "the choice is not remembered"
+        );
+    }
+
+    #[test]
+    fn errors_are_shown_and_can_be_retried() {
+        let mut app = app();
+        for failure in [
+            UpdateFailure::Check(UpdateCheckError::Offline("refused".into())),
+            UpdateFailure::Check(UpdateCheckError::Timeout),
+            UpdateFailure::Check(UpdateCheckError::BadResponse(
+                "expected a list of releases".into(),
+            )),
+            UpdateFailure::Check(UpdateCheckError::RateLimited),
+            UpdateFailure::Crashed,
+        ] {
+            let (id, _) = expect_check(app.update(Message::UpdateCheckRequested));
+            app.update(Message::UpdateChecked {
+                id,
+                result: Err(failure.clone()),
+            });
+            assert_eq!(
+                app.update_dialog.as_ref().unwrap().check,
+                UpdateCheck::Failed(failure.clone())
+            );
+        }
+        assert!(
+            UpdateFailure::Crashed
+                .to_string()
+                .starts_with("internal error")
+        );
+        assert!(
+            !UpdateFailure::Crashed.to_string().contains("connect"),
+            "a bug is not reported as a network problem"
+        );
+    }
+
+    #[test]
+    fn closing_the_dialog_cancels_the_check() {
+        let mut app = app();
+        let (id, _) = expect_check(app.update(Message::HelpSelected(HelpItem::CheckForUpdates)));
+        app.update(Message::UpdateDialogClosed);
+        assert!(app.update_dialog.is_none());
+        app.update(Message::UpdateChecked {
+            id,
+            result: Ok(report(true)),
+        });
+        assert!(
+            app.update_dialog.is_none(),
+            "a late result does not reopen it"
+        );
+
+        // Esc closes it too, and a stale result after reopening is ignored.
+        let (old, _) = expect_check(app.update(Message::HelpSelected(HelpItem::CheckForUpdates)));
+        app.update(Message::Escape);
+        assert!(app.update_dialog.is_none());
+        let (new, _) = expect_check(app.update(Message::HelpSelected(HelpItem::CheckForUpdates)));
+        app.update(Message::UpdateChecked {
+            id: old,
+            result: Ok(report(true)),
+        });
+        assert_eq!(
+            app.update_dialog.as_ref().unwrap().check,
+            UpdateCheck::Checking
+        );
+        app.update(Message::UpdateChecked {
+            id: new,
+            result: Ok(report(false)),
+        });
+        assert!(matches!(
+            app.update_dialog.as_ref().unwrap().check,
+            UpdateCheck::Done(_)
+        ));
+    }
+
+    #[test]
+    fn links_open_only_for_release_addresses_and_copying_works() {
+        let mut app = app();
+        app.update(Message::HelpSelected(HelpItem::About));
+        let url = format!("{RELEASE_PAGE_PREFIX}tag/v9.0.0");
+        assert_eq!(
+            app.update(Message::UpdateOpenLink(url.clone())),
+            Effect::OpenLink(url)
+        );
+        for bad in [
+            "https://evil.example/",
+            "https://github.com/someone/else/releases/x",
+            "",
+        ] {
+            assert_eq!(
+                app.update(Message::UpdateOpenLink(bad.into())),
+                Effect::None
+            );
+            let (_, is_error) = app.update_dialog.as_ref().unwrap().notice.clone().unwrap();
+            assert!(is_error);
+        }
+        app.update(Message::UpdateLinkOpened(Err(
+            "could not start the web browser (x)".into(),
+        )));
+        let (notice, is_error) = app.update_dialog.as_ref().unwrap().notice.clone().unwrap();
+        assert!(is_error && notice.contains("Copy link"));
+        assert_eq!(
+            app.update(Message::UpdateCopy("brew upgrade jsonfmt".into())),
+            Effect::CopyToClipboard(Arc::new("brew upgrade jsonfmt".into()))
+        );
+    }
+
+    #[test]
+    fn the_dialog_is_modal() {
+        let mut app = app();
+        type_text(&mut app, "[1]");
+        app.update(Message::HelpSelected(HelpItem::About));
+        assert_eq!(app.update(Message::Run(Operation::Format)), Effect::None);
+        assert!(
+            app.running.is_none(),
+            "toolbar actions wait until the dialog closes"
+        );
+        assert_eq!(app.update(Message::OpenRequested), Effect::None);
+        app.update(Message::UpdateDialogClosed);
+        expect_process(app.update(Message::Run(Operation::Format)));
+    }
+
+    #[test]
+    fn help_items_have_labels() {
+        let labels: Vec<String> = HelpItem::ALL.iter().map(ToString::to_string).collect();
+        assert_eq!(labels, ["Check for updates…", "About JSON Formatter"]);
+    }
+}

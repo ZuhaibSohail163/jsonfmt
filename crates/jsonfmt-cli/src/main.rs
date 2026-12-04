@@ -8,6 +8,7 @@ mod args;
 mod failure;
 mod io;
 mod run;
+mod update;
 
 use std::io::{BufWriter, IsTerminal, Write};
 use std::process::ExitCode;

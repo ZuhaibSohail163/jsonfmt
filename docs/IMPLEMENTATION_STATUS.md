@@ -8,10 +8,11 @@ each change.
 
 **History:** v0.1.0 implemented 2026-11-21 on `impl/v0.1.0` and merged to `main` (PR #2) ·
 Phase 1 fix `b74bedd`/`552d68c` · Phase 2 `401038b` · Phase 3 `9efd622`/`f7ced0c` · Phase 4 and
-the v0.2.0 closeout (this update, 2026-12-02): branch `feature/v0.2.0` @ `f7ced0c`,
-**uncommitted**. All verification: Windows 11 x64, Rust 1.99.1. The workspace version is prepared
-as **0.2.0**. It is **not tagged and not released**, and no GitHub Actions result has been
-observed for these changes.
+the v0.2.0 closeout `364fc51`/`8a498c8`, merged to `main` in PR #4 (`0974791`; CI green on
+`main` as reported by the maintainer) · v0.2.0 release preparation and update support (this update, 2026-12-03):
+branch `release/v0.2.0-preparation`, **uncommitted**. Local verification: Windows 11 x64,
+Rust 1.99.1. Version **0.2.0** is **not tagged and not released**, and the `Release` workflow
+has never run.
 
 **Overall:** the v0.1.0 code (core, CLI, GUI), tests, CI/release automation, packaging
 configuration and documentation are implemented and merged. v0.1.0 is **not yet
@@ -45,11 +46,11 @@ No tag or release exists.
 | v0.0.3 Desktop GUI | 15 | 9 | 3 | 3 | 0 | 0 |
 | v0.1.0-rc Packaging | 16 | 6 | 2 | 8 | 0 | 0 |
 | v0.1.0 Distribution | 13 | 4 | 1 | 1 | 7 | 0 |
-| v0.2.0 features (Phase 4) | 5 | 3 | 0 | 2 | 0 | 0 |
-| v0.3.0 (deferred from v0.2.0) | 1 | 0 | 1 | 0 | 0 | 0 |
+| v0.2.0 features (Phase 4, update support) | 6 | 3 | 0 | 3 | 0 | 0 |
+| v0.3.0 backlog | 1 | 0 | 0 | 0 | 0 | 1 |
 | Phase 2: repository standardization | 4 | 3 | 0 | 1 | 0 | 0 |
 | Phase 3: architecture, testing, documentation | 17 | 16 | 0 | 1 | 0 | 0 |
-| **Total** | **114** | **78** | **8** | **21** | **7** | **0** |
+| **Total** | **115** | **78** | **7** | **22** | **7** | **1** |
 
 Before this work: 1 task was complete (1001), 5 were partial (workspace scaffold, hello window,
 repo, CI skeleton, docs), and the rest had not started.
@@ -139,17 +140,17 @@ Paths are relative to the repository root. "core" = `crates/jsonfmt-core`, "cli"
 | 1041 | GUI file argument | gui `main.rs::parse_args` | COMPLETE | – | `jsonfmt-gui fixtures/valid/config.json` opened with the file (window title checked); `jsonfmt-gui format x` refuses (test) |
 | 1042 | Single-instance guard | decision D4: none in v0.1.0; each launch is a new window | COMPLETE | – | documented in GUI.md; CLI invocations independent by construction |
 | 1043 | Icons & metadata | `assets/icons/*` (png, ico, icns, rgba), packager identifier | COMPLETE | icon artwork is a generated placeholder-quality design (D5) | files generated and inspected; identifier matches BUILD.md/README |
-| 1044 | cargo-packager setup | `[package.metadata.packager]` in gui `Cargo.toml` (both binaries, notices, NSIS PATH) | PARTIAL | `.app/.dmg/.deb/.AppImage` built only in CI (not yet run) | Windows NSIS installer **built locally** with cargo-packager 0.11.8; generated script contains `jsonfmt.exe` + PATH sections |
-| 1045 | Release workflow | `.github/workflows/release.yml` | NEEDS REVIEW | needs a `v0.1.0-rc.N` tag run | reviewed; scripts it calls tested locally |
-| 1046 | Verify all artifacts | `scripts/checksums.sh`, version check, smoke tests in workflow | NEEDS REVIEW | real artifacts only exist after a workflow run | checksum/manifest script verified on local Windows assets |
+| 1044 | cargo-packager setup | `[package.metadata.packager]` in gui `Cargo.toml` (both binaries, notices, NSIS PATH) | PARTIAL | `.app/.dmg/.deb` built only by the `Release` workflow (never run yet); AppImage dropped (2026-12-03: never smoke-tested, needs FUSE; replaced by the portable tar.gz) | Windows NSIS installer **built locally** for 0.2.0 (2026-12-03, cargo-packager 0.11.8): version resource 0.2.0; generated script installs `jsonfmt.exe`, `jsonfmt-gui.exe`, LICENSE, notices and the PATH sections |
+| 1045 | Release workflow | `.github/workflows/release.yml` (manual: prepare → build → assemble → optional draft) and `publish-release.yml` (manual, confirmation + `release` environment); rewritten 2026-12-03 | NEEDS REVIEW | needs a manual `Release` run (never run yet) | every script it calls ran locally on Windows; the Windows `build` steps were reproduced by hand (TESTING.md) |
+| 1046 | Verify all artifacts | `scripts/checksums.sh`, `scripts/check-version.sh`, `scripts/verify-release-assets.sh` (contents, permissions, extraction, architecture, `.deb`/`.dmg` metadata, version, smoke, GUI launch) | NEEDS REVIEW | Linux/macOS assets only exist after a workflow run | Windows x64 assets verified locally 2026-12-03 (22 checks); negative runs detect extra, tampered and wrong-architecture files |
 | 1047 | Installer smoke tests | `scripts/smoke-installer-windows.ps1`; `.deb` and `.app` steps | NEEDS REVIEW | not executed (they modify the machine; designed for clean CI runners) | script reviewed |
 | 1048 | Windows PATH & CLI command | NSIS `AddToPath` / `un.RemoveFromPath` (user PATH, REG_EXPAND_SZ, WM_SETTINGCHANGE) | PARTIAL | never installed on a real machine yet; verified by the CI installer test | generated NSIS script inspected; `scripts/smoke-cli.ps1` passes in PS 5.1 and 7 |
 | 1084 | CLI install locations & alias | docs/CLI.md §5 install matrix | COMPLETE | shell completion not provided (documented) | – |
-| 1085 | CLI build/release target matrix | release.yml matrix (4 declared targets), ci.yml | NEEDS REVIEW | needs a workflow run | – |
+| 1085 | CLI build/release target matrix | release.yml matrix: the 4 D3 targets on native runners (x86_64 macOS now on `macos-15-intel` instead of cross-compiled); ci.yml `release scripts` | NEEDS REVIEW | needs a workflow run; ARM64 Linux/Windows CLI-only targets proposed, not added (would change D3) | – |
 | 1086 | Checksums & artifact manifest | `SHA256SUMS`, `manifest.json`, re-verification | NEEDS REVIEW | needs a workflow run | script tested locally |
 | 1087 | CLI install/update/uninstall/PATH tests | installer smoke scripts (reinstall, uninstall, new shell) | NEEDS REVIEW | true N-1→N upgrade only possible after the first release | – |
 | 1089 | Cross-interface parity suite | cli `tests/parity.rs`, gui `worker.rs` tests, shared goldens; SPEC §9 differences | COMPLETE | – | all pass |
-| 1090 | CLI standalone archives | `scripts/package-cli.sh` | NEEDS REVIEW | headless-host run happens in CI | zip and tar.gz built locally; contents = binary, LICENSE, README, CLI.md, notices |
+| 1090 | CLI standalone archives | `scripts/package-cli.sh` (+ `package-portable.sh` for GUI + CLI) | NEEDS REVIEW | Linux/macOS archives built only in CI | Windows CLI and portable zips built and verified locally for 0.2.0 (2026-12-03); CI job `release scripts` builds and verifies the Linux CLI tar.gz on every PR |
 | 1091 | CI headless smoke on Linux | ci.yml job `headless` (no GUI libs, `ldd`, `env -u DISPLAY`) | NEEDS REVIEW | needs a CI run | smoke script passes locally |
 | 1093 | Release gates & go/no-go | docs/RELEASE_CHECKLIST.md | COMPLETE | gates themselves still open | – |
 
@@ -184,6 +185,7 @@ JSONPath; jq syntax is not supported). Design decisions are in ADR 0011 (Propose
 | 1060 | JSON diff view | `domain/diff.rs`; `AppContext::{parse, compare}`; `jsonfmt diff [--format json-patch]` (exit 6 when different); GUI *Compare with file/clipboard* with colored lines; SPEC §4.8 | COMPLETE | arrays compared by position (documented); GUI not clicked through by hand | unit tests; property test: applying the JSON Patch to the left document yields the right one (2,048 cases); CLI black-box (exit 0/6, errors name the file); GUI state tests |
 | 1061 | Tree view | GUI `tree.rs` (expansion state, 500-child chunks, viewport window) over `domain::outline`; Text/Tree switch | NEEDS REVIEW | not exercised by hand: expand/collapse and large-tree scrolling were not interactively verified (see "GUI interaction attempt" below); mouse-only (iced) | 7 tree tests incl. a 1,000,000-element document; GUI state tests (never modifies the input, stale rebuild); view smoke test (only the viewport's rows built) |
 | 1062 | Syntax highlighting | GUI `highlight.rs`: iced `Highlighter` over `domain::tokenize_line`, theme-dependent colors; input and JSON/diff outputs | NEEDS REVIEW | light theme not viewed on screen; selection/editing with highlighting not exercised by hand; a key whose `:` is on the next line is colored as a string | token classification tests; **WCAG AA contrast ≥ 4.5:1 test for every color in light and dark**; window captures on Windows show highlighting in the dark system theme in the input and, after a real (window-posted) click on Format, in the formatted output |
+| 1063 | Auto-update check | Back in v0.2.0 at the maintainer's request (D20, superseding D18; ADR 0012). Core: `domain::update` (SemVer, channels, defensive release-list reader, installation classification, asset choice, manual steps, `UpdateReport`/JSON), `application::update` (`UpdateChecker::report`), `infrastructure::update` (`GithubReleaseSource`: HTTPS via `ureq` + rustls, 10 s, 2 MiB, status/content-type checks; installation detection), `jsonfmt_core::update_checker`. CLI `jsonfmt update [--check] [--pre] [--json]`; GUI *Help → Check for updates…* dialog. Release workflow attests every asset; publish verifies the attestations. SPEC §10, PRIVACY.md | NEEDS REVIEW | the GitHub API answered **404: the repository is private**, so no successful check against a real release has been observed (D21). GUI dialog not operated by hand (TESTING.md step 16; a window-message attempt on 2026-12-03 could not open the Help menu). ADR 0012 Accepted (2026-12-03). Automatic installation is task 1117 | 29 core unit tests (mock HTTP server: timeout, offline, 403/404/429/500, content type, size, no user data in the request) + 3 asset-contract tests against a real-shaped API fixture and BUILD.md; 7 CLI black-box tests incl. **no network for every other command**; 3 CLI + 12 GUI unit tests (dialog states, cancel, stale results, modal, link allow-list); architecture rules for the HTTP client; release build verified to ignore the debug test endpoint; installation detection verified on real portable/installer/CLI layouts (2026-12-03) |
 
 **GUI interaction attempt (2026-12-02).** To avoid global input, mouse and keyboard messages were
 posted only to the `jsonfmt-gui` window started for the test, and only that window was captured
@@ -195,13 +197,13 @@ by hand**: light/dark theme switching, typing and selecting text, clipboard copy
 tree expand/collapse and large-tree scrolling, typing a JSONPath query, comparison,
 TypeScript/JSON Schema conversion through the picker, file open/save dialogs, error banners from
 interaction, and the narrow layout. All of these are covered by automated state and view tests
-(TESTING.md), and must be checked by hand with TESTING.md steps 11–15 before release.
+(TESTING.md), and must be checked by hand with TESTING.md steps 11–16 before release.
 
-### v0.3.0 backlog (deferred from v0.2.0)
+### v0.3.0 backlog
 
 | ID | Task | Implementation | Status | Missing / concerns | Verification |
 |---|---|---|---|---|---|
-| 1063 | Auto-update check | Moved to v0.3.0 with its original ID (decision D18, 2026-12-02). Groundwork only: `domain::update` (SemVer 2.0.0, channels, GitHub response parsing) and `application::update` (`ReleaseSource` port, `UpdateChecker`, 10 s timeout), unused by both applications; SPEC §10 | PARTIAL | not in v0.2.0: no network client, no settings file, no GUI controls; v0.2.0 is offline | 8 unit tests with fakes; architecture test rejects HTTP/TLS crates in every workspace member |
+| 1117 | Authenticated automatic update installation | New task (2026-12-03, D20): download, verify **origin** (not only `SHA256SUMS`), stage, replace or hand over to the platform installer, roll back. Design constraints in ADR 0012 §5 | NOT STARTED | needs signed releases (Authenticode / notarization, or a minisign/Sigstore identity built into the program), per-platform replacement of a running executable, and must never touch dpkg/Homebrew/WinGet files | – |
 
 ### Phase 2: Repository standardization (v0.2.0 preparation)
 
@@ -279,7 +281,9 @@ Minor, reversible defaults chosen during implementation. Each is documented wher
 | D15 | **Reviewed 2026-11-21.** Phase 3 tasks 1094–1110: titles kept, dependencies and acceptance criteria corrected (see Phase 3 above) | this file, workbook | workbook rows 95–111 |
 | D16 | **Approved 2026-12-02.** `jsonfmt diff` exits **6** when the documents differ (0 when equal); 1 already means invalid input. Report on stdout in both cases, stderr empty (tested) | CLI.md §3, SPEC.md §4.8 | `DIFFERENCES_FOUND` in cli `run.rs` |
 | D17 | **Approved 2026-12-02.** ADR 0010 (GUI `TaskError`) and ADR 0011 (v0.2.0 feature design) reviewed against the code, wording corrected, both Accepted | docs/architecture/decisions/ | ADR status field |
-| D18 | **Deferred 2026-12-02.** No update checking in v0.2.0; task 1063 moved to v0.3.0 with its ID. v0.2.0 stays offline: no HTTP/TLS dependency, settings file or update controls | SPEC.md §10, PRIVACY.md | workbook row 64 (release v0.3.0) |
+| D18 | **Superseded by D20 (2026-12-03).** Was: deferred 2026-12-02. No update checking in v0.2.0; task 1063 moved to v0.3.0 with its ID. v0.2.0 stays offline: no HTTP/TLS dependency, settings file or update controls | SPEC.md §10, PRIVACY.md | workbook row 64 (release v0.3.0) |
+| D20 | **Requested by the maintainer 2026-12-03** (supersedes D18): v0.2.0 includes a user-initiated update check (CLI and GUI) with manual installation. No background check, no setting, no telemetry. Automatic installation is deferred as task 1117 | ADR 0012 (Accepted 2026-12-03), SPEC.md §10, PRIVACY.md | task 1063 back in release v0.2.0 |
+| D21 | **Needs your decision.** The repository is private (anonymous `git ls-remote` asks for credentials; the API answers 404). A public release needs it public: downloads, `jsonfmt update` and free provenance attestations all require anonymous access | README.md, ADR 0012 | make the repository public before the release candidate, or publish elsewhere (not prepared) |
 | D19 | **Approved 2026-12-02.** RFC 9535 JSONPath is the query language; jq syntax is not supported (tested: jq input exits 2) | SPEC.md §4.7, CLI.md, GUI.md | – |
 
 ## Contradictions and ambiguities in the plan
@@ -304,6 +308,29 @@ Minor, reversible defaults chosen during implementation. Each is documented wher
 8. **1075 accessibility**: "status/errors exposed accessibly where toolkit permits". iced 0.14
    permits little; recorded as PARTIAL rather than complete.
 
+## Security audit before public visibility (2026-12-03)
+
+Read-only, all 17 commits reachable from every local and remote branch (no tags exist), plus
+the uncommitted changes. No dedicated scanner was installed (gitleaks, trufflehog), so every one
+of the 342 file versions in history was checked with patterns for:
+- cloud and API keys (AWS, Google), GitHub, Slack, npm and PyPI tokens, OpenAI/Anthropic-style keys;
+- private-key and certificate blocks, JWTs, URLs with embedded credentials, Azure storage keys;
+- password/secret/token assignments.
+
+A positive control confirmed that the patterns match.
+
+| Area | Result |
+|---|---|
+| Secrets, keys, certificates, credential or `.env` files | **none found** (0 hits; no such files tracked; `.gitignore` excludes them) |
+| Workflow secrets | no `secrets.*` is used (signing secrets exist only as a commented template); no step prints tokens; no committed CI logs |
+| Large or unintended files | none over 500 KB in history; binaries are the icons and the plan workbook (no author metadata, comments or external links) |
+| Personal information | 13 commits have a personal mailbox as author, and 2 early commits (`2df6134`, `d9ff60c`, branch `first-branch`) have an address at a company domain. Making the repository public publishes these addresses. Removing them would need a history rewrite (not done). `jsonfmt-airtable.csv` (from `2df6134`) is an early export of the task plan, not personal data |
+| Internal infrastructure | none (the only path-like strings are the synthetic test value `C:\Users\data` in the escaping fixtures) |
+| Licensing | MIT `LICENSE` (Copyright 2026 Zuhaib Sohail), the same notice in the packager metadata; `cargo deny` licenses ok; `cargo about` accepts every dependency (incl. the TLS stack); notices ship in every package; icons are generated by the project (D5) |
+
+Owner confirmation needed before going public: the right to publish under MIT, given the
+company-domain commit address, and acceptance that the commit email addresses become public.
+
 ## Defects found and fixed during the audit
 
 | Defect | Fix |
@@ -325,6 +352,16 @@ Minor, reversible defaults chosen during implementation. Each is documented wher
 | *Phase 4:* a crashed GUI worker was reported as an I/O error (task 1100) | `TaskError::Crashed` (ADR 0010) |
 | *Closeout:* the CI `cargo-deny` job failed ("advisories FAILED") on the committed lockfile (`f7ced0c`, also `main`): `pin-project-lite` 0.2.17 is **yanked** (`yanked = "deny"`); no RUSTSEC/GHSA advisory is involved | already fixed in the working tree (0.2.19); reproduced locally by running `cargo deny` 0.22 on the committed trees; the `license-not-encountered` lines are warnings only |
 | *Closeout:* `jsonfmt query '$.a | .b'` reported "whitespace is not allowed at the end of a query" | the error now names the first non-blank character (`unexpected character '|'`); unit and CLI tests |
+| *Release prep:* `release.yml` and `packaging.yml` ran `scripts/*.sh` directly, but the scripts are stored without the executable bit (100644), so Linux/macOS runners would fail with "Permission denied" | workflows call `bash scripts/…` |
+| *Release prep:* `cargo packager --out-dir target/…` writes under `crates/jsonfmt-gui/target/…` (relative to the package); the old copy loop (`nullglob`) would have produced no installer without an error | absolute `--out-dir`; exactly one package per format is required (reproduced locally) |
+| *Release prep:* a `v*` tag push created the draft, and publishing a draft creates its tag, which would have re-run the release | manual `workflow_dispatch` only; no tag trigger |
+| *Release prep:* x86_64 macOS was cross-compiled on Apple Silicon and its app "smoke-tested" there, which needs Rosetta and does not test the build natively | native `macos-15-intel` runner; tests run on it |
+| *Update support:* `jsonfmt-gui query`/`diff` (v0.2.0 commands) were not in the GUI's list of CLI subcommands: alone they opened a window trying to load a file named "query"/"diff"; with arguments they got a generic usage error | all 7 subcommands refused with the same message (the list is checked against the CLI's `CommandArgs` by a test); `jsonfmt-gui update` also points to the Help menu |
+| *Update support:* the release-preparation docs said the release has 13 files | it has 12 (10 packages/archives + `SHA256SUMS` + `manifest.json`), now also checked by `tests/update_assets.rs` |
+| *Final audit:* `packaging.yml` put `${{ inputs.version }}` directly into shell scripts (script injection by whoever dispatches it) | the input reaches shell code only via a validated `VERSION` variable |
+| *Final audit:* `actions/checkout` left the job token in `.git/config` while third-party build scripts and tests ran (release `build` job), and in the publish job (write token) | `persist-credentials: false` in every release/publish checkout; tag lookups use `gh api` with the token only in that step |
+| *Final audit:* the publish workflow checked the tag only after publishing; a tag pushed between draft and publication would have been used as-is | refuses to publish if the tag exists at another commit; after publishing, the tag must equal the draft's commit |
+| *Final audit:* TROUBLESHOOTING.md quoted `secure connection failed` for certificate errors; the real message is `invalid peer certificate: …` (observed against badssl.com) | wording corrected |
 
 ## Release-by-release summary
 
@@ -346,28 +383,30 @@ Minor, reversible defaults chosen during implementation. Each is documented wher
 
 ## Handoff: next steps in order
 
-1. Review and commit (suggested groups below), push `feature/v0.2.0`, and confirm that the CI
-   `cargo-deny` job now passes (it failed on `f7ced0c` because of the yanked crate) and that
-   the test jobs pass on Linux, Windows and macOS (tasks 1106, 1069).
-2. Run the manual GUI smoke test steps 1–15 on Windows, macOS and Linux; this completes 1061
-   and 1062. Decide the earlier D1–D12.
-3. v0.3.0: task 1063 (update checking) needs the transport, settings and privacy decisions
-   listed in SPEC.md §10.
-4. Enable branch protection with the required checks (RELEASE_CHECKLIST Gate 0) if not done.
-5. Release path for v0.1.0 is unchanged: tag `v0.1.0-rc.1` → review the draft release and
-   installer smoke results → manual GUI smoke on Windows/macOS/Linux → signing decision →
-   publish (approval) → packaging manifests.
-6. Then the v0.2.0 release candidate (RELEASE_CHECKLIST "v0.2.0 release candidate").
+1. Decide D21 (make the repository public). The pre-publication security audit (2026-12-03, below) found no secrets.
+2. Review and commit (suggested groups in the update-support report), open a PR to `main`, and
+   check that CI (including the `release scripts` job) passes.
+3. Configure the `release` environment with required reviewers, and add the new required check
+   (RELEASE_CHECKLIST "Creating and publishing a release", Gate 0).
+4. Run the `Release` workflow on `main` with `0.2.0-rc.1` and `create_draft`. This is the first
+   run of the release pipeline: it verifies the Linux and macOS assets, the Windows/Linux
+   installer tests and the provenance attestations for the first time (tasks 1044–1047, 1085,
+   1086, 1090).
+5. With the candidate's assets: manual GUI smoke test steps 1–16 on Windows, macOS and Linux
+   (completes 1061 and 1062; step 16 covers the update dialog). Once a release is public, run
+   `jsonfmt update --check` against it (completes 1063). Decide the signing question for
+   v0.2.0 and the earlier D1–D12.
+6. Final build `0.2.0` at the same commit → review the draft → publication only with explicit
+   approval → packaging manifests (separate approval).
+7. v0.3.0: task 1117 (automatic installation) needs signed releases first (ADR 0012).
 
 ## Suggested commits
 
 v0.1.0 was committed as `a39d2e0` (merged in PR #2), Phase 1 as `b74bedd`/`552d68c`, and
-Phase 2 as `401038b`, and Phase 3 as `9efd622`/`f7ced0c`. Phase 4 plus the closeout are suggested
-as two commits (code, dependencies, version and tests; then documentation and tracking). The exact
-PowerShell commands and the independent gate results are in the closeout report. The version
-bump lives in commit 1 because `Cargo.toml` and `Cargo.lock` must change together for `--locked`
-builds. `scripts/check.sh` (pre-existing mode change) stays out.
- Phase 3's suggestion is kept
+Phase 2 as `401038b`, and Phase 3 as `9efd622`/`f7ced0c`. Phase 4 plus the closeout were
+committed as `364fc51`/`8a498c8` and merged in PR #4. The release preparation is suggested as
+two commits: release tooling (workflows, scripts, packager formats), then documentation. The
+exact commands are in the release-preparation report. Phase 3's suggestion is kept
 below for history. Phase 3 was suggested as two commits, because the core module moves,
 the CLI/GUI import paths and the tests only compile together. Each commit's tree was checked
 on its own with the full local gate. `scripts/check.sh` has a pre-existing mode-only change

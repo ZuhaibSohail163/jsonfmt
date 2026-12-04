@@ -16,6 +16,8 @@ pub(crate) enum Failure {
     },
     /// Invalid combination of arguments detected by the CLI itself.
     Usage(String),
+    /// `jsonfmt update` could not reach or read the release list.
+    Update(String),
 }
 
 impl Failure {
@@ -28,6 +30,7 @@ impl Failure {
         match self {
             Failure::Domain { error, .. } => error.category().exit_code(),
             Failure::Usage(_) => ErrorCategory::Usage.exit_code(),
+            Failure::Update(_) => ErrorCategory::Io.exit_code(),
         }
     }
 
@@ -42,7 +45,7 @@ impl Failure {
                 source: None,
                 error,
             } => format!("jsonfmt: error: {error}"),
-            Failure::Usage(msg) => format!("jsonfmt: error: {msg}"),
+            Failure::Usage(msg) | Failure::Update(msg) => format!("jsonfmt: error: {msg}"),
         };
         // If stderr itself is gone there is nowhere left to report to.
         let _ = writeln!(stderr, "{line}");
@@ -89,5 +92,12 @@ mod tests {
         );
         assert_eq!(f.exit_code(), 3);
         assert!(reported(&f).ends_with("hint: pass --force to replace it\n"));
+
+        let f = Failure::Update("the update check timed out; try again later".into());
+        assert_eq!(f.exit_code(), 3);
+        assert_eq!(
+            reported(&f),
+            "jsonfmt: error: the update check timed out; try again later\n"
+        );
     }
 }

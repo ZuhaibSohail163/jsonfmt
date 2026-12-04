@@ -13,7 +13,8 @@
 //!   [`AppContext`].
 //! * [`infrastructure`]: serde_json parser, port adapters, filesystem I/O.
 //! * `composition` (private): [`AppContext::new`] wires infrastructure into
-//!   the application.
+//!   the application; [`update_checker`] wires the HTTPS release source into
+//!   the update use case (the only network access, on explicit request).
 //!
 //! This crate has no dependency on iced, clap, or any other UI or
 //! argument-parsing crate (checked by `tests/architecture.rs`).
@@ -30,6 +31,7 @@
 
 pub mod application;
 mod composition;
+pub use composition::update_checker;
 pub mod domain;
 pub mod infrastructure;
 

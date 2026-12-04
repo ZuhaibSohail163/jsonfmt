@@ -4,8 +4,8 @@ This is the single specification that the GUI, the CLI, the code and the tests r
 (Tasks 1066, 1067, 1068, 1070, 1071). Section numbers are cited from source comments; keep
 them stable.
 
-Status: **v0.1.0 baseline plus the v0.2.0 features** (sections marked with Tasks 1058–1062;
-v0.2.0 is not released; update checking, Task 1063, is deferred to v0.3.0 — §10). Items marked *decision* were engineering defaults chosen during
+Status: **v0.1.0 baseline plus the v0.2.0 features** (sections marked with Tasks 1058–1063;
+v0.2.0 is not released). Items marked *decision* were engineering defaults chosen during
 implementation and are listed again in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 under "Decisions to confirm".
 
@@ -42,11 +42,12 @@ depending on the archived `serde_yaml` crate. To drop YAML, remove `YamlConverte
 
 **Out of scope for v0.1.0:** other input formats, reverse conversions (XML/CSV/YAML → JSON),
 JSON5/comments, streaming of inputs larger than the limit. The v0.2.0 features (Tasks
-1058–1062) are specified in the sections that name them. Update checking (Task 1063) is not
-part of v0.2.0 (§10).
+1058–1062) are specified in the sections that name them. Update checking (Task 1063) is a
+user-initiated check with manual installation (§10); automatic installation is not included.
 
-**Privacy:** both interfaces work fully offline, including every v0.2.0 feature (§10). They make no network requests and collect no
-telemetry. Document content is never logged. See [PRIVACY.md](PRIVACY.md).
+**Privacy:** both interfaces work fully offline. The only network request is the update check,
+made only when the user asks for it (§10). They collect no telemetry, and document content is
+never sent or logged. See [PRIVACY.md](PRIVACY.md).
 
 ## 2. JSON parsing and serialization policy (Task 1068)
 
@@ -437,31 +438,67 @@ Exit 101 would indicate a panic, i.e. a bug; none is known.
 
 ## 10. Update checking (Task 1063)
 
-**Status: not part of v0.2.0; deferred to v0.3.0 (decision D18, 2026-12-02).** v0.2.0 has no
-update checking: no network client, no settings file and no update controls. Neither
-application ever contacts the network, and an architecture test enforces this, because no
-workspace crate may depend on an HTTP or TLS crate. The repository keeps tested groundwork for
-v0.3.0: the version, channel and release-list rules (`domain::update`) and a `ReleaseSource`
-port with `UpdateChecker` (`application::update`). Nothing in either application calls them.
+**Status: in v0.2.0 as a user-initiated check with manual installation (decision D20,
+2026-12-03, superseding D18; [ADR 0012](architecture/decisions/0012-update-checking.md)).**
+Automatic installation is not part of v0.2.0 (Task 1117, v0.3.0).
 
-The following requirements apply when it is implemented in v0.3.0. Items marked ✓ are already
-covered by the groundwork's tests:
-
-- **Opt-in:** off by default; the user can turn it off at any time. No account is needed.
-- **Source:** only the project's official GitHub releases,
-  `https://api.github.com/repos/ZuhaibSohail163/jsonfmt/releases?per_page=20` (✓ constant).
-- **Privacy:** an HTTPS GET with no body. No document content, file names or identifiers are
-  sent (✓ the port receives only the time limit).
-- **Non-blocking:** runs on a background thread after startup, with a 10-second limit
-  (✓ `UPDATE_CHECK_TIMEOUT`). Timeouts, network errors and unreadable responses never crash
-  the application; they are reported quietly (✓ `UpdateCheckError`).
-- **Versions:** Semantic Versioning 2.0.0 precedence, including pre-releases
-  (`1.0.0-rc.1 < 1.0.0`) (✓). A leading `v` in tags is accepted, and build metadata is ignored.
-- **Channels:** *Stable* (default) considers only final releases. A release the source marks as
-  pre-release, or whose version has a pre-release suffix, is ignored. *Pre-release* considers
-  both. A pre-release user is offered the final release once it exists (✓).
-- **Robustness:** drafts, tags that are not SemVer, release pages outside
-  `https://github.com/ZuhaibSohail163/jsonfmt/releases/`, and responses over 1 MiB are ignored
-  or rejected (✓). Before the first public release, the result is "no releases" (✓).
-- **Result:** a non-blocking notice with the new version and its release page. Nothing is ever
-  downloaded, installed or executed automatically.
+- **Only on request.** The check runs when the user runs `jsonfmt update` (CLI) or chooses
+  *Help → Check for updates…* (GUI). Nothing is checked at startup or in the background, so
+  there is nothing to switch off and no setting is stored. Every other command and view makes
+  no network connection (enforced by `tests/architecture.rs` and a CLI test).
+- **Source.** One HTTPS `GET` to the GitHub REST API "list releases" endpoint of the official
+  repository: `https://api.github.com/repos/ZuhaibSohail163/jsonfmt/releases?per_page=10`
+  (owner and name from the Git remote). Headers: `Accept: application/vnd.github+json`,
+  `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: jsonfmt/<version>`. No body, cookies,
+  account, token, document content, file names or other identifiers. Proxy settings come from
+  `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`. Certificates are checked against the Mozilla root
+  store built into the program.
+- **Transport limits.** HTTPS only, including redirects (at most 3). 10-second limit for the
+  whole request. The status must be 200 and the content type JSON, and bodies over 2 MiB are
+  rejected unread.
+- **Errors** never affect anything else in the program. CLI: one line on stderr, exit status
+  3. GUI: a message in the update dialog with *Try again*. Kinds: `offline` (no connection),
+  `timeout`, `rate-limited` (HTTP 429, or 403 with no requests left), `network` (TLS, other
+  HTTP status, redirects), `bad-response` (not a release list). HTTP 404 means the repository
+  is not publicly visible.
+- **Reading the list (untrusted input).** Entries that are not objects, drafts, tags that are
+  not SemVer versions or contain characters other than letters, digits, `.`, `_` and `-`, and
+  release pages outside `https://github.com/ZuhaibSohail163/jsonfmt/releases/` are skipped.
+  Assets are kept only if the name uses that same safe alphabet and the link is exactly
+  `…/releases/download/<tag>/<name>`. A `digest` is used only in the form `sha256:` + 64 hex
+  digits. Release notes lose control characters (no terminal escape sequences), CRLF becomes
+  LF, and notes are cut at 20,000 characters.
+- **Versions and channels.** Semantic Versioning 2.0.0 precedence, including pre-releases
+  (`1.0.0-rc.1 < 1.0.0`). A leading `v` is accepted, and build metadata is ignored.
+  *Stable* (default) offers only releases that are neither marked pre-release nor have a
+  pre-release suffix. *Pre-release* (`--pre`, or the dialog's checkbox, not remembered)
+  offers both. Drafts are never offered (the public API does not list them, and the parser
+  drops them as well).
+- **Installation and platform.** The platform comes from the build (`OS`/`ARCH`). The
+  installation method is detected from the executable's real path and its neighbours:
+  - Windows installer: `uninstall.exe` next to the program;
+  - portable archive: `jsonfmt-gui` next to it;
+  - Debian package: listed by dpkg;
+  - macOS app: inside `.app/Contents/MacOS`;
+  - Homebrew: `Cellar`/`Caskroom`, or the `jsonfmt-gui` cask is installed;
+  - WinGet: `Microsoft\WinGet` paths;
+  - development build: a Cargo output directory, so custom target directories count too.
+    That is a profile directory (`debug`, `release`, …) holding Cargo's lock files or
+    `.fingerprint`, with the program directly in it, in its `deps/`, or in
+    `build/<package>/<hex hash>/out/` (no other ancestors are examined); also any
+    `target/debug/` or `target/release/` path;
+  - otherwise a CLI archive. A desktop program is never classified as a CLI archive.
+- **Result.** The installed and newest versions, release date, release notes, and the matching
+  download: the asset named as in [BUILD.md](../BUILD.md#release-assets) for the installation
+  method and platform, with size and GitHub's SHA-256. Package managers get their command
+  instead (`brew upgrade …`, `winget upgrade …`), and development builds are pointed at a
+  rebuild. A missing asset or a platform without builds sends the user to the release page.
+  The result also lists numbered manual steps: download, compare the SHA-256, optionally
+  `gh attestation verify`, then install the way the copy was installed. Nothing is
+  downloaded, replaced, installed or executed by jsonfmt.
+- **Machine-readable output.** `jsonfmt update --json` prints one JSON object with the fields
+  `current`, `channel`, `status` (`update-available` | `up-to-date` | `no-releases`),
+  `update_available`, `latest` (`version`, `prerelease`, `published`, `url`, `notes`), and
+  `installation` (`method`, `path`, `target`). It also has `download` (`kind`: `asset` with
+  `name`, `url`, `size`, `sha256`, or `missing`, `package-manager` or `release-page`) and
+  `steps`. Field names are a contract.

@@ -6,8 +6,9 @@ Everything automated runs with one command (alias `cargo test-all`):
 cargo test --workspace --locked
 ```
 
-**Current result (2026-12-02, Windows 11 x64, Rust 1.99.1): 313 tests pass, 0 fail, 2 ignored**
-(Phase 3 ended at 206), across 12 test binaries plus doctests. The 2 ignored tests are opt-in
+**Current result (2026-12-03, Windows 11 x64, Rust 1.99.1): 360 tests pass, 0 fail, 2 ignored**
+(Phase 3 ended at 206, Phase 4 at 313; +47 for update checking and the GUI argument fix), across
+14 test binaries plus doctests. The 2 ignored tests are opt-in
 checks that need external tools (Deno; the downloaded JSONPath compliance suite). Both were run
 and passed on 2026-12-02, see below. CI runs the same suite on Ubuntu 24.04, Windows and macOS
 (`.github/workflows/ci.yml`). Results from those runners exist only on GitHub and were not
@@ -17,7 +18,7 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 
 ## Test inventory
 
-### `jsonfmt-core`: 135 unit + 47 integration (2 opt-in) + 6 doctests
+### `jsonfmt-core`: 156 unit + 51 integration (2 opt-in) + 6 doctests
 
 | Level | Where | Count | Covers |
 |---|---|---|---|
@@ -31,7 +32,8 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 | Exact numbers (v0.2.0) | `src/domain/number.rs` | 4 | value equality across spellings (`1` = `1.0` = `1e0`), exact ordering beyond f64, huge exponents |
 | Diff (v0.2.0) | `src/domain/diff.rs` | 7 | identical documents, added/removed/changed/nested, null vs missing, type changes, positional arrays, value shortening, JSON Patch, path escaping |
 | Outline, tokens (v0.2.0) | `src/domain/{outline,syntax}.rs` | 3 + 4 | windowed children, previews, key labels; every token class, escapes, invalid text, char-boundary ranges |
-| Update rules (v0.2.0) | `src/domain/update.rs`, `src/application/update.rs` | 5 + 3 | SemVer 2.0.0 precedence chain, invalid versions, channels, defensive GitHub response parsing, errors; checker with a fake source (available/up to date/none, failures, timeout contract) |
+| Update rules (v0.2.0) | `src/domain/update/{mod,install,report}.rs`, `src/application/update.rs` | 8 + 6 + 2 + 4 | SemVer 2.0.0 precedence chain, invalid versions, channels (stable/pre-release, drafts never offered), defensive GitHub response parsing (foreign URLs, unsafe tags and asset names, digests, dates, **control characters stripped from notes**, size limit), error kinds and messages; platforms, installation-method classification (installer, portable, deb, app, CLI archive, Homebrew, WinGet, development), **a desktop installation never gets the CLI archive**, asset names, missing assets, manual steps; report and `--json` shape; checker with a fake source incl. configured timeout |
+| Update transport (v0.2.0) | `src/infrastructure/update.rs` | 9 | against a **local mock HTTP server**: request carries no cookies, auth or body; 404/403 rate limit/429/500; wrong content type; body over 2 MiB; **timeout**; **refused connection = offline**; non-HTTPS addresses refused; dpkg file lists; layout facts from real files; the test binary is detected as a development build |
 | Use cases with fakes | `src/application/use_cases.rs` | 13 | each use case: success, empty input, parse-error propagation, size limit, converter dispatch, unknown target; fakes record calls |
 | Commands, dispatcher | `src/application/{commands,context}.rs` | 1 + 3 | command contracts; `Send + Sync + Clone`, advertised targets, routing |
 | Composition | `src/composition.rs` | 1 | `AppContext::new/default/with_limits` wiring |
@@ -43,30 +45,33 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 | Properties / fuzzing | `tests/properties.rs` | 13 | format/minify preserve values and are idempotent; `minify(format(x)) == minify(x)`; sort is order-independent; XML always well-formed or a typed error; YAML round-trips; CSV round-trips flat string records exactly; CSV never emits an unescaped formula; arbitrary bytes/strings/mutated documents never panic; **v0.2.0:** a generated schema is meta-valid and accepts its sample; applying the diff's JSON Patch to the left document yields the right one |
 | Type generation (v0.2.0) | `tests/generation.rs` | 4 + 1 opt-in | every fixture and sample: schema valid against the draft 2020-12 meta-schema and accepting its sample (independent `jsonschema` crate); schemas reject other shapes; determinism; TypeScript structure. Opt-in: **`deno check`** type-checks every generated file and assigns each sample to its `Root` type |
 | JSONPath compliance (v0.2.0) | `tests/jsonpath_cts.rs` | 1 opt-in | the official JSONPath Compliance Test Suite: **672 passed, 0 failed, 66 skipped** (`match`/`search`) on 2026-12-02; a probe that reversed result order produced 140 failures, proving the harness checks results |
-| Architecture | `tests/architecture.rs` | 6 | crate rules on the real `cargo metadata` graph (incl. **no HTTP/TLS crate in any member**, v0.2.0), core layer rules, CI runs the gate on the whole workspace; negative tests prove the checkers fail on violations |
+| Architecture | `tests/architecture.rs` | 7 | crate rules on the real `cargo metadata` graph (incl. **only the approved HTTP client `ureq` + rustls, only as a dependency of the core**; every other HTTP/TLS crate banned), core layer rules (no network client in domain/application; `ureq` only in `infrastructure/update.rs`; the release source built only in `composition.rs`), **front ends create the update checker only in their update paths**, CI runs the gate on the whole workspace; negative tests prove the checkers fail on violations |
+| Update assets (v0.2.0) | `tests/update_assets.rs` | 3 | a response in the exact GitHub API shape (`fixtures/update/github-releases.json`: draft, pre-release, stable with all 12 files) is read correctly; every supported platform × installation method finds its file; asset names equal the BUILD.md "Release assets" table and the patterns in `verify-release-assets.sh` |
 | Documentation | `tests/docs.rs` | 2 | every relative Markdown link and `#anchor` in the repository resolves |
 | Doctests | `lib.rs`, `composition.rs`, `domain/mod.rs`, `domain/query/mod.rs`, `domain/syntax.rs` | 6 | public API examples compile and run |
 
-### `jsonfmt-cli`: 12 unit + 33 integration
+### `jsonfmt-cli`: 15 unit + 40 integration
 
 | Level | Where | Count | Covers |
 |---|---|---|---|
-| Unit | `src/{args,run,io,failure}.rs` | 3 + 4 + 4 + 1 | clap consistency, help lists every core format, exit-code table; stdout/stderr separation, terminal-stdin guard; input sources, broken pipe, stdout failure, destination checks; failure → stderr line + exit code |
+| Unit | `src/{args,run,io,failure,update}.rs` | 3 + 4 + 4 + 1 + 3 | clap consistency, help lists every core format, exit-code table; stdout/stderr separation, terminal-stdin guard; input sources, broken pipe, stdout failure, destination checks; failure → stderr line + exit code |
 | Black box | `tests/cli.rs` | 32 | runs the **compiled `jsonfmt`** with `DISPLAY`/`WAYLAND_DISPLAY` removed: help/version, every usage error (exit 2), stdin/file/`-`, options, CRLF, primitives, validate (single, batch, quiet), every invalid fixture (exit 1), BOM/UTF-16/invalid UTF-8, exit codes 1–5, 64 MiB+1 stdin, `-o` create/refuse/`--force`, failed run leaves file intact, input = output conflict, unwritable destination, golden conversions, CSV policies, Phase 1 regression; **v0.2.0:** TypeScript/JSON Schema targets and aliases, `query` (matches, `--paths`, no match, options, files, overwrite protection, invalid queries exit 2 without reading input), `diff` (exit 0/6 with the report on stdout and an empty stderr, text, JSON Patch, stdin, errors naming the file, overwrite and input protection), jq syntax rejected (exit 2) |
+| Update command (v0.2.0) | `tests/update.rs` | 7 | the compiled `jsonfmt` against a **local mock of the GitHub API** (debug-only `JSONFMT_UPDATE_URL`; skipped under `--release`): newer version, notes and steps without installing anything, up to date, drafts and pre-releases not offered on stable, `--pre`, `--json` fields, offline/timeout/HTML/non-list/503/403 → exit 3 with stdout empty, **`format`, `minify`, `validate`, `convert`, `query`, `diff`, `--help`, `--version` make no connection**, usage errors exit 2 |
 | CLI ↔ core parity | `tests/parity.rs` | 1 (528 cases) | every valid/invalid fixture (24) × 22 option sets (incl. the new targets and three queries): stdout = core output + newline; failures give the same exit code and message |
 
-### `jsonfmt-gui`: 82 unit (binary crate)
+### `jsonfmt-gui`: 94 unit (binary crate)
 
 | Level | Where | Count | Covers |
 |---|---|---|---|
 | State machine | `src/app/tests.rs` | 57 | every `Message`; emitted `Effect`s; stale-result protection (edit during run, superseded job, cancel); unsaved-work confirmations; overwrite confirmation; large-file preview; clipboard and toolbar paste (replace, idempotent, confirmation); shortcuts; themes; Phase 1 regression through every input path; **v0.2.0:** query (trimming, options, invalid/empty, no match, stale), tree view (build off-thread, toggle, show more, collapse, pane switch, stale rebuild, never modifies the input), compare (file and clipboard, errors name the document, stale result discarded), output highlighting language |
+| Update dialog (v0.2.0) | `src/app/tests.rs` (`updates`) | 8 | no check at start-up; About opens without checking; check runs as an effect (off-thread), one at a time; channel opt-in per dialog and not remembered; offline/timeout/bad response/rate limit/crash shown (a crash is not called a network error); **closing or Esc abandons a running check, stale results ignored**; links open only for release addresses; the dialog is modal |
 | State values | `src/app/state.rs` | 3 | every confirmation prompt, theme labels, activity labels |
 | GUI ↔ core parity | `src/worker.rs` | 3 | the worker produces exactly the golden outputs (incl. TypeScript/JSON Schema) for **every** valid fixture; same error categories as the CLI |
-| View | `src/view.rs` | 4 | widget tree builds in every UI state, incl. query results, comparison, tree view in both themes and scrolled (only the viewport's rows are built); labels; Ctrl+V is a single editor paste |
+| View | `src/view.rs` | 5 | widget tree builds in every UI state, incl. query results, comparison, tree view in both themes and scrolled (only the viewport's rows are built); labels; Ctrl+V is a single editor paste |
 | Tree state (v0.2.0) | `src/tree.rs` | 7 | expand/collapse, remembered nested expansion, chunks of 500 with show-more, scalar roots, viewport window, label/preview bounds, **1,000,000-element document stays bounded** |
 | Highlighting (v0.2.0) | `src/highlight.rs` | 5 | **WCAG AA contrast ≥ 4.5:1 for every color on the light and dark editor backgrounds**, distinct colors, JSON/diff/plain classification, bold invalid text, changed-line tracking |
-| Task errors (v0.2.0, Task 1100) | `src/effects.rs` | 2 | a crashed worker is `TaskError::Crashed`, not an I/O error; engine errors keep their category; a real panicking worker thread is reported as a crash |
-| Launch, shortcuts | `src/{launch,shortcuts}.rs` | 2 + 4 | `jsonfmt-gui [FILE]` arguments, refusal of CLI subcommands; shortcut table with the platform command key |
+| Task errors (v0.2.0, Task 1100), browser links | `src/effects.rs` | 2 + 1 | a crashed worker is `TaskError::Crashed`, not an I/O error; engine errors keep their category; a real panicking worker thread is reported as a crash |
+| Launch, shortcuts | `src/{launch,shortcuts}.rs` | 4 + 4 | `jsonfmt-gui [FILE]` arguments, refusal of **every** CLI subcommand (incl. `query`, `diff`, `update`; regression) with the list checked against the CLI's `CommandArgs`; shortcut table with the platform command key |
 
 The **cross-interface parity** argument (task 1089) works by transitivity. The CLI binary is
 compared with the core for every fixture and option set, the GUI worker is compared with the
@@ -131,7 +136,10 @@ workspace binaries). There is **no coverage threshold** yet. CI uploads an lcov 
 | Headless Linux | CI job `headless`: no GUI libraries installed, `cargo tree` boundary, `ldd`, smoke without `DISPLAY` | defined; runs on GitHub |
 | MSRV | CI job `msrv` (1.92) | defined; runs on GitHub |
 | Coverage | CI job `coverage` (lcov artifact) | defined; runs on GitHub |
-| Installer smoke | `release.yml`: Windows `scripts/smoke-installer-windows.ps1`, Linux `.deb` + Xvfb GUI launch, macOS `.app` | defined; runs on tag/dry run |
+| Release scripts | CI job `release scripts`: ShellCheck (errors), `check-version.sh`, `release-notes.sh`, Linux CLI archive → `checksums.sh` → `verify-release-assets.sh --run` | defined; runs on GitHub. The scripts were run locally in Git Bash (below) |
+| Release assets (Windows x64) | the `release.yml` steps run by hand: `package-cli.sh`, `package-portable.sh`, cargo-packager NSIS, `checksums.sh`, `verify-release-assets.sh --run --gui` | **passed locally 2026-12-03**: 22 checks, 2 SKIP (installer contents need 7z; checksums before generation), then checksums OK (also via PowerShell `Get-FileHash`). Negative runs: extra file, tampered asset and wrong-architecture binary are all reported as FAIL |
+| Release assets (Linux, macOS) | `release.yml` `build` + `assemble` | defined; **never run**: needs a manual `Release` run |
+| Installer smoke | `release.yml`: Windows `scripts/smoke-installer-windows.ps1`, Linux `.deb` + Xvfb GUI launch; macOS `.dmg` mounted and run by the verifier | defined; runs in the manual `Release` workflow (not yet run). Not run locally: it changes the user PATH |
 | WinGet manifests | `winget validate` | rendered manifests validated locally (winget 1.30) |
 | Homebrew | `packaging.yml`: local-tap install, `brew test`, cask install/uninstall | defined; needs a published release |
 
@@ -162,12 +170,13 @@ v0.2.0 additions:
 13. Copy a modified version of the input, then *Compare with clipboard* → colored `+`/`-`/`~` lines and a summary. *Compare with file…* with an invalid file → the error names the file.
 14. *Tree view* → expand and collapse nodes; open a large array file (e.g. 1,000,000 elements) → *Show 500 more*; scrolling stays smooth; edit the input → "out of date".
 15. Highlighting is readable in the System, Light and Dark themes; selection, cursor movement, copy and paste in the input behave normally.
+16. *Help → Check for updates…* (with network): the dialog shows the installed version and, within 10 s, the result. While checking, the window stays responsive and *Cancel* closes the dialog. With the network off: a "could not connect" message and *Try again*. When an update exists: notes, the file for this installation type, *Download* opens the browser, *Copy link* works. *Help → About* does not contact the network. `jsonfmt-gui update` refuses with a pointer to the CLI and the Help menu.
 
 | OS | Result |
 |---|---|
 | Windows 11 x64 | Steps 1–2 verified by screenshot on 2026-11-21 (dark system theme). In Phase 3, `cargo run-gui -- <file>` opened the window with the file loaded (title checked). On 2026-12-02 the v0.2.0 window was launched with `people.json` and with an invalid fixture and captured (window only): the tools row, the Text/Tree switch and JSON highlighting in the dark system theme render correctly. A window-targeted interaction attempt (messages posted only to the test window, no global input) confirmed one click: Format produced highlighted output. Further clicks and all typed text did not take effect (iced ignores keyboard input in a window without real focus). **Steps 3–15 are therefore not verified by hand**; they are covered by automated state and view tests. The light theme was not viewed. |
 | macOS | not yet run |
-| Linux | not yet run (CI launches the GUI under Xvfb in `release.yml`) |
+| Linux | not yet run (the `Release` workflow launches the GUI under Xvfb; not yet run) |
 
 ## Documentation examples
 
@@ -187,8 +196,11 @@ repository's relative links and anchors valid.
 - Layer rules inside the core are checked by source scanning (no module-level metadata exists in Rust).
 - The TypeScript compile check and the JSONPath compliance suite are opt-in (they need Deno and
   a downloaded file), so CI does not run them.
-- Update checking (Task 1063) is deferred to v0.3.0. Only its groundwork (rules and port) is
-  unit-tested; there is no end-to-end test against GitHub (SPEC.md §10).
+- Update checking (Task 1063) is tested against local mock servers and a realistic fixture.
+  The real GitHub API was contacted on 2026-12-03 (debug and release CLI): TLS and HTTP
+  worked, but the answer was **HTTP 404 because the repository is private**. A successful
+  check against a published release has not been observed. The GUI update dialog is covered
+  by state and view tests only; it has not been operated by hand.
 - The installer upgrade test reinstalls the same version. A true N-1 → N upgrade can only run
   after a first public release.
 - `packaging.yml` assumes `winget` is present on the `windows-latest` runner image. If it is

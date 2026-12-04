@@ -7,7 +7,12 @@ use std::path::PathBuf;
 
 use crate::shortcuts;
 
-const CLI_SUBCOMMANDS: [&str; 4] = ["format", "minify", "validate", "convert"];
+/// Every `jsonfmt` subcommand. The GUI refuses them all with the same
+/// message instead of treating the name as a file to open (unless a file of
+/// that name really exists). Kept in sync with the CLI by a test.
+const CLI_SUBCOMMANDS: [&str; 7] = [
+    "format", "minify", "validate", "convert", "query", "diff", "update",
+];
 
 /// What `main` should do with the process arguments.
 #[derive(Debug, PartialEq, Eq)]
@@ -44,14 +49,14 @@ pub(crate) fn parse_args(args: impl IntoIterator<Item = OsString>) -> Launch {
         [first, ..]
             if CLI_SUBCOMMANDS.iter().any(|c| first == *c) && !PathBuf::from(first).exists() =>
         {
-            Launch::PrintAndExit {
-                text: format!(
-                    "jsonfmt-gui is the desktop app and does not run '{}'. Use the headless CLI instead:\n  jsonfmt {} ...",
-                    first.to_string_lossy(),
-                    first.to_string_lossy()
-                ),
-                code: 2,
+            let name = first.to_string_lossy();
+            let mut text = format!(
+                "jsonfmt-gui is the desktop app and does not run '{name}'. Use the headless CLI instead:\n  jsonfmt {name} ..."
+            );
+            if name == "update" {
+                text.push_str("\nIn the desktop app, use Help → Check for updates…");
             }
+            Launch::PrintAndExit { text, code: 2 }
         }
         [file] if !file.to_string_lossy().starts_with('-') || PathBuf::from(file).exists() => {
             Launch::Window {
@@ -106,5 +111,65 @@ mod tests {
             Launch::PrintAndExit { code: 2, text } => assert!(text.contains("jsonfmt format")),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Regression: `query`, `diff` (v0.2.0) were missing from the list, so
+    /// `jsonfmt-gui diff` opened a window trying to load a file named "diff",
+    /// and `jsonfmt-gui query $ x.json` got only a generic usage error.
+    #[test]
+    fn every_cli_subcommand_is_refused_the_same_way() {
+        for cmd in CLI_SUBCOMMANDS {
+            for extra in [&[][..], &["x.json"][..], &["$.a", "x.json"][..]] {
+                let mut list = vec![cmd];
+                list.extend_from_slice(extra);
+                match args(&list) {
+                    Launch::PrintAndExit { code: 2, text } => {
+                        assert!(
+                            text.starts_with(&format!(
+                                "jsonfmt-gui is the desktop app and does not run '{cmd}'"
+                            )),
+                            "{list:?}: {text}"
+                        );
+                        assert!(text.contains(&format!("jsonfmt {cmd} ...")));
+                    }
+                    other => panic!("{list:?} gave {other:?}"),
+                }
+            }
+        }
+        match args(&["update"]) {
+            Launch::PrintAndExit { text, .. } => assert!(text.contains("Help → Check for updates")),
+            other => panic!("{other:?}"),
+        }
+        // Ordinary file names, even ones that start like a command, still open.
+        for file in ["diff.json", "query-results.json", "formats/a.json"] {
+            assert_eq!(
+                args(&[file]),
+                Launch::Window {
+                    file: Some(file.into())
+                }
+            );
+        }
+    }
+
+    /// The list must match the CLI's subcommands exactly.
+    #[test]
+    fn subcommand_list_matches_the_cli() {
+        let cli = include_str!("../../jsonfmt-cli/src/args.rs");
+        let body = cli
+            .split("pub enum CommandArgs {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}").next())
+            .expect("CommandArgs enum in jsonfmt-cli/src/args.rs");
+        let mut from_cli: Vec<String> = body
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.chars().next().is_some_and(|c| c.is_ascii_uppercase()))
+            .filter_map(|l| l.split('(').next())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        from_cli.sort();
+        let mut ours: Vec<String> = CLI_SUBCOMMANDS.iter().map(|s| s.to_string()).collect();
+        ours.sort();
+        assert_eq!(ours, from_cli);
     }
 }

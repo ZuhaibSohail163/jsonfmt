@@ -72,7 +72,11 @@ it to a minimal example first.
   *More info → Run anyway* only if the SHA-256 matches `SHA256SUMS` from the release.
 - **macOS "cannot be opened because the developer cannot be verified":** builds are not
   notarized yet. Verify the checksum, then right-click the app → *Open*, or run
-  `xattr -d com.apple.quarantine "/Applications/JSON Formatter.app"`.
+  `xattr -dr com.apple.quarantine "/Applications/JSON Formatter.app"`. For the CLI from a
+  browser-downloaded archive: `xattr -d com.apple.quarantine ./jsonfmt`.
+- **Verify a download:** `sha256sum --check --ignore-missing SHA256SUMS` (Linux),
+  `shasum -a 256 --check --ignore-missing SHA256SUMS` (macOS), or on Windows
+  `(Get-FileHash <file> -Algorithm SHA256).Hash.ToLower()` and compare with `SHA256SUMS`.
 - **`jsonfmt` not found after installing on Windows:** open a *new* terminal; already-open
   terminals keep their old PATH. Check with `Get-Command jsonfmt`. The entry is
   `%LOCALAPPDATA%\JSON Formatter` in your *user* PATH.
@@ -81,6 +85,25 @@ it to a minimal example first.
 - **Uninstall:** Windows: *Settings → Apps → JSON Formatter → Uninstall* (also removes the PATH
   entry). Debian/Ubuntu: `sudo apt remove jsonfmt-gui`. macOS: delete the app (and the symlink,
   if you made one).
+
+## Update checks
+
+`jsonfmt update` and *Help → Check for updates…* contact GitHub only when you ask. CLI
+failures exit with status 3; the GUI shows the message in the dialog with *Try again*.
+
+| Message | Cause and fix |
+|---|---|
+| `could not connect to the update server (…)` | No network, DNS failure or a firewall. Check the connection; behind a proxy, set `HTTPS_PROXY` (and `NO_PROXY`). |
+| `the update check timed out` | No answer within 10 seconds (slow or filtered network). Try again later. |
+| `GitHub's request limit for this network was reached` | GitHub allows 60 anonymous API requests per hour per IP address; shared networks can exhaust it. Wait an hour, or check the [releases page](https://github.com/ZuhaibSohail163/jsonfmt/releases) in a browser. |
+| `invalid peer certificate: …` (or `secure connection failed: …`) | The server certificate was rejected (unknown issuer, expired, wrong name). jsonfmt trusts the Mozilla root certificates built into the program, not the system store, so proxies that intercept HTTPS with their own certificate are not supported. Check the releases page in a browser instead. |
+| `the release list was not found (HTTP 404)` | The repository is not publicly visible (private or moved). |
+| `the release list could not be read` | Something other than GitHub's release list answered, such as a captive portal or login page. Sign in to the network and try again. |
+| `No release has been published yet.` | Not an error: there is no release on the chosen channel. Use `--pre` / *Include pre-releases* for release candidates. |
+| "… is not part of this release" / "no release build for this system" | The release lacks the file for your platform or installation type (for example ARM64 Linux, which has no builds). Use the release page. |
+
+jsonfmt never installs updates itself; follow the printed steps. If the installation type looks
+wrong (for example "development build"), the program was started from a Cargo `target/` folder.
 
 ## Reporting a bug
 

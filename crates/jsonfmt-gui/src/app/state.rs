@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use iced::window;
+use jsonfmt_core::domain::update::{ReleaseChannel, UpdateCheckError, UpdateReport};
 use jsonfmt_core::{DomainError, human_bytes};
 
 use crate::highlight::Language;
@@ -214,6 +215,89 @@ impl std::fmt::Display for TaskError {
                 "internal error: the background {task} task stopped unexpectedly. \
                  This is a bug; your input was not changed. Please try again."
             ),
+        }
+    }
+}
+
+/// Entries of the Help menu (Task 1063).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelpItem {
+    CheckForUpdates,
+    About,
+}
+
+impl HelpItem {
+    pub const ALL: [HelpItem; 2] = [Self::CheckForUpdates, Self::About];
+}
+
+impl std::fmt::Display for HelpItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::CheckForUpdates => "Check for updates…",
+            Self::About => "About JSON Formatter",
+        })
+    }
+}
+
+/// Why an update check produced no report. A crashed worker stays a bug
+/// report and is never shown as a network problem (ADR 0010).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateFailure {
+    Check(UpdateCheckError),
+    Crashed,
+}
+
+impl std::fmt::Display for UpdateFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Check(e) => write!(f, "{e}"),
+            Self::Crashed => f.write_str(
+                "internal error: the update check stopped unexpectedly. Please try again.",
+            ),
+        }
+    }
+}
+
+/// Progress of the update check shown in the update dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateCheck {
+    /// Opened from "About"; nothing has been requested.
+    NotChecked,
+    Checking,
+    Done(Arc<UpdateReport>),
+    Failed(UpdateFailure),
+}
+
+/// The About / update dialog. Checks run only when the user asks; closing
+/// the dialog abandons a running check (its result is ignored).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateDialog {
+    /// Offer pre-releases too (this dialog only; not saved).
+    pub include_prereleases: bool,
+    pub check: UpdateCheck,
+    /// Id of the current check; results with another id are stale.
+    pub check_id: u64,
+    /// Feedback for the last link or copy action, and whether it is an error.
+    pub notice: Option<(String, bool)>,
+}
+
+impl Default for UpdateDialog {
+    fn default() -> Self {
+        Self {
+            include_prereleases: false,
+            check: UpdateCheck::NotChecked,
+            check_id: 0,
+            notice: None,
+        }
+    }
+}
+
+impl UpdateDialog {
+    pub fn channel(&self) -> ReleaseChannel {
+        if self.include_prereleases {
+            ReleaseChannel::Prerelease
+        } else {
+            ReleaseChannel::Stable
         }
     }
 }

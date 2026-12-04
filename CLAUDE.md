@@ -25,8 +25,12 @@ Before changing behavior, read the contract it falls under: [docs/SPEC.md](docs/
   `jsonfmt-gui`, and no direct dependency on serde_json or format crates there.
 - The GUI's `App::update` stays pure and returns an `Effect`; I/O and work happen in
   `effects.rs` / `worker::off_thread`, never on the UI thread.
-- No HTTP/TLS crate in any workspace member (enforced): the applications never contact the
-  network. Update checking is deferred to v0.3.0 (D18); its port has no adapter (SPEC.md §10).
+- Network access only for the user-initiated update check (ADR 0012, SPEC.md §10): the one
+  approved HTTP client (`ureq` + rustls) is a dependency of `jsonfmt-core` only and is used
+  only in `infrastructure/update.rs`. The front ends call `jsonfmt_core::update_checker` only
+  from `jsonfmt-cli/src/update.rs` and the GUI's update effect. No background checks, no
+  telemetry, and never send document data. Never download, replace or run update files
+  automatically (Task 1117 needs an approved design). All enforced by `tests/architecture.rs`.
 - GUI background results use `TaskError` (`app/state.rs`): engine errors stay `DomainError`,
   a crashed worker is `TaskError::Crashed` (ADR 0010). Never disguise a bug as a domain error.
 - Add a trait only when something is actually substituted (as the ports are, by fakes). Don't

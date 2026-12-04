@@ -25,10 +25,10 @@ const GUI: &str = "jsonfmt-gui";
 
 /// Crates that would mean a GUI/windowing stack is linked.
 const GUI_CRATE_PREFIXES: [&str; 6] = ["iced", "winit", "wgpu", "rfd", "softbuffer", "tiny-skia"];
-/// HTTP and TLS client crates. No workspace member may depend on one until a
-/// network transport for update checks is added (deferred to v0.3.0: Task 1063,
-/// decision D18, docs/SPEC.md §10);
-/// this keeps "the applications never contact the network" an enforced rule.
+/// HTTP and TLS client crates. Only the approved update-check transport
+/// (ADR 0012) may appear: [`APPROVED_NETWORK_STACK`], as a direct dependency
+/// of jsonfmt-core only. Its use inside the core is limited to
+/// `infrastructure/update.rs` by the source rules below.
 const NETWORK_CRATE_PREFIXES: [&str; 8] = [
     "ureq",
     "reqwest",
@@ -38,6 +38,15 @@ const NETWORK_CRATE_PREFIXES: [&str; 8] = [
     "openssl",
     "curl",
     "isahc",
+];
+/// The update-check HTTP client and its TLS stack (ADR 0012).
+const APPROVED_HTTP_CLIENT: &str = "ureq";
+const APPROVED_NETWORK_STACK: [&str; 5] = [
+    "ureq",
+    "ureq-proto",
+    "rustls",
+    "rustls-pki-types",
+    "rustls-webpki",
 ];
 /// JSON/format libraries the front ends must reach only through the core.
 const FORMAT_CRATES: [&str; 5] = [
@@ -150,11 +159,29 @@ fn crate_rule_violations(g: &Graph) -> Vec<String> {
     }
     for member in &g.members {
         for name in g.closure(member) {
-            if starts_with_any(&name, &NETWORK_CRATE_PREFIXES) {
+            if starts_with_any(&name, &NETWORK_CRATE_PREFIXES)
+                && !APPROVED_NETWORK_STACK.contains(&name.as_str())
+            {
                 v.push(format!(
-                    "{member} depends on network crate `{name}`; network access needs an approved transport (docs/SPEC.md §10)"
+                    "{member} depends on network crate `{name}`; only the approved update transport is allowed (ADR 0012)"
                 ));
             }
+        }
+        if member != CORE {
+            for name in g.direct(member) {
+                if starts_with_any(&name, &NETWORK_CRATE_PREFIXES) {
+                    v.push(format!(
+                        "{member} depends directly on network crate `{name}`; network access belongs in {CORE} infrastructure (ADR 0012)"
+                    ));
+                }
+            }
+        }
+    }
+    for name in g.direct(CORE) {
+        if starts_with_any(&name, &NETWORK_CRATE_PREFIXES) && name != APPROVED_HTTP_CLIENT {
+            v.push(format!(
+                "{CORE} depends directly on `{name}`; the approved HTTP client is `{APPROVED_HTTP_CLIENT}` (ADR 0012)"
+            ));
         }
     }
     for front in [CLI, GUI] {
@@ -206,6 +233,7 @@ fn workspace_satisfies_crate_rules() {
     assert!(violations.is_empty(), "{violations:#?}");
     // Sanity: the graph really was resolved (the GUI links iced).
     assert!(g.closure(GUI).contains("iced"));
+    assert!(g.direct(CORE).contains(APPROVED_HTTP_CLIENT));
 }
 
 /// Builds a small graph for the negative tests.
@@ -228,7 +256,8 @@ fn graph(edges: &[(&str, &[&str])]) -> Graph {
 
 fn healthy() -> Edges {
     vec![
-        (CORE, &["serde_json"]),
+        (CORE, &["serde_json", "ureq"]),
+        ("ureq", &["rustls", "ureq-proto"]),
         (CLI, &[CORE, "clap"]),
         (GUI, &[CORE, "iced"]),
         ("iced", &["winit"]),
@@ -266,8 +295,20 @@ fn crate_checker_detects_violations() {
         ("must not depend on each other", vec![(GUI, &[CORE, CLI])]),
         ("cycle", vec![(CORE, &["x"]), ("x", &[CORE])]),
         (
-            "depends on network crate `rustls`",
+            "jsonfmt-gui depends directly on network crate `ureq`",
             vec![(GUI, &[CORE, "iced", "ureq"]), ("ureq", &["rustls"])],
+        ),
+        (
+            "depends on network crate `reqwest`",
+            vec![(CORE, &["serde_json", "reqwest"])],
+        ),
+        (
+            "depends on network crate `native-tls`",
+            vec![(CORE, &["serde_json", "ureq"]), ("ureq", &["native-tls"])],
+        ),
+        (
+            "the approved HTTP client is `ureq`",
+            vec![(CORE, &["serde_json", "ureq", "rustls"])],
         ),
     ];
     for (expected, extra) in cases {
@@ -301,12 +342,15 @@ fn layer_of(rel: &Path) -> &'static str {
 
 /// (forbidden `crate::` modules, forbidden external paths) per layer.
 fn layer_rules(layer: &str) -> (&'static [&'static str], &'static [&'static str]) {
+    /// No I/O and no network client in the inner layers.
     const NO_IO: &[&str] = &[
         "std::fs",
         "std::net",
         "std::process",
         "std::env",
         "tempfile::",
+        "ureq::",
+        "rustls::",
     ];
     match layer {
         "domain" => (&["application", "infrastructure", "composition"], NO_IO),
@@ -342,6 +386,23 @@ fn layer_violations(files: &[(PathBuf, String)]) -> Vec<String> {
             if code.contains(api) {
                 v.push(format!("{} ({layer}) uses I/O API `{api}`", rel.display()));
             }
+        }
+        // The HTTP client is used in exactly one adapter (ADR 0012), and only
+        // the composition root constructs that adapter.
+        let path = rel.to_string_lossy().replace('\\', "/");
+        if code.contains("ureq::") && path != "infrastructure/update.rs" {
+            v.push(format!(
+                "{} uses the HTTP client; only infrastructure/update.rs may",
+                rel.display()
+            ));
+        }
+        if code.contains("GithubReleaseSource::")
+            && !matches!(path.as_str(), "infrastructure/update.rs" | "composition.rs")
+        {
+            v.push(format!(
+                "{} constructs the release source; only composition.rs may",
+                rel.display()
+            ));
         }
         // `super::super` could climb out of a layer unnoticed; layers use `crate::`.
         if layer != "root" && code.contains("super::super") {
@@ -399,9 +460,22 @@ fn layer_checker_detects_violations() {
         ),
         f("infrastructure/w.rs", "use crate::composition;"),
         f("domain/s.rs", "use super::super::application;"),
+        f("application/n.rs", "let _ = ureq::get(\"https://x\");"),
+        f(
+            "infrastructure/fs.rs",
+            "let a = ureq::Agent::new_with_defaults();",
+        ),
+        f("lib.rs", "let s = GithubReleaseSource::official();"),
     ];
     let v = layer_violations(&bad);
-    assert_eq!(v.len(), bad.len(), "{v:#?}");
+    // Every bad file is reported (a file may break more than one rule).
+    for (path, _) in &bad {
+        let shown = path.display().to_string();
+        assert!(
+            v.iter().any(|m| m.starts_with(&shown)),
+            "{shown} not flagged: {v:#?}"
+        );
+    }
 
     let ok = [
         f(
@@ -418,10 +492,94 @@ fn layer_checker_detects_violations() {
         ),
         f(
             "composition.rs",
-            "use crate::infrastructure::SerdeJsonParser;",
+            "use crate::infrastructure::SerdeJsonParser;\nlet s = GithubReleaseSource::official();",
+        ),
+        f(
+            "infrastructure/update.rs",
+            "let a = ureq::Agent::new_with_defaults();",
         ),
     ];
     assert_eq!(layer_violations(&ok), Vec::<String>::new());
+}
+
+// ---------------------------------------------------------------------------
+// Network access in the front ends (ADR 0012)
+// ---------------------------------------------------------------------------
+
+/// Files of the front ends that may create the update checker, the only
+/// object that contacts the network. Every other command and view stays
+/// offline by construction.
+const UPDATE_PATHS: [&str; 2] = [
+    "crates/jsonfmt-cli/src/update.rs",
+    "crates/jsonfmt-gui/src/effects.rs",
+];
+
+fn network_violations(files: &[(String, String)]) -> Vec<String> {
+    let mut v = Vec::new();
+    for (path, src) in files {
+        let code = code_only(src);
+        if code.contains("update_checker(") && !UPDATE_PATHS.contains(&path.as_str()) {
+            v.push(format!(
+                "{path} creates the update checker; only {UPDATE_PATHS:?} may"
+            ));
+        }
+        if code.contains("GithubReleaseSource") || code.contains("ureq") {
+            v.push(format!(
+                "{path} uses the network adapter or HTTP client directly"
+            ));
+        }
+    }
+    v
+}
+
+fn front_end_sources() -> Vec<(String, String)> {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push((rel, std::fs::read_to_string(&path).unwrap()));
+            }
+        }
+    }
+    let root = workspace_root();
+    let mut out = Vec::new();
+    for dir in ["crates/jsonfmt-cli/src", "crates/jsonfmt-gui/src"] {
+        walk(&root.join(dir), &root, &mut out);
+    }
+    out
+}
+
+#[test]
+fn front_ends_reach_the_network_only_through_their_update_paths() {
+    let files = front_end_sources();
+    for path in UPDATE_PATHS {
+        let src = &files.iter().find(|(p, _)| p == path).expect(path).1;
+        assert!(
+            code_only(src).contains("update_checker("),
+            "{path} lost its update path"
+        );
+    }
+    let v = network_violations(&files);
+    assert!(v.is_empty(), "{v:#?}");
+
+    let bad = [
+        (
+            "crates/jsonfmt-cli/src/run.rs".to_string(),
+            "let c = jsonfmt_core::update_checker(ch);".to_string(),
+        ),
+        (
+            "crates/jsonfmt-gui/src/view.rs".to_string(),
+            "let a = ureq::agent();".to_string(),
+        ),
+    ];
+    assert_eq!(network_violations(&bad).len(), 2);
 }
 
 // ---------------------------------------------------------------------------

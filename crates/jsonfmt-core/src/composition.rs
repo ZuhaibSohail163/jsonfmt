@@ -3,7 +3,10 @@
 //! and `AppContext` depend on ports, never on adapters.
 
 use crate::application::AppContext;
+use crate::application::update::{UpdateChecker, running_version};
 use crate::domain::Limits;
+use crate::domain::update::ReleaseChannel;
+use crate::infrastructure::update::GithubReleaseSource;
 use crate::infrastructure::{
     CsvConverter, JsonSchemaGenerator, JsonWriter, SerdeJsonParser, TypeScriptGenerator,
     XmlConverter, YamlConverter,
@@ -45,6 +48,36 @@ impl Default for AppContext {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The production update checker (ADR 0012): the official GitHub release
+/// source and the running version. This is the only constructor of the
+/// network adapter; the front ends call it only when the user asks for an
+/// update check (enforced by `tests/architecture.rs`). Creating the checker
+/// does not touch the network; [`UpdateChecker::check`] and
+/// [`UpdateChecker::report`] do.
+///
+/// Debug builds (tests) also read `JSONFMT_UPDATE_URL`, which may point at
+/// a plain-HTTP server on 127.0.0.1 or localhost, and
+/// `JSONFMT_UPDATE_TIMEOUT_MS`. Release builds ignore both.
+pub fn update_checker(channel: ReleaseChannel) -> UpdateChecker {
+    let checker = |source: GithubReleaseSource| {
+        UpdateChecker::new(Box::new(source), running_version(), channel)
+    };
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(url) = std::env::var("JSONFMT_UPDATE_URL") {
+            let mut c = checker(GithubReleaseSource::with_endpoint(&url, true));
+            if let Some(ms) = std::env::var("JSONFMT_UPDATE_TIMEOUT_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+            {
+                c = c.with_timeout(std::time::Duration::from_millis(ms));
+            }
+            return c;
+        }
+    }
+    checker(GithubReleaseSource::official())
 }
 
 #[cfg(test)]
