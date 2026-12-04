@@ -113,6 +113,8 @@ jobs:
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
           shellcheck --severity=error scripts/*.sh
+      - name: Release tag and draft checks (mocked GitHub API, no network)
+        run: bash scripts/test-release-tag.sh
       - name: Version consistency (Cargo.toml, Cargo.lock, CHANGELOG)
         run: |
           version="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' Cargo.toml)"

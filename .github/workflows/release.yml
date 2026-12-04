@@ -70,11 +70,9 @@ jobs:
           if [[ "$PRERELEASE" == "false" && "$GITHUB_REF" != "refs/heads/main" ]]; then
             echo "::error::final release $TAG must be run on main (this run: $GITHUB_REF)"; exit 1
           fi
-          # An existing tag must point at the commit being built.
-          remote="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null || true)"
-          if [[ -n "$remote" && "$remote" != "$GITHUB_SHA" ]]; then
-            echo "::error::tag $TAG already exists at $remote, not at $GITHUB_SHA"; exit 1
-          fi
+          # An existing tag must point at the commit being built. Only a confirmed 404 counts
+          # as "no tag"; API, auth, rate-limit and network errors fail (scripts/release-tag.sh).
+          bash scripts/release-tag.sh check "$GITHUB_REPOSITORY" "$TAG" "$GITHUB_SHA" --allow-missing
           echo "Building $TAG from $GITHUB_REF @ $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
         with:
@@ -264,6 +262,9 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
       PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git token on disk for later steps
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets
@@ -276,15 +277,17 @@ jobs:
         run: cd dist && sha256sum --check --strict SHA256SUMS
       - name: Create the draft (refuses to touch an existing release)
         run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::a release $TAG already exists; delete the old draft first if it should be replaced"; exit 1
-          fi
+          # Fails if a release exists or the check itself fails (not only on "release not found").
+          bash scripts/release-tag.sh release-absent "$GITHUB_REPOSITORY" "$TAG"
+          # GitHub ignores --target when the tag already exists: re-check it right before creating.
+          bash scripts/release-tag.sh check "$GITHUB_REPOSITORY" "$TAG" "$GITHUB_SHA" --allow-missing
           flags=(--draft --target "$GITHUB_SHA" --title "JSON Formatter $TAG" --notes-file release-inputs/release-notes.md)
           [[ "$PRERELEASE" == "true" ]] && flags+=(--prerelease)
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" dist/*
       - name: Confirm it is a draft with every asset
         run: |
-          info="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url)"
+          info="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url,targetCommitish)"
           [[ "$(jq -r .isDraft <<<"$info")" == "true" ]] || { echo "::error::release is not a draft"; exit 1; }
+          [[ "$(jq -r .targetCommitish <<<"$info")" == "$GITHUB_SHA" ]] || { echo "::error::draft target is not $GITHUB_SHA"; exit 1; }
           [[ "$(jq '.assets | length' <<<"$info")" -eq "$(ls dist | wc -l)" ]] || { echo "::error::asset count differs"; exit 1; }
           echo "Draft release (not published): $(jq -r .url <<<"$info")" >> "$GITHUB_STEP_SUMMARY"
