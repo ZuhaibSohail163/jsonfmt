@@ -88,7 +88,7 @@ pub enum InstallMethod {
     HomebrewCask,
     /// WinGet package.
     WinGet,
-    /// A build from source (a Cargo `target/` directory).
+    /// A build from source, run from a Cargo output directory.
     Development,
     /// Could not be determined.
     Unknown,
@@ -145,6 +145,8 @@ pub struct InstallFacts {
     pub dpkg_owned: bool,
     /// A Homebrew cask `jsonfmt-gui` is installed.
     pub brew_cask: bool,
+    /// The executable is in a Cargo output directory (any target directory).
+    pub cargo_build_dir: bool,
 }
 
 /// The running installation: how it was installed and where.
@@ -165,7 +167,10 @@ pub fn classify_installation(os: Os, facts: &InstallFacts) -> InstallMethod {
     if lower.is_empty() {
         return InstallMethod::Unknown;
     }
-    if lower.contains("/target/debug/") || lower.contains("/target/release/") {
+    if facts.cargo_build_dir
+        || lower.contains("/target/debug/")
+        || lower.contains("/target/release/")
+    {
         return InstallMethod::Development;
     }
     if lower.contains("/caskroom/") || (os == Os::MacOs && facts.brew_cask && has_gui) {
@@ -522,6 +527,31 @@ mod tests {
                     ..facts("/opt/somewhere/jsonfmt-gui")
                 },
                 LinuxPortable,
+            ),
+            // Custom target directories (cargo-llvm-cov, CARGO_TARGET_DIR,
+            // --target <triple>): recognized by Cargo's markers, not the path.
+            (
+                Os::Linux,
+                InstallFacts {
+                    cargo_build_dir: true,
+                    ..facts("/home/a/build/llvm-cov-target/debug/jsonfmt")
+                },
+                Development,
+            ),
+            (
+                Os::Windows,
+                InstallFacts {
+                    cargo_build_dir: true,
+                    has_gui_sibling: true,
+                    has_uninstaller: true,
+                    ..facts(r"D:\cargo-out\x86_64-pc-windows-msvc\release\jsonfmt.exe")
+                },
+                Development,
+            ),
+            (
+                Os::Linux,
+                facts("/home/a/build/llvm-cov-target/debug/jsonfmt"),
+                CliArchive,
             ),
             (Os::Linux, facts(""), Unknown),
         ];

@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+homepage.workspace = true
 publish = false
 
 # The core must never depend on iced, clap or any other UI/CLI crate (Task 1002/1013).

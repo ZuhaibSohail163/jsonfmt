@@ -38,7 +38,9 @@ impl GithubReleaseSource {
 
     /// Another endpoint. Plain `http://` is accepted only for a loopback
     /// test server, and only when `allow_loopback_http` is set (debug builds
-    /// and tests; see `composition::update_checker`).
+    /// and tests; see `composition::update_checker`). Compiled out of release
+    /// builds, which only ever use [`Self::official`].
+    #[cfg(any(test, debug_assertions))]
     pub(crate) fn with_endpoint(url: &str, allow_loopback_http: bool) -> Self {
         Self {
             url: url.to_string(),
@@ -183,6 +185,7 @@ fn facts_for(exe: &Path, os: Option<Os>) -> InstallFacts {
         is_gui: stem.as_deref() == Some("jsonfmt-gui"),
         has_gui_sibling: dir.join(format!("jsonfmt-gui{suffix}")).is_file(),
         has_uninstaller: os == Some(Os::Windows) && dir.join("uninstall.exe").is_file(),
+        cargo_build_dir: is_cargo_output_dir(dir),
         dpkg_owned: os == Some(Os::Linux)
             && dpkg_lists_contain(Path::new("/var/lib/dpkg/info"), &shown),
         brew_cask: os == Some(Os::MacOs)
@@ -194,6 +197,22 @@ fn facts_for(exe: &Path, os: Option<Os>) -> InstallFacts {
             .any(|p| Path::new(p).is_dir()),
         exe: shown,
     }
+}
+
+/// True if `dir` is a Cargo output directory (a profile directory such as
+/// `debug` or `release`, or its `deps` subdirectory, where test binaries
+/// live), wherever the target directory is (`CARGO_TARGET_DIR`,
+/// `--target-dir`, `--target <triple>`, cargo-llvm-cov). Cargo keeps its lock
+/// files and fingerprints there; release packages never contain them.
+fn is_cargo_output_dir(dir: &Path) -> bool {
+    let marked = |d: &Path| {
+        [".cargo-lock", ".cargo-artifact-lock"]
+            .iter()
+            .any(|f| d.join(f).is_file())
+            || d.join(".fingerprint").is_dir()
+    };
+    marked(dir)
+        || (dir.file_name().is_some_and(|n| n == "deps") && dir.parent().is_some_and(marked))
 }
 
 /// True if a dpkg file list (`<package>.list` in `info_dir`) of a package
@@ -412,6 +431,38 @@ mod tests {
             f.is_gui && !f.has_uninstaller,
             "uninstall.exe only counts on Windows"
         );
+    }
+
+    #[test]
+    fn cargo_output_dirs_are_recognized_anywhere() {
+        // Regression: cargo-llvm-cov builds into target/llvm-cov-target/debug,
+        // which the old path-only rule classified as a CLI archive.
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("llvm-cov-target").join("debug");
+        let deps = profile.join("deps");
+        std::fs::create_dir_all(&deps).unwrap();
+        let exe = profile.join(format!("jsonfmt{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&exe, "").unwrap();
+        assert!(!is_cargo_output_dir(&profile), "no Cargo markers yet");
+        assert!(!is_cargo_output_dir(&deps));
+        assert_eq!(
+            classify_installation(Os::Linux, &facts_for(&exe, Some(Os::Linux))),
+            InstallMethod::CliArchive,
+            "a plain directory is still an extracted archive"
+        );
+
+        std::fs::write(profile.join(".cargo-lock"), "").unwrap();
+        assert!(is_cargo_output_dir(&profile));
+        assert!(is_cargo_output_dir(&deps), "test binaries live in deps/");
+        for os in [Os::Windows, Os::Linux, Os::MacOs] {
+            let f = facts_for(&exe, Some(os));
+            assert!(f.cargo_build_dir);
+            assert_eq!(classify_installation(os, &f), InstallMethod::Development);
+        }
+
+        let other = tempfile::tempdir().unwrap();
+        std::fs::create_dir(other.path().join(".fingerprint")).unwrap();
+        assert!(is_cargo_output_dir(other.path()), "fingerprints alone");
     }
 
     #[test]

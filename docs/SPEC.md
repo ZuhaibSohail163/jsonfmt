@@ -482,7 +482,9 @@ Automatic installation is not part of v0.2.0 (Task 1117, v0.3.0).
   - macOS app: inside `.app/Contents/MacOS`;
   - Homebrew: `Cellar`/`Caskroom`, or the `jsonfmt-gui` cask is installed;
   - WinGet: `Microsoft\WinGet` paths;
-  - development build: a Cargo `target/` directory;
+  - development build: a Cargo output directory, recognized by Cargo's lock files or
+    `.fingerprint` directory next to the program (or one level up, from `deps/`), so custom
+    target directories count too; also any `target/debug/` or `target/release/` path;
   - otherwise a CLI archive. A desktop program is never classified as a CLI archive.
 - **Result.** The installed and newest versions, release date, release notes, and the matching
   download: the asset named as in [BUILD.md](../BUILD.md#release-assets) for the installation
