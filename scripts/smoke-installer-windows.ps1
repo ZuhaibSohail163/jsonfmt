@@ -13,18 +13,12 @@ function Fail($msg) { [Console]::Error.WriteLine("INSTALLER SMOKE FAIL: $msg"); 
 
 $installDir = Join-Path $env:LOCALAPPDATA "JSON Formatter"
 $scripts = $PSScriptRoot
+. (Join-Path $scripts "installer-smoke-lib.ps1") # Invoke-InNewShell
 
 function Get-UserPathEntries {
     $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment")
     $raw = [string]$k.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     @($raw -split ";" | Where-Object { $_ })
-}
-
-function Invoke-InNewShell([string]$command) {
-    # A new terminal gets PATH from the registry, not from this process.
-    $wrapped = "`$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); $command"
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $wrapped
-    return $LASTEXITCODE
 }
 
 function Install-Once {
@@ -41,7 +35,7 @@ $entries = Get-UserPathEntries | Where-Object { $_.TrimEnd('\') -eq $installDir 
 if ($entries.Count -ne 1) { Fail "expected exactly one PATH entry for $installDir, found $($entries.Count)" }
 
 "== CLI from a new terminal"
-$code = Invoke-InNewShell "& '$scripts\smoke-cli.ps1'"
+$code = Invoke-InNewShell -FreshPath "& '$scripts\smoke-cli.ps1'"
 if ($code -ne 0) { Fail "CLI smoke test via PATH failed ($code)" }
 
 "== GUI launch"
@@ -54,7 +48,7 @@ Stop-Process -Id $gui.Id -Force
 Install-Once
 $entries = Get-UserPathEntries | Where-Object { $_.TrimEnd('\') -eq $installDir }
 if ($entries.Count -ne 1) { Fail "PATH entry duplicated after reinstall ($($entries.Count))" }
-$code = Invoke-InNewShell "jsonfmt --version"
+$code = Invoke-InNewShell -FreshPath "jsonfmt --version"
 if ($code -ne 0) { Fail "jsonfmt missing after reinstall" }
 
 "== uninstall"
@@ -63,7 +57,8 @@ $un = Start-Process -FilePath (Join-Path $installDir "uninstall.exe") -ArgumentL
 for ($i = 0; $i -lt 30 -and (Test-Path (Join-Path $installDir "jsonfmt.exe")); $i++) { Start-Sleep -Seconds 1 }
 if (Test-Path (Join-Path $installDir "jsonfmt.exe")) { Fail "jsonfmt.exe still present after uninstall" }
 if (Get-UserPathEntries | Where-Object { $_.TrimEnd('\') -eq $installDir }) { Fail "PATH entry not removed" }
-$code = Invoke-InNewShell "if (Get-Command jsonfmt -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }"
+$code = Invoke-InNewShell -FreshPath "if (Get-Command jsonfmt -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }"
 if ($code -ne 0) { Fail "jsonfmt still resolvable after uninstall" }
 
 "Installer smoke test passed."
+exit 0
