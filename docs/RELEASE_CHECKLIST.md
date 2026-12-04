@@ -242,7 +242,7 @@ included (Task 1117). Status on 2026-12-04, in addition to Gates 0–4 (☑ only
       draft is created; downloads and `jsonfmt update` also need anonymous access.
 - [ ] Repository settings applied ([Repository settings](#repository-settings-once-repository-admin)),
       in particular the `release` environment.
-- [ ] Gate 4 waiver approved (below), or signing set up.
+- [x] Gate 4 waiver approved (below), or signing set up.
 - [ ] `Release` workflow run for `0.2.0-rc.1` observed for all four targets (never run yet). The
       Linux x86_64 and macOS packages, the installer tests and the attestations exist only
       after that run.
@@ -267,8 +267,9 @@ Known limitations accepted for v0.2.0 (listed in the release notes):
 
 ## Gate 4 waiver proposal for v0.2.0 (unsigned release)
 
-**Status: PROPOSED – not approved.** It takes effect only when the maintainer records approval
-here (name, date). Until then Gate 4's signing item stays open.
+**Status: APPROVED (2026-12-05, release owner).** Gate 4's signing requirement is waived for
+v0.2.0 only. SHA-256 verification and build provenance attestations must remain in place; the
+waiver covers no other gate.
 
 | Field | Content |
 |---|---|
@@ -282,4 +283,4 @@ here (name, date). Until then Gate 4's signing item stays open.
 | Residual risks | Users may skip verification and click through the warnings, which also trains them to ignore such warnings; a tampered download would not be stopped by the operating system; some organizations block unsigned software; the update check's instructions point to the same unsigned assets. |
 | Mitigations | Verification steps first in every install instruction; warnings described exactly, with the instruction to allow only a verified file and never to disable SmartScreen or Gatekeeper globally; provenance attestations required by the publish workflow; HTTPS-only release links; no automatic update installation (Task 1117 requires origin-authenticated signatures first, ADR 0012). |
 | Future plan | Revisit before v0.3.0: obtain an Authenticode certificate or Azure Trusted Signing and an Apple Developer ID, enable the prepared hooks in `release.yml` via secrets (Tasks 1054, 1055), then remove this waiver and the unsigned-build notes. |
-| Approval | ☐ Approved by: ________ Date: ________ |
+| Approval | ☑ Approved by: Zuhaib Sohail (release owner and maintainer) · Date: 2026-12-05 · Accepted: unsigned Windows executables and installer, non-notarized macOS app and disk images, unsigned Linux packages, with the limitations above. Conditions: `SHA256SUMS`/`manifest.json` and build provenance attestations stay in place. |
