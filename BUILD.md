@@ -183,11 +183,22 @@ Exact steps for a release: [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md
 `Get-AuthenticodeSignature` reports `NotSigned` for the Windows installer. `jsonfmt.exe` and
 `jsonfmt-gui.exe` have no Windows version resource (File Properties shows no version). The
 installer does carry version 0.2.0. macOS builds have no Developer ID signature and are not
-notarized, so Gatekeeper blocks the downloaded app until the user allows it (the exact
-Gatekeeper message has not been observed yet; check it on the first draft). Enabling signing needs the
-certificates and an approved change to `release.yml` (secrets, not committed files). The
-user-facing workarounds are in the release notes and
+notarized, so Gatekeeper blocks the downloaded app until the user allows it in *System
+Settings → Privacy & Security → Open Anyway*; since macOS 15, Control-click → *Open* no longer
+bypasses Gatekeeper. The exact warning texts are recorded during release-candidate testing
+(TESTING.md step I3). Enabling signing needs the certificates and an approved change to
+`release.yml` (secrets, not committed files). Shipping v0.2.0 unsigned needs the approved
+Gate 4 waiver ([RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md#gate-4-waiver-proposal-for-v020-unsigned-release)).
+The user-facing instructions are in the release notes and
 [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#installation).
+
+**Windows version resources (deferred).** Rust does not embed a Windows `VERSIONINFO` resource
+by itself; cargo-packager writes one only into the NSIS installer. Adding one to `jsonfmt.exe`
+and `jsonfmt-gui.exe` needs a Windows-only build script that compiles a resource file (for
+example the `winresource` build-dependency, reading `CARGO_PKG_VERSION`, so the workspace
+version stays the single source). That is a new dependency plus a build script in both binary
+crates, so it is deferred to a later release instead of being added just before the first
+release candidate; `--version` and *Help → About* report the version meanwhile.
 
 ## Distribution (Tasks 1049–1053, 1056)
 

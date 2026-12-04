@@ -4,8 +4,8 @@ This is the single specification that the GUI, the CLI, the code and the tests r
 (Tasks 1066, 1067, 1068, 1070, 1071). Section numbers are cited from source comments; keep
 them stable.
 
-Status: **v0.1.0 baseline plus the v0.2.0 features** (sections marked with Tasks 1058–1063;
-v0.2.0 is not released). Items marked *decision* were engineering defaults chosen during
+Status: **v0.2.0**, the first version distributed as pre-built packages: the v0.1.0 baseline
+plus the v0.2.0 features (sections marked with Tasks 1058–1063). Items marked *decision* were engineering defaults chosen during
 implementation and are listed again in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 under "Decisions to confirm".
 
@@ -29,7 +29,7 @@ under "Decisions to confirm".
 | Batch | no | `validate` accepts many files; see [CLI.md](CLI.md#batch-and-overwrite-policy) |
 | Engine | `jsonfmt-core` via `AppContext::dispatch` | the same |
 
-**Supported targets (v0.1.0):** `x86_64-pc-windows-msvc` (Windows 10/11), `aarch64-apple-darwin`
+**Supported targets (decision D3, unchanged in v0.2.0):** `x86_64-pc-windows-msvc` (Windows 10/11), `aarch64-apple-darwin`
 and `x86_64-apple-darwin` (macOS 11+), `x86_64-unknown-linux-gnu` (glibc 2.35+, e.g. Ubuntu 22.04+).
 Nothing else is promised. ARM64 Windows/Linux are future candidates.
 
@@ -40,7 +40,7 @@ depending on the archived `serde_yaml` crate. To drop YAML, remove `YamlConverte
 `AppContext::with_limits`. Both interfaces derive their format lists from
 `AppContext::supported_targets()`, so YAML then disappears from both consistently.
 
-**Out of scope for v0.1.0:** other input formats, reverse conversions (XML/CSV/YAML → JSON),
+**Out of scope (v0.1.0 and v0.2.0):** other input formats, reverse conversions (XML/CSV/YAML → JSON),
 JSON5/comments, streaming of inputs larger than the limit. The v0.2.0 features (Tasks
 1058–1062) are specified in the sections that name them. Update checking (Task 1063) is a
 user-initiated check with manual installation (§10); automatic installation is not included.

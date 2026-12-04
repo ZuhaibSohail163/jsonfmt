@@ -9,11 +9,14 @@ Gate status legend: ☐ open · ☑ done (with evidence) · ⊘ waived (with wri
 
 ## Gate 0: repository settings (once; manual, needs repo admin)
 
-- ☐ Branch protection on `main`: require PRs, require status checks `fmt + clippy`,
-  `test (ubuntu-24.04)`, `test (windows-latest)`, `test (macos-latest)`,
+- ☐ Branch protection (or a ruleset) on `main`: require PRs, require the status checks
+  `fmt + clippy`, `test (ubuntu-24.04)`, `test (windows-latest)`, `test (macos-latest)`,
   `headless CLI smoke (Linux)`, `release scripts (Linux CLI archive)`, `MSRV (1.92) build`,
-  `cargo-deny`; disallow force pushes (Task 1004/1006).
-- ☐ Dependabot alerts and version updates enabled (`.github/dependabot.yml`).
+  `cargo-deny`; block force pushes and deletion (Task 1004/1006). `coverage (informational)`
+  stays optional. Exact settings: [Repository settings](#repository-settings-once-repository-admin).
+- ☐ `release` environment with a required reviewer and deployments limited to `main`.
+- ☐ Dependabot alerts enabled. (Version updates are active: Dependabot opened update PRs in
+  December 2026.)
 - ☐ Decisions in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md#decisions-to-confirm) confirmed.
 
 ## Gate 1: code quality (every release candidate)
@@ -39,14 +42,21 @@ Gate status legend: ☐ open · ☑ done (with evidence) · ⊘ waived (with wri
   and portable archives hold both binaries. CLI archives hold only `jsonfmt`, LICENSE,
   README.md, CLI.md and THIRD-PARTY-NOTICES.html.
 
-## Gate 3: manual verification (per OS, record results in TESTING.md)
+## Gate 3: manual verification (per OS, with the candidate's downloaded packages)
 
-- ☐ Windows 11: [manual GUI smoke test](TESTING.md#manual-gui-smoke-test) steps 1–10;
-  `scripts/smoke-cli.ps1` in a **new** PowerShell after installing.
-- ☐ macOS (Apple Silicon; Intel if available): GUI smoke steps 1–10; CLI smoke from the app bundle.
-- ☐ Linux (Ubuntu 22.04+): GUI smoke steps 1–10 on X11 and Wayland; `scripts/smoke-cli.sh jsonfmt`.
+The procedure is [TESTING.md, "Manual GUI smoke test"](TESTING.md#manual-gui-smoke-test):
+installation steps I1–I6, CLI steps C1–C3 and desktop steps 1–16. Record every result in a
+copy of [RC_TEST_RECORD.md](RC_TEST_RECORD.md).
+
+- ☐ Windows 10/11 x64: I1–I6, C1–C2, steps 1–16 (C1 in a **new** PowerShell after installing).
+- ☐ macOS Apple Silicon: I1–I6 (no portable archive), C1–C2, steps 1–16.
+- ☐ macOS Intel: the same, if a machine is available; otherwise record "not tested" and decide
+  whether the automated checks on the native Intel runner are enough.
+- ☐ Linux x86_64 (Ubuntu 22.04+ or Debian 12+): I1–I6, C1–C3, steps 1–16 in an X11 **and** a
+  Wayland session.
 - ☐ Benchmarks recorded per OS in [BENCHMARKS.md](BENCHMARKS.md); thresholds pass.
-- ☐ Clean-machine upgrade from the previous release (from v0.1.1 onwards; v0.1.0 has no predecessor).
+- ⊘ Upgrade from the previous release: not applicable to v0.2.0, the first version published
+  as packages (there is no earlier package to upgrade from). Required from the next release on.
 
 ## Gate 4: security and legal
 
@@ -57,13 +67,14 @@ Gate status legend: ☐ open · ☑ done (with evidence) · ⊘ waived (with wri
 - ☐ THIRD-PARTY-NOTICES.html regenerated for this lockfile and included in every package.
 - ☐ Signing (when certificates exist): macOS notarized DMG passes Gatekeeper on a clean Mac
   (Task 1054); Windows binaries and installer have a valid Authenticode signature with the
-  correct publisher (Task 1055). Until then: ⊘ waived, with the unsigned-build note in
-  README/TROUBLESHOOTING.
+  correct publisher (Task 1055). Until then: ⊘ waived only through a written, approved waiver
+  (for v0.2.0: [proposed waiver](#gate-4-waiver-proposal-for-v020-unsigned-release)), with the
+  unsigned-build notes in README, TROUBLESHOOTING and the release notes.
 
 ## Go / no-go
 
-v0.1.0 may be marked **release-ready** only if gates 1–4 have no open ☐ for the GUI **and** the
-CLI on every declared target. Then:
+A version may be marked **release-ready** only if gates 1–4 have no open ☐ (each item done or
+waived in writing) for the GUI **and** the CLI on every declared target. Then:
 
 1. Review the draft release created by `release.yml` (with `create_draft`). Its notes come
    from CHANGELOG.md plus the downloads, checksum and unsigned-build sections; edit them if
@@ -106,25 +117,58 @@ Testable dry run: run the `Release` workflow on a throwaway branch with version
 `X.Y.Z-rc.99` and `create_draft` ticked, then delete the draft. A draft creates no tag, so
 nothing else needs cleaning up. This exercises steps 3–4 without publishing anything.
 
-## v0.1.0 status
+## v0.1.0 (historical)
 
-See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md#release-by-release-summary). As of
-2026-11-21 the code is **not yet release-ready**: Gate 0, Gate 2 (no tag built yet) and the
-macOS/Linux parts of Gate 3 are open, and signing (Gate 4) is waiting on certificates.
+v0.1.0 was never tagged or published; its scope is included in v0.2.0, the first version
+published as packages. Release-by-release history:
+[IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md#release-by-release-summary).
 
 ## Creating and publishing a release
 
 Nothing below runs automatically. Pushing a branch or a tag never builds or publishes a release.
 
-**Once (repository admin):**
+### Repository settings (once, repository admin)
 
-1. *Settings → Environments → New environment* `release`: add **required reviewers**.
-   *Prevent self-review* needs a second maintainer, so leave it off if you are the only one.
-   Under *Deployment branches and tags* select `main` only. `publish-release.yml` waits here
-   for approval.
-2. Add `release scripts (Linux CLI archive)` to the required status checks of `main` (Gate 0).
-3. The `release` environment is only an approval gate; no secrets are needed. Signing secrets
-   are added later, after the signing decision.
+These need a **public** repository on the free plan (environment reviewers and free provenance
+attestations are not available for private repositories on the free plan). Configure them
+right after making the repository public and **before** the first `Publish release` run: if the
+`release` environment does not exist, GitHub creates it on first use **without** a reviewer.
+
+1. **Environment** – *Settings → Environments → New environment* `release`:
+   - *Required reviewers*: add yourself (and any co-maintainer). Leave *Prevent self-review*
+     **off** while you are the only maintainer, otherwise nobody could approve. The approval is
+     still a separate, deliberate click after the typed `publish <tag>` confirmation.
+   - *Deployment branches and tags*: *Selected branches and tags* → add the branch rule `main`.
+   - No environment secrets (signing secrets come later, after an approved signing decision).
+2. **Protect `main`** – *Settings → Rules → Rulesets → New branch ruleset* (or *Branches →
+   Add classic branch protection rule*), target the default branch, enforcement *Active*:
+   - *Restrict deletions* and *Block force pushes*: on.
+   - *Require a pull request before merging*: on; *Required approvals*: **0** while you are the
+     only maintainer (GitHub does not let you approve your own PR, so 1 would block every
+     merge). Raise it to 1 when a second maintainer exists.
+   - *Require status checks to pass*: the eight checks listed in Gate 0, typed exactly as shown
+     (they appear in the picker after one CI run). Do not add `coverage (informational)`.
+   - *Bypass list*: empty.
+3. **Protect release tags** – *Rulesets → New tag ruleset*, target `v*`: *Restrict updates*,
+   *Restrict deletions* and *Block force pushes* on; leave *Restrict creations* off, because
+   `Publish release` creates the tag when it publishes the draft.
+4. **Actions** – *Settings → Actions → General*:
+   - *Workflow permissions*: *Read repository contents and packages permissions*; leave
+     *Allow GitHub Actions to create and approve pull requests* off. The workflows request
+     write access themselves, only in the jobs that need it.
+   - *Fork pull request workflows from outside collaborators*: *Require approval for all
+     external contributors*. (CI uses `pull_request`, never `pull_request_target`, so fork
+     PRs get a read-only token and no secrets.)
+   - *Actions permissions*: allow all actions, or only the ones used; if offered, turn on
+     *Require actions to be pinned to a full-length commit SHA* (every workflow already does).
+5. **Security** – *Settings → Advanced Security* (or *Code security*): Dependabot alerts and
+   security updates, secret scanning and push protection, and private vulnerability reporting:
+   on (all free for public repositories).
+6. Attestations need no setting: `release.yml` requests `id-token: write` and
+   `attestations: write` only in its `assemble` job.
+
+Pushing a branch or a tag never starts `release.yml` or `publish-release.yml`: both have only a
+`workflow_dispatch` trigger, and only users with write access can start them.
 
 **Per release** (web UI: *Actions → workflow → Run workflow*; or the `gh` commands shown):
 
@@ -134,12 +178,15 @@ Nothing below runs automatically. Pushing a branch or a tag never builds or publ
    `gh workflow run release.yml --ref main -f version=0.2.0-rc.1 -f create_draft=true`, then `gh run watch`.
 3. Check the run: `prepare`, four `build` jobs and `assemble` are green, and the summary lists 10
    checksums. Open the draft (*Releases*; drafts are visible only to collaborators) and download
-   the assets for each OS: `gh release download v0.2.0-rc.1 --dir rc1`. Verify the checksums,
-   then run Gate 3 (GUI smoke steps 1–16, CLI smoke) **with these assets**. Record the results
-   in TESTING.md.
+   the assets for each OS: `gh release download v0.2.0-rc.1 --dir rc1`. Verify the checksums
+   and attestations, then run Gate 3 (TESTING.md steps I1–I6, C1–C3, 1–16) **with these
+   assets**, recording the results in a copy of [RC_TEST_RECORD.md](RC_TEST_RECORD.md).
 4. Problems: fix them on a branch and merge. Delete the draft (`gh release delete v0.2.0-rc.1`;
    a draft has no tag), then repeat with `-rc.2`. When the candidate is good, delete its draft
-   too, unless you deliberately want a public pre-release.
+   too, unless you deliberately want a public pre-release (publishing it creates the tag
+   `v0.2.0-rc.1`, which then stays). A failed run publishes nothing: if it failed before the
+   `draft` job, just run it again; if a draft was created but the asset check failed, delete
+   that draft first (the `draft` job refuses to touch an existing release).
 5. **Final:** run `Release` on `main`, **at the same commit as the verified candidate**, with
    version `X.Y.Z` and `create_draft`: `gh workflow run release.yml --ref main -f version=0.2.0 -f create_draft=true`.
    The binaries are rebuilt from the same commit and lockfile, and the workflow repeats every
@@ -157,51 +204,82 @@ Nothing below runs automatically. Pushing a branch or a tag never builds or publ
    steps 3–5). Change the CHANGELOG heading `## [X.Y.Z]: unreleased` to the release date in a
    follow-up commit.
 
+Never create or push a `vX.Y.Z` tag by hand: it starts nothing, and a tag at a different commit
+makes `release.yml` and `publish-release.yml` refuse to continue.
+
 ## v0.2.0 release candidate
 
-v0.2.0 features (Tasks 1058–1062) and the GUI error type (Task 1100) are merged into `main`
-(PR #4). A user-initiated update check (Task 1063, D20, ADR 0012) was added on
-`release/v0.2.0-preparation` (2026-12-03), together with the release tooling. Automatic
-installation is not included (Task 1117). Status, in addition to
-Gates 0–4:
+v0.2.0 is the first version published as packages. Its features (Tasks 1058–1063, 1100) and the
+release tooling are merged into `main` (PR #4, PR #6). Automatic installation of updates is not
+included (Task 1117). Status on 2026-12-04, in addition to Gates 0–4 (☑ only with evidence):
 
-- [x] Decisions D16–D19 made (2026-12-02). Version 0.2.0 in `Cargo.toml`/`Cargo.lock`,
-      checked by `scripts/check-version.sh`; CHANGELOG section `## [0.2.0]` present.
-- [x] CI green on `main` after the PR #4 merge (reported by the maintainer, 2026-12-03).
+- [x] Version 0.2.0 in `Cargo.toml`/`Cargo.lock` and both binaries, checked by
+      `scripts/check-version.sh`; CHANGELOG section `## [0.2.0]` present (heading stays
+      "unreleased" until publication).
+- [x] CI green on `main` after the PR #6 merge (`66948e3`; 9/9 jobs, reported by the maintainer
+      2026-12-04).
 - [x] Release tooling: manual `release.yml` (prepare → build → assemble → optional draft),
-      separate `publish-release.yml`, archive/verification/version/notes scripts, and the CI
-      job `release scripts`.
-- [x] **Windows x64 assets built and verified locally** (2026-12-03, Windows 11, Rust 1.99.1,
-      cargo-packager 0.11.8, cargo-about 0.9.3). This used the same commands as the workflow,
-      from the working tree of `release/v0.2.0-preparation`. Checked: CLI zip, portable zip
-      and NSIS installer; 22 verifier checks passed (contents, extraction, architecture, PE
-      subsystem, `--version` 0.2.0 of both binaries, CLI smoke from both archives, 8 s GUI
-      launch). Also: checksums (bash and PowerShell `Get-FileHash`), and installer version
-      0.2.0 with both binaries and the PATH sections (generated NSIS script). The installer
-      was **not installed** locally because it changes the user PATH; that test runs on the
-      CI runner.
-- [ ] `Release` workflow run observed for all four targets (needs this branch merged; never run yet).
-- [ ] Linux x86_64 and macOS (arm64, x86_64) assets: built and verified **only** by that run;
-      nothing was built for them locally.
-- [ ] Manual GUI smoke test steps 1–16 on each OS with the candidate's assets, light and dark
-      themes ([TESTING.md](TESTING.md#manual-gui-smoke-test)). On Windows only launch,
-      highlighting and one Format click have been confirmed so far.
-- [ ] **D21: the repository must be public** before the candidate. It is private today: the
-      GitHub API answers 404, so public downloads, `jsonfmt update` and free provenance
-      attestations would all fail.
-- [x] ADR 0012 (update checking) reviewed against the code and accepted (2026-12-03).
-- [x] Pre-publication security audit (2026-12-03): no secrets, keys or credential files in any
-      reachable commit; see IMPLEMENTATION_STATUS.md, section "Security audit before public visibility".
-- [x] Update check implemented and tested locally (2026-12-03): mock-server and fixture tests;
-      no network for other commands; installation detection on real Windows layouts; release
-      build ignores the debug test endpoint. A request to the real API returned 404 (private
-      repository).
-- [ ] After the candidate is published as a pre-release (or the final release):
-      `jsonfmt update --check --pre` / `--check` against it on each OS, and the GUI dialog
-      (TESTING.md step 16).
-- [ ] Provenance: the `assemble` job's attestations exist, and `gh attestation verify` passes
-      for one downloaded asset.
-- [ ] `release` environment with required reviewers (admin; see above).
-- [ ] Signing decision for v0.2.0: ship unsigned with the documented warnings (Gate 4 ⊘ with a
-      written reason), or wait for certificates (Tasks 1054, 1055).
+      separate `publish-release.yml`, archive/verification/version/notes scripts, CI job
+      `release scripts`. All workflow actions are pinned to commit SHAs and run on Node 24,
+      composite or Docker (checked 2026-12-04).
+- [x] Release-candidate readiness pass (2026-12-04, uncommitted at the time of writing):
+      README and user docs rewritten for the packaged release; macOS 15+ Gatekeeper procedure;
+      Dependabot updates reviewed and applied (clap 4.6.10, serde 1.0.229, proc-macro2 1.0.107,
+      quote 1.0.47; cargo-deny-action 2.1.5); repository settings and RC test record documented;
+      security re-audit (IMPLEMENTATION_STATUS.md, "Re-audit before the release candidate").
+- [x] **Windows x64 packages built and verified locally** with the workflow's commands
+      (2026-12-04, Windows 11, Rust 1.99.1, cargo-packager 0.11.8, cargo-about 0.9.3; see the
+      readiness report). Not installed locally (the installer changes the user PATH; the CI
+      runner tests that).
+- [x] **Feature freeze** (2026-12-04, approved by the maintainer). Last GUI changes: compact
+      JSON and long lines wrap in both panes; toolbar, JSONPath row and status messages wrap in
+      narrow windows; large-input preview 1 MiB (was 64 KiB), output preview 1 MiB (kept;
+      previews are display-only). Larger previews and a virtualized viewer are v0.3.0 proposals
+      (IMPLEMENTATION_STATUS.md, "v0.3.0 backlog"). Only release-blocking defects change code
+      from here on.
+- [ ] **D21: the repository must be public** before the candidate (still private on
+      2026-12-04). While it is private, the `assemble` job cannot create attestations, so no
+      draft is created; downloads and `jsonfmt update` also need anonymous access.
+- [ ] Repository settings applied ([Repository settings](#repository-settings-once-repository-admin)),
+      in particular the `release` environment.
+- [ ] Gate 4 waiver approved (below), or signing set up.
+- [ ] `Release` workflow run for `0.2.0-rc.1` observed for all four targets (never run yet). The
+      Linux x86_64 and macOS packages, the installer tests and the attestations exist only
+      after that run.
+- [ ] Gate 3 with the candidate's packages on every platform, recorded in a copy of
+      [RC_TEST_RECORD.md](RC_TEST_RECORD.md). So far only launch, highlighting and one Format
+      click were confirmed on Windows with a development build.
+- [ ] Real update check: `jsonfmt update --check` (and `--pre` if a candidate is published as a
+      pre-release) against the public API on each OS, and the GUI dialog (step 16, C2).
+- [ ] Provenance: `gh attestation verify` passes for downloaded assets (I1).
 - [ ] Candidate draft reviewed, final draft reviewed, **publication explicitly approved**.
+
+Known limitations accepted for v0.2.0 (listed in the release notes):
+
+- Not signed or notarized (Gate 4 waiver below).
+- No Windows version resource in `jsonfmt.exe`/`jsonfmt-gui.exe` (BUILD.md, "Code signing":
+  deferred; would need a build-dependency and build scripts).
+- The Linux release build runs on `ubuntu-22.04` to keep the glibc 2.35 floor. GitHub deprecated
+  that runner on 2026-09-17 and retires it on 2027-04-17 (brownouts from 2027-03-23); the next
+  release after that needs a new approach (for example an older-glibc container on
+  `ubuntu-24.04`) or a new floor (decision D3). `macos-15`/`macos-15-intel` are supported until
+  2027-11-29; GitHub has said Intel macOS runners end with the macOS 15 image.
+
+## Gate 4 waiver proposal for v0.2.0 (unsigned release)
+
+**Status: PROPOSED – not approved.** It takes effect only when the maintainer records approval
+here (name, date). Until then Gate 4's signing item stays open.
+
+| Field | Content |
+|---|---|
+| Release | v0.2.0 (candidates `v0.2.0-rc.N` and the final release) |
+| Waived requirement | Gate 4 signing: Authenticode signature for the Windows executables and installer (Task 1055); Developer ID signature and notarization of the macOS app and disk image (Task 1054) |
+| Reason | No Windows code-signing certificate (or Azure Trusted Signing account) and no Apple Developer Program membership exist; both are paid and have not been approved. The project should not delay its first release for them. |
+| Affected platforms | Windows x64 (installer, portable and CLI archives); macOS Apple Silicon and Intel (disk images, CLI archives). Linux packages are not affected: unsigned `.deb` and archives are normal for downloads outside a repository. |
+| Expected user-facing warnings | Windows: SmartScreen "Windows protected your PC" (*More info → Run anyway*), possibly a browser "not commonly downloaded" prompt. macOS: Gatekeeper blocks the first launch of the app and of a browser-downloaded CLI; on macOS 15+ only *System Settings → Privacy & Security → Open Anyway* allows it (Control-click → *Open* no longer works). Exact texts are recorded during RC testing (TESTING.md I3). |
+| What protects users instead | **SHA-256 checksums** (`SHA256SUMS`, `manifest.json`; GitHub also shows each asset's digest): prove a download is intact and matches the release, but not who built it, because they come from the same page. **Build provenance attestations** (Sigstore, `gh attestation verify --repo ZuhaibSohail163/jsonfmt`): prove the file was built by this repository's `release.yml` from a specific commit; the publish workflow refuses assets without them. Both are documented in README, the release notes and TROUBLESHOOTING. |
+| What signing and notarization would add | **Code signing** binds a file to a verified publisher identity that the operating system checks on every launch, and builds SmartScreen reputation. **Notarization** is Apple's automated malware scan of a signed build; Gatekeeper then opens the app without the override. Neither is replaced by checksums or attestations, which users must check themselves. |
+| Residual risks | Users may skip verification and click through the warnings, which also trains them to ignore such warnings; a tampered download would not be stopped by the operating system; some organizations block unsigned software; the update check's instructions point to the same unsigned assets. |
+| Mitigations | Verification steps first in every install instruction; warnings described exactly, with the instruction to allow only a verified file and never to disable SmartScreen or Gatekeeper globally; provenance attestations required by the publish workflow; HTTPS-only release links; no automatic update installation (Task 1117 requires origin-authenticated signatures first, ADR 0012). |
+| Future plan | Revisit before v0.3.0: obtain an Authenticode certificate or Azure Trusted Signing and an Apple Developer ID, enable the prepared hooks in `release.yml` via secrets (Tasks 1054, 1055), then remove this waiver and the unsigned-build notes. |
+| Approval | ☐ Approved by: ________ Date: ________ |

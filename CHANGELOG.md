@@ -8,8 +8,11 @@ so write it for users.
 
 ## [0.2.0]: unreleased
 
-First public release. It includes everything from the unreleased v0.1.0 (format, minify,
-validate, convert to XML/CSV/YAML, desktop app and headless CLI) plus the features below.
+First public release of JSON Formatter: a desktop app (`jsonfmt-gui`) and a headless
+command-line tool (`jsonfmt`) that share one engine. Both format, minify and validate JSON
+(errors with line and column; numbers keep every digit; duplicate keys are reported) and convert
+it to XML, CSV (with formula-injection protection) or YAML; this is the scope of v0.1.0, which
+was never published. Version 0.2.0 adds the features below.
 
 ### Added
 
@@ -41,6 +44,8 @@ validate, convert to XML/CSV/YAML, desktop app and headless CLI) plus the featur
 
 - The "unsupported output format" message and `convert --help` list the two new targets.
 - GUI: a crashed background task is reported as an internal error rather than an I/O error.
+- GUI: the read-only preview of a large input (over 2 MiB) shows the first 1 MiB instead of
+  64 KiB, and its notice says how much is shown. Operations always use the whole file.
 - Packaging: no AppImage (it was never smoke-tested); Linux has the `.deb` and the portable
   archive. Release builds are started manually and produce a draft release only.
 
@@ -49,20 +54,38 @@ validate, convert to XML/CSV/YAML, desktop app and headless CLI) plus the featur
 - Automatic installation of updates (task 1117, v0.3.0): it needs signed releases to be done
   safely. Updates are installed by hand with the shown steps.
 
-### Unchanged
+### Compatibility
 
-- Existing commands, options, outputs (all golden files byte-identical) and exit codes 0–5.
-  `diff` adds exit code 6 ("documents differ"; not an error). `update` uses 0 (checked) and 3
-  (could not check). No command other than `update` uses the network.
+- Compared with the unpublished v0.1.0: commands, options, outputs (all golden files
+  byte-identical) and exit codes 0–5 are unchanged. `diff` adds exit code 6 ("documents
+  differ"; not an error). `update` uses 0 (checked) and 3 (could not check). No command other
+  than `update` uses the network.
 
 ### Fixed
 
 - `jsonfmt-gui query …`, `jsonfmt-gui diff …` (and `update`) are refused with a pointer to the
   CLI, like the other CLI commands, instead of being treated as a file name.
-- Dependency: `pin-project-lite` 0.2.17 (yanked upstream; failed the CI `cargo-deny` job) →
-  0.2.19.
+- GUI: compact (minified) JSON was cut off at the right edge of the input and output panes
+  (it has no spaces to wrap at, and the editor has no horizontal scrollbar); it now wraps. In
+  narrow windows the toolbar and tools rows wrap instead of hiding controls past the edge, and
+  long status messages (file paths) wrap.
+- Dependencies: `pin-project-lite` 0.2.17 (yanked upstream) → 0.2.19; patch updates of
+  `clap` (4.6.10), `serde` (1.0.229), `proc-macro2` and `quote`, with no change in behavior.
 
-## v0.1.0 (not yet released)
+### Known limitations
+
+- The packages are not code-signed (Windows) or notarized (macOS), so the first launch shows a
+  warning; see "Not code-signed" below. `jsonfmt.exe` and `jsonfmt-gui.exe` carry no Windows
+  version information (the installer does; `jsonfmt --version` and *Help → About* report it).
+- Pre-built packages exist for Windows x64, Linux x86_64 (glibc 2.35 or newer) and macOS 11 or
+  newer; other systems can build from source. Homebrew and WinGet packages are not published yet.
+- The desktop app has no screen-reader support and limited keyboard focus navigation (a limit of
+  the iced toolkit); every main action has a keyboard shortcut.
+- The update check uses the Mozilla root certificates bundled into jsonfmt, so networks that
+  intercept TLS with a company certificate make it fail with a TLS error
+  ([TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)).
+
+## v0.1.0 (never published; included in 0.2.0)
 
 First feature-complete version: format, minify, validate, and convert to XML/CSV/YAML, in a
 desktop app and a headless CLI. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).

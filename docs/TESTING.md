@@ -6,8 +6,9 @@ Everything automated runs with one command (alias `cargo test-all`):
 cargo test --workspace --locked
 ```
 
-**Current result (2026-12-03, Windows 11 x64, Rust 1.99.1): 360 tests pass, 0 fail, 2 ignored**
-(Phase 3 ended at 206, Phase 4 at 313; +47 for update checking and the GUI argument fix), across
+**Current result (2026-12-04, Windows 11 x64, Rust 1.99.1): 366 tests pass, 0 fail, 2 ignored**
+(Phase 3 ended at 206, Phase 4 at 313; +47 for update checking and the GUI argument fix; +6
+regression tests for development-build detection, update steps and the GUI previews/wrapping), across
 14 test binaries plus doctests. The 2 ignored tests are opt-in
 checks that need external tools (Deno; the downloaded JSONPath compliance suite). Both were run
 and passed on 2026-12-02, see below. CI runs the same suite on Ubuntu 24.04, Windows and macOS
@@ -18,7 +19,7 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 
 ## Test inventory
 
-### `jsonfmt-core`: 156 unit + 51 integration (2 opt-in) + 6 doctests
+### `jsonfmt-core`: 160 unit + 51 integration (2 opt-in) + 6 doctests
 
 | Level | Where | Count | Covers |
 |---|---|---|---|
@@ -32,8 +33,8 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 | Exact numbers (v0.2.0) | `src/domain/number.rs` | 4 | value equality across spellings (`1` = `1.0` = `1e0`), exact ordering beyond f64, huge exponents |
 | Diff (v0.2.0) | `src/domain/diff.rs` | 7 | identical documents, added/removed/changed/nested, null vs missing, type changes, positional arrays, value shortening, JSON Patch, path escaping |
 | Outline, tokens (v0.2.0) | `src/domain/{outline,syntax}.rs` | 3 + 4 | windowed children, previews, key labels; every token class, escapes, invalid text, char-boundary ranges |
-| Update rules (v0.2.0) | `src/domain/update/{mod,install,report}.rs`, `src/application/update.rs` | 8 + 6 + 2 + 4 | SemVer 2.0.0 precedence chain, invalid versions, channels (stable/pre-release, drafts never offered), defensive GitHub response parsing (foreign URLs, unsafe tags and asset names, digests, dates, **control characters stripped from notes**, size limit), error kinds and messages; platforms, installation-method classification (installer, portable, deb, app, CLI archive, Homebrew, WinGet, development), **a desktop installation never gets the CLI archive**, asset names, missing assets, manual steps; report and `--json` shape; checker with a fake source incl. configured timeout |
-| Update transport (v0.2.0) | `src/infrastructure/update.rs` | 9 | against a **local mock HTTP server**: request carries no cookies, auth or body; 404/403 rate limit/429/500; wrong content type; body over 2 MiB; **timeout**; **refused connection = offline**; non-HTTPS addresses refused; dpkg file lists; layout facts from real files; the test binary is detected as a development build |
+| Update rules (v0.2.0) | `src/domain/update/{mod,install,report}.rs`, `src/application/update.rs` | 8 + 7 + 2 + 4 | SemVer 2.0.0 precedence chain, invalid versions, channels (stable/pre-release, drafts never offered), defensive GitHub response parsing (foreign URLs, unsafe tags and asset names, digests, dates, **control characters stripped from notes**, size limit), error kinds and messages; platforms, installation-method classification (installer, portable, deb, app, CLI archive, Homebrew, WinGet, development), **a desktop installation never gets the CLI archive**, asset names, missing assets, manual steps; report and `--json` shape; checker with a fake source incl. configured timeout |
+| Update transport (v0.2.0) | `src/infrastructure/update.rs` | 12 | against a **local mock HTTP server**: request carries no cookies, auth or body; 404/403 rate limit/429/500; wrong content type; body over 2 MiB; **timeout**; **refused connection = offline**; non-HTTPS addresses refused; dpkg file lists; layout facts from real files; the test binary is detected as a development build; Cargo output directories recognized in every layout (incl. `build/<pkg>/<hash>/out`) and look-alike folders rejected |
 | Use cases with fakes | `src/application/use_cases.rs` | 13 | each use case: success, empty input, parse-error propagation, size limit, converter dispatch, unknown target; fakes record calls |
 | Commands, dispatcher | `src/application/{commands,context}.rs` | 1 + 3 | command contracts; `Send + Sync + Clone`, advertised targets, routing |
 | Composition | `src/composition.rs` | 1 | `AppContext::new/default/with_limits` wiring |
@@ -59,15 +60,15 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 | Update command (v0.2.0) | `tests/update.rs` | 7 | the compiled `jsonfmt` against a **local mock of the GitHub API** (debug-only `JSONFMT_UPDATE_URL`; skipped under `--release`): newer version, notes and steps without installing anything, up to date, drafts and pre-releases not offered on stable, `--pre`, `--json` fields, offline/timeout/HTML/non-list/503/403 → exit 3 with stdout empty, **`format`, `minify`, `validate`, `convert`, `query`, `diff`, `--help`, `--version` make no connection**, usage errors exit 2 |
 | CLI ↔ core parity | `tests/parity.rs` | 1 (528 cases) | every valid/invalid fixture (24) × 22 option sets (incl. the new targets and three queries): stdout = core output + newline; failures give the same exit code and message |
 
-### `jsonfmt-gui`: 94 unit (binary crate)
+### `jsonfmt-gui`: 96 unit (binary crate)
 
 | Level | Where | Count | Covers |
 |---|---|---|---|
-| State machine | `src/app/tests.rs` | 57 | every `Message`; emitted `Effect`s; stale-result protection (edit during run, superseded job, cancel); unsaved-work confirmations; overwrite confirmation; large-file preview; clipboard and toolbar paste (replace, idempotent, confirmation); shortcuts; themes; Phase 1 regression through every input path; **v0.2.0:** query (trimming, options, invalid/empty, no match, stale), tree view (build off-thread, toggle, show more, collapse, pane switch, stale rebuild, never modifies the input), compare (file and clipboard, errors name the document, stale result discarded), output highlighting language |
+| State machine | `src/app/tests.rs` | 58 | every `Message`; emitted `Effect`s; stale-result protection (edit during run, superseded job, cancel); unsaved-work confirmations; overwrite confirmation; large-file preview; clipboard and toolbar paste (replace, idempotent, confirmation); shortcuts; themes; Phase 1 regression through every input path; **v0.2.0:** query (trimming, options, invalid/empty, no match, stale), tree view (build off-thread, toggle, show more, collapse, pane switch, stale rebuild, never modifies the input), compare (file and clipboard, errors name the document, stale result discarded), output highlighting language |
 | Update dialog (v0.2.0) | `src/app/tests.rs` (`updates`) | 8 | no check at start-up; About opens without checking; check runs as an effect (off-thread), one at a time; channel opt-in per dialog and not remembered; offline/timeout/bad response/rate limit/crash shown (a crash is not called a network error); **closing or Esc abandons a running check, stale results ignored**; links open only for release addresses; the dialog is modal |
 | State values | `src/app/state.rs` | 3 | every confirmation prompt, theme labels, activity labels |
 | GUI ↔ core parity | `src/worker.rs` | 3 | the worker produces exactly the golden outputs (incl. TypeScript/JSON Schema) for **every** valid fixture; same error categories as the CLI |
-| View | `src/view.rs` | 5 | widget tree builds in every UI state, incl. query results, comparison, tree view in both themes and scrolled (only the viewport's rows are built); labels; Ctrl+V is a single editor paste |
+| View | `src/view.rs` | 6 | widget tree builds in every UI state, incl. query results, comparison, tree view in both themes and scrolled (only the viewport's rows are built); labels; Ctrl+V is a single editor paste |
 | Tree state (v0.2.0) | `src/tree.rs` | 7 | expand/collapse, remembered nested expansion, chunks of 500 with show-more, scalar roots, viewport window, label/preview bounds, **1,000,000-element document stays bounded** |
 | Highlighting (v0.2.0) | `src/highlight.rs` | 5 | **WCAG AA contrast ≥ 4.5:1 for every color on the light and dark editor backgrounds**, distinct colors, JSON/diff/plain classification, bold invalid text, changed-line tracking |
 | Task errors (v0.2.0, Task 1100), browser links | `src/effects.rs` | 2 + 1 | a crashed worker is `TaskError::Crashed`, not an I/O error; engine errors keep their category; a real panicking worker thread is reported as a crash |
@@ -105,7 +106,8 @@ in [DEVELOPMENT.md](DEVELOPMENT.md#coverage)). Baseline on Windows 11, 2026-11-2
 |---|---|---|
 | Workspace, start of Phase 3 | 84.93% | 85.65% |
 | Workspace, end of Phase 3 | 93.30% | 93.41% |
-| **Workspace, end of Phase 4 (2026-12-02)** | **94.05%** | **93.72%** |
+| Workspace, end of Phase 4 (2026-12-02) | 94.05% | 93.72% |
+| **Workspace, v0.2.0 feature freeze (2026-12-04; exact CI command, 360 tests without doctests)** | **94.10%** | **93.97%** |
 
 | Module | Lines | Note |
 |---|---|---|
@@ -135,7 +137,7 @@ workspace binaries). There is **no coverage threshold** yet. CI uploads an lcov 
 | CLI smoke (PowerShell) | `scripts/smoke-cli.ps1 -Bin target\debug\jsonfmt.exe` | passes locally in PowerShell 7 **and** Windows PowerShell 5.1 |
 | Headless Linux | CI job `headless`: no GUI libraries installed, `cargo tree` boundary, `ldd`, smoke without `DISPLAY` | defined; runs on GitHub |
 | MSRV | CI job `msrv` (1.92) | defined; runs on GitHub |
-| Coverage | CI job `coverage` (lcov artifact) | defined; runs on GitHub |
+| Coverage | CI job `coverage` (lcov artifact) | runs on GitHub (green on `main`, 2026-12-04); informational |
 | Release scripts | CI job `release scripts`: ShellCheck (errors), `check-version.sh`, `release-notes.sh`, Linux CLI archive → `checksums.sh` → `verify-release-assets.sh --run` | defined; runs on GitHub. The scripts were run locally in Git Bash (below) |
 | Release assets (Windows x64) | the `release.yml` steps run by hand: `package-cli.sh`, `package-portable.sh`, cargo-packager NSIS, `checksums.sh`, `verify-release-assets.sh --run --gui` | **passed locally 2026-12-03**: 22 checks, 2 SKIP (installer contents need 7z; checksums before generation), then checksums OK (also via PowerShell `Get-FileHash`). Negative runs: extra file, tampered asset and wrong-architecture binary are all reported as FAIL |
 | Release assets (Linux, macOS) | `release.yml` `build` + `assemble` | defined; **never run**: needs a manual `Release` run |
@@ -149,28 +151,68 @@ See [BENCHMARKS.md](BENCHMARKS.md): `cargo run --release -p jsonfmt-core --examp
 
 ## Manual GUI smoke test
 
-GUI rendering is not automated: there is no reliable headless GUI automation. Run this on each
-OS before a release and record the result in [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md):
+GUI rendering is not automated: there is no reliable headless GUI automation. Before a release,
+run the procedure below on each platform **with the release candidate's downloaded packages**
+(not a local build) and fill in a copy of [RC_TEST_RECORD.md](RC_TEST_RECORD.md). Gate 3 of
+[RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) refers to these steps.
+
+**Platforms:** Windows 10 or 11 x64 · Ubuntu 22.04 or newer (or Debian 12+), once in an X11 and
+once in a Wayland session · macOS on Apple Silicon · macOS on Intel (if a machine is
+available; otherwise record it as not tested).
+
+**Test data:** `fixtures/valid/people.json` and `fixtures/invalid/` from the repository (or
+the release's source archive). Large file (about 7 MB, a 1,000,000-element array):
+`{ printf '['; seq -s, 1 1000000; printf ']'; } > big.json` (Linux/macOS) or
+`'[' + ((1..1000000) -join ',') + ']' | Set-Content -NoNewline big.json` (PowerShell).
+
+### Installation and first launch (I1–I6)
+
+| ID | Step | Expected |
+|---|---|---|
+| I1 | Download the package and `SHA256SUMS`; verify the checksum and run `gh attestation verify <file> --repo ZuhaibSohail163/jsonfmt` | checksum `OK`; attestation verified, signer workflow `.github/workflows/release.yml` |
+| I2 | Install: Windows `…-setup.exe`; Linux `sudo apt install ./….deb`; macOS open the `.dmg`, drag the app to *Applications* | installs without errors; Windows needs no administrator prompt |
+| I3 | First launch | the documented warning appears and the documented procedure allows the app ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#installation)): SmartScreen *More info → Run anyway*; macOS *Privacy & Security → Open Anyway*. Record the exact wording of the warning |
+| I4 | Versions: `jsonfmt --version` in a **new** terminal (macOS: the path inside the app), and *Help → About JSON Formatter* | both report `0.2.0`; on Windows and Linux `jsonfmt` is found on PATH |
+| I5 | Portable archive (Windows, Linux) and CLI-only archive (every platform): extract, run `jsonfmt-gui` / `jsonfmt --version` from the extracted folder | starts; version `0.2.0`; macOS CLI from a browser download needs the documented step |
+| I6 | Uninstall: Windows *Settings → Apps*; Linux `sudo apt remove jsonfmt-gui`; macOS move the app to the Trash | program and Start-menu/desktop entry removed; on Windows the PATH entry is gone in a new terminal; on Linux `command -v jsonfmt` finds nothing |
+
+### CLI (C1–C3)
+
+| ID | Step | Expected |
+|---|---|---|
+| C1 | `scripts/smoke-cli.sh jsonfmt` (Linux, macOS) or `pwsh scripts/smoke-cli.ps1` (Windows, new terminal after installing) | "CLI smoke test passed" |
+| C2 | `jsonfmt update --check` and `jsonfmt update --check --json` (needs network; the repository must be public) | exit 0; reports the newest published release ("No release has been published yet" before the first one); never downloads or installs anything |
+| C3 | Linux only: in a session without a display (`env -u DISPLAY -u WAYLAND_DISPLAY`), run `jsonfmt format` on a file | works; no display error |
+
+### Desktop app (steps 1–16)
 
 1. `jsonfmt-gui fixtures/valid/people.json`: the window opens, input is filled, and the title is `people.json — JSON Formatter`.
-2. Cmd/Ctrl+Shift+F → formatted output, green "Format done".
-3. Select CSV, choose "CSV formulas: reject", Convert → red error naming `$[2].name`.
+2. Cmd/Ctrl+Shift+F → formatted output, green "Format done". Cmd/Ctrl+Shift+M → minified output. Open a file from `fixtures/invalid/`, then Cmd/Ctrl+Shift+L (Validate) → red error with line and column.
+3. Convert *to XML* and *to YAML* → output appears. Select CSV, choose "CSV formulas: reject", Convert → red error naming `$[2].name`.
 4. Type in the input → output header shows "out of date"; the title shows "•".
 5. Cmd/Ctrl+O → "Discard them?" dialog → Cancel keeps the text.
 6. Save output → choose an existing file → "Replace it?" → Replace → the file contains the output and a trailing newline.
 7. Copy output and paste it into another app. **Paste (replace)** replaces the whole input (after a confirmation if there are unsaved edits); Cmd/Ctrl+V in the editor inserts at the cursor.
-8. Theme picker: System / Light / Dark are all readable; resize below 760 px → panes stack.
-9. Open a >2 MiB file → "Large file" notice; Format works; Save writes the full output.
+8. Theme picker: System / Light / Dark are all readable; resize below 760 px → panes stack, and at the minimum width (480 px) every toolbar and tools button, the JSONPath box and *Dismiss* stay visible (rows wrap). Paste compact JSON (one long line without spaces) → it wraps inside the pane; nothing is hidden at the right edge.
+9. Open `big.json` (above 2 MiB) → "Large file" notice saying the first 1 MiB is shown; the preview ends there; Format works; Save writes the full output.
 10. Close the window with unsaved edits → confirmation → Cancel keeps the window.
-
-v0.2.0 additions:
-
 11. Type `$[*].name` in the JSONPath box with `people.json` loaded → Enter → three names, "Query found 3 matches". Type `$[` → red error with position; nothing runs.
 12. Convert *to TypeScript* and *to JSON Schema* → output appears; *Save output…* suggests `people.ts` / `people.schema.json`.
 13. Copy a modified version of the input, then *Compare with clipboard* → colored `+`/`-`/`~` lines and a summary. *Compare with file…* with an invalid file → the error names the file.
-14. *Tree view* → expand and collapse nodes; open a large array file (e.g. 1,000,000 elements) → *Show 500 more*; scrolling stays smooth; edit the input → "out of date".
+14. *Tree view* → expand and collapse nodes; open `big.json` → *Show 500 more*; scrolling stays smooth; edit the input → "out of date".
 15. Highlighting is readable in the System, Light and Dark themes; selection, cursor movement, copy and paste in the input behave normally.
 16. *Help → Check for updates…* (with network): the dialog shows the installed version and, within 10 s, the result. While checking, the window stays responsive and *Cancel* closes the dialog. With the network off: a "could not connect" message and *Try again*. When an update exists: notes, the file for this installation type, *Download* opens the browser, *Copy link* works. *Help → About* does not contact the network. `jsonfmt-gui update` refuses with a pointer to the CLI and the Help menu.
+
+### What GitHub Actions covers, and what needs a person
+
+| Automated in the `Release` workflow (each native runner) | Needs an interactive desktop |
+|---|---|
+| release-profile tests; `--version` of both binaries; archive contents, permissions and extraction; architecture and Windows subsystem; `.deb`/`.dmg` metadata | the warning text and allow procedure (I3) |
+| CLI smoke from every archive and package; GUI process starts and stays up for a few seconds (Linux under Xvfb) | everything the GUI draws or reacts to (steps 1–16), light and dark themes |
+| Windows NSIS: silent install, PATH in a new shell, GUI start, reinstall, uninstall; Linux `.deb` install, GUI start under Xvfb, removal | Wayland and real X11 sessions; native file dialogs; clipboard |
+| `SHA256SUMS`, `manifest.json`, exact 12-file set, provenance attestations | `gh attestation verify` from a user's machine (I1); the real update check (C2, step 16) |
+
+### Results so far (local development builds, not release packages)
 
 | OS | Result |
 |---|---|

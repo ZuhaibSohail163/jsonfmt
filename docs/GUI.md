@@ -10,16 +10,16 @@ for the few intentional presentation differences).
 - From a terminal: `jsonfmt-gui` or `jsonfmt-gui data.json` (opens the file).
   `jsonfmt-gui --help` lists the keyboard shortcuts.
 - Each launch opens its own window. *Decision (Task 1042):* there is no single-instance
-  forwarding in v0.1.0. A second launch opens a second, independent window, and CLI
+  forwarding. A second launch opens a second, independent window, and CLI
   invocations are never affected.
 
 ## Layout
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────────────┐
-│ [Format] [Minify] [Validate] [Convert] [to XML ▾]       [Indent: 2 ▾] [☐ Sort keys] │
-│ [Open…] [Paste (replace)] [New] [Save output…] [Copy output]  [Help ▾] [System theme ▾] │
-│ JSONPath [$.items[*].name] ☐ Show paths [Run query] │ [Compare with file…] [Compare with clipboard] [Tree view] │
+│ [Format] [Minify] [Validate] [Convert] [to XML ▾] [Indent: 2 ▾] [☐ Sort keys]       │
+│ [Open…] [Paste (replace)] [New] [Save output…] [Copy output] [Help ▾] [System theme ▾] │
+│ JSONPath [$.items[*].name] ☐ Show paths [Run query] [Compare with file…] [Compare with clipboard] [Tree view] │
 │ ✓ Format done in 7 ms.                                                [Dismiss]   │
 ├──────────────────────────────────────┬────────────────────────────────────────────┤
 │ Input · people.json (unsaved edits)  │ Output · JSON · 342 bytes      [Text][Tree] │
@@ -29,8 +29,11 @@ for the few intentional presentation differences).
 
 - Below 760 px of width the panes stack vertically. The minimum window size is 480×360.
 - The "CSV formulas" picker appears only when CSV is the selected target.
-- The tools row does not wrap (iced rows never do). It fits the default 1100 px window; on
-  narrower windows its controls are compressed, so widen the window if labels are cut off.
+- Nothing is cut off at the right edge. The toolbar and tools rows wrap onto further lines in
+  narrow windows; the JSONPath box has a fixed width so the row can wrap. Status messages wrap,
+  including long file paths. The input and output text wraps inside its pane, also compact
+  (minified) JSON without spaces, which wraps inside long tokens when needed; the panes scroll
+  vertically, so there is no horizontal scrolling.
 - Unavailable actions are disabled, and their tooltip says why (e.g. "Type, paste or open JSON
   to enable", "Run an operation to produce output first").
 - The output header shows "out of date (input changed)" after you edit the input.
@@ -161,11 +164,15 @@ are pending manual checks (see [TESTING.md](TESTING.md#manual-gui-smoke-test)).
     the output of newer input.
   - Cancellation is cooperative: the background thread finishes its current parse, but the
     result is dropped. The engine has no mid-parse interruption.
-- **Large inputs:** files over 2 MiB open in read-only "large file" mode. The editor shows a
-  64 KiB preview, and operations use the whole file. Choose **New** to return to editing.
-  This keeps the editor responsive; editing multi-megabyte text in place is a v0.2.0 topic.
+- **Large inputs:** files over 2 MiB open in read-only "large file" mode. The editor shows the
+  first 1 MiB as a preview (the notice says so), and operations use the whole file. Choose
+  **New** to return to editing. Editing multi-megabyte text in place is a later topic.
 - **Large outputs:** the output pane shows at most the first 1 MiB; **Save output** and
-  **Copy output** always use the complete result.
+  **Copy output** always use the complete result, and the status line says when the view is
+  shortened.
+- Why 1 MiB: the editor widget loads its text on the UI thread, which takes about 1.3 s per MiB
+  of formatted JSON (0.26 s for minified JSON) on a current desktop. Larger previews would make
+  the window stop responding for several seconds ([BENCHMARKS.md](BENCHMARKS.md)).
 - The 64 MiB / depth-100 limits are the same as the CLI's ([SPEC.md §7](SPEC.md#7-resource-limits-task-1070)).
 
 ## Files and unsaved work (Tasks 1036, 1074)
@@ -194,7 +201,7 @@ There are two ways to paste, and they behave differently on purpose:
 |---|---|---|
 | Effect | replaces the **whole** input with the clipboard text | standard editor paste: inserts at the cursor, or replaces the selected text |
 | Cursor afterwards | start of the document | end of the inserted text |
-| Unsaved edits in the input | asks "Replace the whole input with the clipboard text?" first; Cancel keeps everything | no question (normal editing; undo is not available in v0.1.0) |
+| Unsaved edits in the input | asks "Replace the whole input with the clipboard text?" first; Cancel keeps everything | no question (normal editing; undo is not available) |
 | Clipboard text identical to the input | nothing changes ("already matches"), so a double click is harmless | inserts again, like any editor |
 | Large text (> 2 MiB) | opens the read-only large-input preview | inserted into the editor |
 | Result | an **untitled, unsaved** document (title shows "•") | the edited current document |

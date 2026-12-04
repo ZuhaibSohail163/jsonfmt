@@ -71,4 +71,16 @@ here (required by [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)).
 - Possible later improvements: a streaming path for validate/minify (no tree), and a faster
   global allocator on Windows.
 - GUI: the text editor widget is the limiting factor for very large text, hence the 2 MiB
-  editable-input threshold and the 1 MiB output preview ([GUI.md](GUI.md)).
+  editable-input threshold and the 1 MiB input and output previews ([GUI.md](GUI.md)).
+  Measured 2026-12-04 (Windows 11, release build, `text_editor::Content::with_text`, which runs
+  on the UI thread): formatted JSON with ~31-byte lines takes 0.73 s for 512 KiB, 1.30 s for
+  1 MiB, 2.97 s for 2 MiB and 4.89 s for 4 MiB; minified (one line) 0.05 s for 64 KiB, 0.26 s for
+  1 MiB and 0.49 s for 2 MiB; 2 MiB of very short lines (`  1,`) 3.76 s. A fully editable 2 MiB
+  input therefore pauses the window for up to about 3–4 s when it is loaded. Previews larger
+  than 1 MiB need a widget that loads only the visible lines (later release).
+- Very large documents, 2026-12-04 (Windows 11, release builds, compact generated data):
+  `jsonfmt format` of 9.5 MB takes 0.41 s (peak ~153 MB) and of 60 MiB 2.24 s (peak ~0.9 GB,
+  92 MB output); 70 MiB is refused at once with exit 5 (64 MiB limit). In the GUI's own code
+  path (measured without a window) the 60 MiB file loads into large-file mode in 0.26 s,
+  formats on the worker thread in 2.0 s, and its 1 MiB output preview takes 0.93 s to show;
+  Save and Copy use the full 92 MB result.
