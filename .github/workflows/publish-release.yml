@@ -54,10 +54,13 @@ jobs:
       - name: The release must be an existing draft
         run: |
           info="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish,url)" \
-            || { echo "::error::no release $TAG"; exit 1; }
+            || { echo "::error::could not read release $TAG (it does not exist, or the API request failed; see above)"; exit 1; }
           [[ "$(jq -r .isDraft <<<"$info")" == "true" ]] || { echo "::error::$TAG is already published"; exit 1; }
+          # Drafts made by release.yml target a full commit SHA; anything else is not a reviewed draft.
+          target="$(jq -r .targetCommitish <<<"$info")"
+          [[ "$target" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::draft target '$target' is not a full commit SHA"; exit 1; }
           echo "PRERELEASE=$(jq -r .isPrerelease <<<"$info")" >> "$GITHUB_ENV"
-          echo "TARGET_SHA=$(jq -r .targetCommitish <<<"$info")" >> "$GITHUB_ENV"
+          echo "TARGET_SHA=$target" >> "$GITHUB_ENV"
           echo "Draft: $(jq -r .url <<<"$info") @ $(jq -r .targetCommitish <<<"$info")" >> "$GITHUB_STEP_SUMMARY"
       - name: Re-verify the draft's assets
         run: |
@@ -75,21 +78,18 @@ jobs:
           done
       - name: Publish
         run: |
-          # A tag pushed after the draft was made would be used as-is by GitHub;
-          # refuse if it exists and points anywhere but the reviewed commit.
-          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null || true)"
-          if [[ -n "$existing" && "$existing" != "$TARGET_SHA" ]]; then
-            echo "::error::tag $TAG already exists at $existing, not at the reviewed commit $TARGET_SHA"; exit 1
-          fi
+          # A tag pushed after the draft was made would be used as-is by GitHub; refuse
+          # if it exists and points anywhere but the reviewed commit, or cannot be checked.
+          bash scripts/release-tag.sh check "$GITHUB_REPOSITORY" "$TAG" "$TARGET_SHA" --allow-missing
           latest=true; [[ "$PRERELEASE" == "true" ]] && latest=false
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,url --jq '"Published: \(.url) (draft=\(.isDraft))"' >> "$GITHUB_STEP_SUMMARY"
       - name: Tag check
         run: |
-          sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null || true)"
-          echo "Tag $TAG -> ${sha:-missing} (draft target: $TARGET_SHA)" >> "$GITHUB_STEP_SUMMARY"
-          [[ -n "$sha" ]] || { echo "::error::tag $TAG was not created"; exit 1; }
-          # Drafts made by release.yml target a full commit SHA; the tag must point at it.
-          if [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ && "$sha" != "$TARGET_SHA" ]]; then
-            echo "::error::tag $TAG points at $sha, not at the reviewed commit $TARGET_SHA"; exit 1
-          fi
+          # The release must now be published, and its tag must exist and resolve
+          # (annotated tags included) to the reviewed commit.
+          info="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName)"
+          [[ "$(jq -r .isDraft <<<"$info")" == "false" && "$(jq -r .tagName <<<"$info")" == "$TAG" ]] \
+            || { echo "::error::release $TAG is not published under that tag"; exit 1; }
+          bash scripts/release-tag.sh check "$GITHUB_REPOSITORY" "$TAG" "$TARGET_SHA" --require
+          echo "Tag $TAG -> $TARGET_SHA (the reviewed commit)" >> "$GITHUB_STEP_SUMMARY"

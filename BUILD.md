@@ -118,6 +118,8 @@ Possible additions, each needing a change to decision D3: CLI-only archives for
 | `scripts/checksums.sh <dir> <version>` | writes and re-verifies `SHA256SUMS` (binary mode) and `manifest.json` |
 | `scripts/verify-release-assets.sh <dir> <version> [--target T] [--complete] [--run] [--gui] [--cli-only]` | asset names, archive contents, entry names, permissions, extraction, architecture, PE subsystem, `.deb`/`.dmg` metadata, `--version`, CLI smoke test, GUI launch, checksums. Checks it cannot run on the host are reported as SKIP |
 | `scripts/release-notes.sh <version>` | draft release body: CHANGELOG section + downloads, checksums, signing status |
+| `scripts/release-tag.sh check <repo> <tag> <commit> --allow-missing\|--require`, `… release-absent <repo> <tag>` | tag-to-commit and draft-existence checks used by `release.yml` and `publish-release.yml`. Reads the HTTP status (`gh api --include`): only a 404 with the repository confirmed readable means "no tag", only gh's "release not found" means "no release"; authentication, permission, rate-limit, server, network and malformed responses fail. Annotated tags are followed to their commit |
+| `scripts/test-release-tag.sh` | 46 regression tests for `release-tag.sh` against a fake `gh` (no network); run by the CI job `release scripts` |
 
 ### Verifying a download
 
