@@ -74,11 +74,13 @@ npass=0; nskip=0; nfail=0
 pass() { npass=$((npass+1)); echo "  PASS  $*"; }
 skip() { nskip=$((nskip+1)); echo "  SKIP  $*"; }
 bad()  { nfail=$((nfail+1)); echo "  FAIL  $*"; }
-check() { local msg="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$msg"; else bad "$msg"; fi; }
+# shellcheck source=scripts/release-verify-lib.sh
+source "$repo/scripts/release-verify-lib.sh" # run_check, launch_gui, tar listings, disk images
+check() { run_check "$@"; } # shows the command's output when it fails
 
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 host="${HOST_TARGET:-$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')}"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d)"; trap 'detach_all; rm -rf "$tmp"' EXIT
 
 # ---- binary checks ----------------------------------------------------------
 pe_subsystem() { # PE file -> subsystem number (2 = GUI, 3 = console)
@@ -115,21 +117,6 @@ run_binaries() { # dir-with-binaries target label [gui]
   [[ "$out" == "jsonfmt-gui $version" ]] && pass "$label: jsonfmt-gui --version = $out" || bad "$label: jsonfmt-gui --version = '$out'"
   [[ $gui -eq 1 ]] || return 0
   launch_gui "$g" "$label"
-}
-launch_gui() { # path label
-  local g="$1" label="$2"
-  if [[ "$(uname -s)" == Linux ]]; then
-    if [[ -z "${GUI_LAUNCH_WRAPPER:-}" && -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
-      skip "$label: GUI launch (no display; set GUI_LAUNCH_WRAPPER=\"xvfb-run -a\")"; return
-    fi
-    local code=0; ${GUI_LAUNCH_WRAPPER:-} timeout 8 "$g" >/dev/null 2>&1 || code=$?
-    [[ $code -eq 124 ]] && pass "$label: GUI started and kept running for 8 s" || bad "$label: GUI exited with code $code within 8 s"
-  else
-    "$g" >/dev/null 2>&1 & local pid=$!
-    sleep 8
-    if kill -0 "$pid" 2>/dev/null; then pass "$label: GUI started and kept running for 8 s"; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-    else wait "$pid"; bad "$label: GUI exited with code $? within 8 s"; fi
-  fi
 }
 
 # ---- archive checks ---------------------------------------------------------
@@ -181,23 +168,29 @@ check_deb() { # asset target
   local v arch; v="$(dpkg-deb -f "$dist/$a" Version)"; arch="$(dpkg-deb -f "$dist/$a" Architecture)"
   [[ "$v" == "$version" ]] && pass "$a: package version $v" || bad "$a: package version '$v'"
   [[ "$arch" == amd64 ]] && pass "$a: architecture $arch" || bad "$a: architecture '$arch', expected amd64"
-  local c; c="$(dpkg-deb -c "$dist/$a")"
+  # Modes as stored in the package. cargo-packager writes member names without the
+  # "./" prefix that dpkg-deb's own packages use, so names are compared normalized.
+  local c; c="$(dpkg-deb -c "$dist/$a")" || { bad "$a: cannot list the package"; return; }
   local b
+  for b in jsonfmt jsonfmt-gui; do check_listed_executable "$c" "usr/bin/$b" "$a"; done
+  local x="$tmp/deb"; mkdir -p "$x"
+  dpkg-deb -x "$dist/$a" "$x" || { bad "$a: cannot extract the package"; return; }
   for b in jsonfmt jsonfmt-gui; do
-    grep -Eq "^-rwxr-xr-x .* \./usr/bin/$b$" <<<"$c" && pass "$a: /usr/bin/$b (755)" || bad "$a: /usr/bin/$b missing or not 755"
+    [[ -f "$x/usr/bin/$b" && ! -L "$x/usr/bin/$b" && -x "$x/usr/bin/$b" ]] \
+      && pass "$a: extracted /usr/bin/$b is an executable regular file" \
+      || bad "$a: extracted /usr/bin/$b is missing, not a regular file or not executable"
+    check_binary "$x/usr/bin/$b" "$t" "$a: $b"
   done
-  local x="$tmp/deb"; mkdir -p "$x"; dpkg-deb -x "$dist/$a" "$x"
-  for b in jsonfmt jsonfmt-gui; do check_binary "$x/usr/bin/$b" "$t" "$a: $b"; done
   run_binaries "$x/usr/bin" "$t" "$a" gui
 }
 check_dmg() { # asset target
   local a="$1" t="$2"
   if ! command -v hdiutil >/dev/null 2>&1; then skip "$a: disk image contents (needs macOS hdiutil)"; return; fi
-  local mnt="$tmp/dmg"; mkdir -p "$mnt"
-  if ! hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dist/$a" >/dev/null; then bad "$a: cannot mount"; return; fi
-  pass "$a: mounts"
+  local mnt="$tmp/dmg-$t" work="$tmp/dmg-work-$t"
+  dmg_verify "$dist/$a" "$work" "$a"
+  dmg_attach "$dist/$a" "$mnt" "$work" "$a" || return
   local app; app="$(ls -d "$mnt"/*.app 2>/dev/null | head -1)"
-  if [[ -z "$app" ]]; then bad "$a: no .app bundle"; hdiutil detach "$mnt" >/dev/null; return; fi
+  if [[ -z "$app" ]]; then bad "$a: no .app bundle"; dmg_detach "$mnt"; return; fi
   pass "$a: contains $(basename "$app")"
   local pv; pv="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null)"
   [[ "$pv" == "$version" ]] && pass "$a: Info.plist CFBundleShortVersionString $pv" || bad "$a: Info.plist version '$pv'"
@@ -208,15 +201,19 @@ check_dmg() { # asset target
   done
   [[ -f "$app/Contents/Resources/THIRD-PARTY-NOTICES.html" ]] && pass "$a: THIRD-PARTY-NOTICES.html in Resources" || bad "$a: THIRD-PARTY-NOTICES.html missing from Resources"
   run_binaries "$app/Contents/MacOS" "$t" "$a" gui
-  hdiutil detach "$mnt" >/dev/null || hdiutil detach -force "$mnt" >/dev/null
+  dmg_detach "$mnt" || bad "$a: could not detach $mnt"
 }
 check_setup() { # asset target
   local a="$1"
   [[ "$(head -c 2 "$dist/$a")" == MZ ]] && pass "$a: Windows executable (MZ header)" || bad "$a: not a Windows executable"
   if command -v 7z >/dev/null 2>&1; then
-    local l; l="$(7z l "$dist/$a" 2>/dev/null | tr -d '\r')"
+    local l rc=0; l="$(7z l "$dist/$a" 2>&1 | tr -d '\r')" || rc=$?
+    if [[ $rc -ne 0 ]]; then
+      bad "$a: 7z cannot list the installer (exit $rc)"; printf '%s\n' "$l" | tail -15 | sed 's/^/    /'; return
+    fi
     local b; for b in jsonfmt.exe jsonfmt-gui.exe; do
-      grep -Eq "(^| |/|\\\\)$b\$" <<<"$l" && pass "$a: contains $b" || bad "$a: $b not found in installer"
+      if grep -Eq "(^| |/|\\\\)$b\$" <<<"$l"; then pass "$a: contains $b"
+      else bad "$a: $b not found in installer"; printf '%s\n' "$l" | grep -E '^[0-9-]+ ' | tail -20 | sed 's/^/    /'; fi
     done
   else skip "$a: installer contents (no 7z); install/PATH/uninstall: scripts/smoke-installer-windows.ps1"; fi
 }

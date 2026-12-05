@@ -64,6 +64,15 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked
+      # Release-script helpers on the platforms whose release jobs use them: Windows
+      # PowerShell exit codes; macOS /bin/bash 3.2 with BSD tools. Fake tools only.
+      - name: Installer smoke-test helper (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/test-installer-smoke-lib.ps1
+      - name: Release verification helpers (macOS bash and BSD tools)
+        if: runner.os == 'macOS'
+        run: bash scripts/test-release-verify.sh
 
   headless:
     # The CLI must work with no display server and without the iced runtime (Task 1091).
@@ -115,6 +124,8 @@ jobs:
           shellcheck --severity=error scripts/*.sh
       - name: Release tag and draft checks (mocked GitHub API, no network)
         run: bash scripts/test-release-tag.sh
+      - name: Release verification helpers (.deb listings, disk images, GUI start; fake tools)
+        run: bash scripts/test-release-verify.sh
       - name: Version consistency (Cargo.toml, Cargo.lock, CHANGELOG)
         run: |
           version="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' Cargo.toml)"

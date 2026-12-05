@@ -121,9 +121,12 @@ jobs:
           name: release-inputs
           path: release-inputs
       - run: cp release-inputs/THIRD-PARTY-NOTICES.html .
+      # libxkbcommon-x11-0 and libx11-xcb1 are loaded at run time by winit's X11 backend
+      # (not linked, so ldd does not show them); without libxkbcommon-x11 the GUI panics
+      # at start (exit 101). Ubuntu desktops have both; the runner image may not.
       - name: Linux GUI build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev xvfb
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev xvfb libxkbcommon-x11-0 libx11-xcb1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
         with:
           toolchain: stable
@@ -193,8 +196,11 @@ jobs:
           sudo apt-get install -y "$deb"
           command -v jsonfmt && command -v jsonfmt-gui
           RUN_WITHOUT_DISPLAY=1 bash scripts/smoke-cli.sh jsonfmt
-          code=0; xvfb-run -a timeout 10 jsonfmt-gui || code=$?
-          [[ $code -eq 124 ]] || { echo "GUI exited with $code before the timeout"; exit 1; }
+          code=0; RUST_BACKTRACE=1 xvfb-run -a timeout 10 jsonfmt-gui >gui.log 2>&1 || code=$?
+          if [[ $code -ne 124 ]]; then
+            echo "::error::installed GUI exited with $code before the timeout (101 = Rust panic)"
+            tail -60 gui.log; exit 1
+          fi
           sudo apt-get remove -y "$(dpkg-deb -f "$deb" Package)"
           if command -v jsonfmt; then echo "jsonfmt still installed after removal"; exit 1; fi
 
@@ -224,7 +230,7 @@ jobs:
           pattern: dist-*
           merge-multiple: true
       - name: Libraries for the Linux GUI check (same set as the build job)
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev xvfb
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev xvfb libxkbcommon-x11-0 libx11-xcb1
       - name: SHA-256 checksums and manifest
         run: bash scripts/checksums.sh dist "$VERSION"
       - name: Verify the complete asset set (Linux assets are also run here)

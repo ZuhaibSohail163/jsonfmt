@@ -107,6 +107,11 @@ whole (for example with `spctl --master-disable`).
   *Open Anyway* for that file and changes no system setting.)
 - **Linux:** the `.deb` and archives are not GPG-signed; `sudo apt install ./<file>.deb`
   installs a local file without a signature check, so verify the checksum first.
+- **Linux: `jsonfmt-gui` exits at start with "Library libxkbcommon-x11.so could not be
+  loaded"** (or another missing `libX…` library): the desktop app loads the X11 keyboard and
+  window libraries when it starts. Desktop installations include them; on a minimal system
+  install them with `sudo apt install libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxrandr2
+  libxi6`. The `jsonfmt` CLI does not need them.
 - **`jsonfmt` not found after installing on Windows:** open a *new* terminal; already-open
   terminals keep their old PATH. Check with `Get-Command jsonfmt`. The entry is
   `%LOCALAPPDATA%\JSON Formatter` in your *user* PATH.
