@@ -17,7 +17,7 @@ pass() { echo "PASS $*"; }
 skip() { echo "SKIP $*"; }
 bad()  { echo "FAIL $*"; }
 
-passed=0; failed=0
+passed=0; failed=0; skipped=0
 ok()  { passed=$((passed + 1)); echo "  PASS  $1"; }
 nok() { failed=$((failed + 1)); echo "  FAIL  $1"; [[ -n "${2:-}" ]] && printf '%s\n' "$2" | sed 's/^/        /'; }
 # expect <description> <regex that RESULTS must match> [<regex it must not match>]
@@ -122,6 +122,12 @@ Library libxkbcommon-x11.so could not be loaded." >&2; echo "stack backtrace: (R
 mkgui quits 'exit 0'
 export GUI_LAUNCH_SECONDS=1
 for mode in background timeout; do
+  # The timeout mode is the Linux path and needs coreutils `timeout`, which macOS
+  # does not have (there launch_gui uses the background mode). Skip it visibly.
+  if [[ "$mode" == timeout ]] && ! command -v timeout >/dev/null 2>&1; then
+    skipped=$((skipped + 1)); echo "  SKIP  timeout mode: no 'timeout' command on this OS (Linux-only path; CI runs it on Linux)"
+    continue
+  fi
   export GUI_LAUNCH_MODE=$mode DISPLAY=:99 GUI_LAUNCH_WRAPPER=""
   RESULTS="$(launch_gui "$work/stays" gui)"
   expect "$mode: a GUI that keeps running passes" '^PASS gui: GUI started and kept running' '^FAIL'
@@ -144,5 +150,5 @@ expect "run_check: failure fails" '^FAIL smoke'
 grep -q 'SMOKE FAIL: csv conversion' <<<"$OUT" && ok "run_check: …and shows the command's output" || nok "run_check output" "$OUT"
 
 echo
-echo "release-verify tests: $passed passed, $failed failed"
+echo "release-verify tests: $passed passed, $failed failed, $skipped skipped"
 [[ "$failed" -eq 0 ]]
