@@ -217,8 +217,13 @@ the release's source archive). Large file (about 7 MB, a 1,000,000-element array
 | OS | Result |
 |---|---|
 | Windows 11 x64 | Steps 1–2 verified by screenshot on 2026-11-21 (dark system theme). In Phase 3, `cargo run-gui -- <file>` opened the window with the file loaded (title checked). On 2026-12-02 the v0.2.0 window was launched with `people.json` and with an invalid fixture and captured (window only): the tools row, the Text/Tree switch and JSON highlighting in the dark system theme render correctly. A window-targeted interaction attempt (messages posted only to the test window, no global input) confirmed one click: Format produced highlighted output. Further clicks and all typed text did not take effect (iced ignores keyboard input in a window without real focus). **Steps 3–15 are therefore not verified by hand**; they are covered by automated state and view tests. The light theme was not viewed. |
-| macOS | not yet run |
-| Linux | not yet run (the `Release` workflow launches the GUI under Xvfb; not yet run) |
+| macOS | not yet run by hand (automated in the v0.2.0 release runs: disk image mounted, app run and GUI start on `macos-15` and `macos-15-intel`) |
+| Linux | not yet run by hand (automated in the v0.2.0 release runs: GUI start under Xvfb and the `.deb` install test passed on `ubuntu-22.04`) |
+
+**v0.2.0 release packages (published 2026-12-05):** no manual step I1–I6, C1–C3 or 1–16 has
+been recorded on any OS yet. The only check with a published package: the Windows CLI archive
+(extracted, not installed) printed `jsonfmt 0.2.0`, passed `scripts/smoke-cli.ps1` and ran
+`jsonfmt update --check` against the live API (part of C1/C2; Windows only).
 
 ## Documentation examples
 
@@ -240,10 +245,17 @@ repository's relative links and anchors valid.
   a downloaded file), so CI does not run them.
 - Update checking (Task 1063) is tested against local mock servers and a realistic fixture.
   The real GitHub API was contacted on 2026-12-03 (debug and release CLI): TLS and HTTP
-  worked, but the answer was **HTTP 404 because the repository is private**. A successful
-  check against a published release has not been observed. The GUI update dialog is covered
-  by state and view tests only; it has not been operated by hand.
-- The installer upgrade test reinstalls the same version. A true N-1 → N upgrade can only run
-  after a first public release.
+  worked, but the answer was **HTTP 404 because the repository was still private**. After the
+  v0.2.0 publication (2026-12-05) the released Windows CLI archive's `jsonfmt update --check`
+  and `--json` succeeded against the real API ("up to date", exit 0). Not yet observed: macOS,
+  Linux, installed packages, an available update (first possible with the next release) and
+  `--pre`. The GUI update dialog is covered by state and view tests only; it has not been
+  operated by hand.
+- The installer upgrade test reinstalls the same version. A true N-1 → N upgrade (0.2.0 → next)
+  can run from the next release on.
+- v0.2.0 passed the automated release validation on native runners for all four targets
+  (RELEASE_CHECKLIST.md, "v0.2.0 release record"), but the
+  [manual steps](#manual-gui-smoke-test) (I1–I6, C1–C3, 1–16) were **not** performed before
+  publication and remain outstanding.
 - `packaging.yml` assumes `winget` is present on the `windows-latest` runner image. If it is
   not, install it in that job first.

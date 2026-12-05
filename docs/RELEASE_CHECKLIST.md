@@ -7,38 +7,54 @@ and do not block the GitHub release.
 
 Gate status legend: ☐ open · ☑ done (with evidence) · ⊘ waived (with written reason)
 
+The marks below record **v0.2.0** (published 2026-12-05; evidence in
+[v0.2.0 release record](#v020-release-record-published-2026-12-05)). Reset them to ☐ for the
+next release.
+
 ## Gate 0: repository settings (once; manual, needs repo admin)
 
-- ☐ Branch protection (or a ruleset) on `main`: require PRs, require the status checks
+- ☑ Branch protection (or a ruleset) on `main`: require PRs, require the status checks
   `fmt + clippy`, `test (ubuntu-24.04)`, `test (windows-latest)`, `test (macos-latest)`,
   `headless CLI smoke (Linux)`, `release scripts (Linux CLI archive)`, `MSRV (1.92) build`,
   `cargo-deny`; block force pushes and deletion (Task 1004/1006). `coverage (informational)`
   stays optional. Exact settings: [Repository settings](#repository-settings-once-repository-admin).
-- ☐ `release` environment with a required reviewer and deployments limited to `main`.
-- ☐ Dependabot alerts enabled. (Version updates are active: Dependabot opened update PRs in
-  December 2026.)
-- ☐ Decisions in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md#decisions-to-confirm) confirmed.
+  *Evidence (public rules API, 2026-12-05):* active ruleset "Protect main" with deletion and
+  force-push blocking, pull request required (0 approvals), exactly these 8 checks.
+- ☑ `release` environment with a required reviewer and deployments limited to `main`.
+  *Evidence:* environment `release` has `required_reviewers` and a custom branch policy; the
+  `Publish release` run deployed to it from `main`. Tag ruleset "Protect release tags" active.
+- ☐ Dependabot alerts enabled: not visible without admin access; confirm in *Settings →
+  Advanced Security*. (Version updates are active: Dependabot runs on `main` 2026-12-05.)
+- ☐ Decisions in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md#decisions-to-confirm)
+  confirmed: D21 decided (repository public); D1–D12 still unconfirmed (v0.2.0 shipped with
+  these defaults).
 
 ## Gate 1: code quality (every release candidate)
 
-- ☐ CI green on the release commit (all jobs above).
-- ☐ `cargo deny check` clean, with no ignored advisories (or each ignore justified in `deny.toml`).
-- ☐ No open P1 bugs; CHANGELOG / release notes drafted.
-- ☐ Version bumped in `Cargo.toml` (`[workspace.package] version`); `Cargo.lock` updated and committed.
+- ☑ CI green on the release commit (all jobs above): CI run 47497171976 (push to `main`,
+  `d08946b`) succeeded.
+- ☑ `cargo deny check` clean, with no ignored advisories (or each ignore justified in `deny.toml`):
+  `cargo-deny` job of the same run.
+- ☑ No open P1 bugs known; CHANGELOG / release notes drafted (published notes are identical to
+  `scripts/release-notes.sh 0.2.0`).
+- ☑ Version bumped in `Cargo.toml` (`[workspace.package] version`); `Cargo.lock` updated and
+  committed (`scripts/check-version.sh` in `prepare`).
 
 ## Gate 2: release candidate build (manual `Release` workflow, version `X.Y.Z-rc.N`)
 
-- ☐ `release.yml` succeeded: `prepare`, `build` for all four targets, `assemble` (and `draft`
-  if requested). Link the run.
-- ☐ Each target: release-profile tests, `--version` of both binaries, CLI archive, portable
+- ☑ `release.yml` succeeded: `prepare`, `build` for all four targets, `assemble` (and `draft`
+  if requested). Link the run. *Candidate:* run 47497483440; *final 0.2.0:* run 47503665768
+  (every job and step green; installer steps ran on their platforms).
+- ☑ Each target: release-profile tests, `--version` of both binaries, CLI archive, portable
   archive (Windows, Linux), desktop package, `verify-release-assets.sh --run --gui` on the
   native runner, installer test (Windows NSIS install/PATH/new shell/GUI/reinstall/uninstall;
   Linux `.deb` install + Xvfb GUI launch + removal; macOS `.dmg` mounted, app binaries run and
   GUI launched by the verifier).
-- ☐ `assemble`: `SHA256SUMS` and `manifest.json` generated and `--complete` verification passed
+- ☑ `assemble`: `SHA256SUMS` and `manifest.json` generated and `--complete` verification passed
   (exactly the 12 files in [BUILD.md](../BUILD.md#release-assets)). Spot-check one asset after
-  downloading (`sha256sum --check --ignore-missing SHA256SUMS`).
-- ☐ Contents as specified in [BUILD.md](../BUILD.md#release-assets): installers, disk images
+  downloading (`sha256sum --check --ignore-missing SHA256SUMS`): all 10 packages re-checked
+  after publication.
+- ☑ Contents as specified in [BUILD.md](../BUILD.md#release-assets): installers, disk images
   and portable archives hold both binaries. CLI archives hold only `jsonfmt`, LICENSE,
   README.md, CLI.md and THIRD-PARTY-NOTICES.html.
 
@@ -47,6 +63,11 @@ Gate status legend: ☐ open · ☑ done (with evidence) · ⊘ waived (with wri
 The procedure is [TESTING.md, "Manual GUI smoke test"](TESTING.md#manual-gui-smoke-test):
 installation steps I1–I6, CLI steps C1–C3 and desktop steps 1–16. Record every result in a
 copy of [RC_TEST_RECORD.md](RC_TEST_RECORD.md).
+
+**v0.2.0: outstanding.** No Gate 3 results were recorded before publication; v0.2.0 was
+published on the automated evidence of Gates 1, 2 and 4. Run these steps with the **published
+v0.2.0 packages** and record them; a defect found becomes a 0.2.1 hotfix
+([Rollback and hotfix protocol](#rollback-and-hotfix-protocol-task-1079)).
 
 - ☐ Windows 10/11 x64: I1–I6, C1–C2, steps 1–16 (C1 in a **new** PowerShell after installing).
 - ☐ macOS Apple Silicon: I1–I6 (no portable archive), C1–C2, steps 1–16.
@@ -60,15 +81,17 @@ copy of [RC_TEST_RECORD.md](RC_TEST_RECORD.md).
 
 ## Gate 4: security and legal
 
-- ☐ Network access only as approved (ADR 0012): `tests/architecture.rs` passes, so the only HTTP
+- ☑ Network access only as approved (ADR 0012): `tests/architecture.rs` passes, so the only HTTP
   client is `ureq` + rustls in `jsonfmt-core` infrastructure, used only by the user-initiated
   update check. `cargo tree -e normal` shows no other HTTP/TLS crate, and PRIVACY.md matches
-  the behavior.
-- ☐ THIRD-PARTY-NOTICES.html regenerated for this lockfile and included in every package.
-- ☐ Signing (when certificates exist): macOS notarized DMG passes Gatekeeper on a clean Mac
+  the behavior. *Evidence:* architecture tests in the green CI test jobs on `d08946b`; dependency
+  re-audit 2026-12-04 (IMPLEMENTATION_STATUS.md).
+- ☑ THIRD-PARTY-NOTICES.html regenerated for this lockfile and included in every package
+  (`prepare` job; package contents checked by the verifier).
+- ⊘ Signing (when certificates exist): macOS notarized DMG passes Gatekeeper on a clean Mac
   (Task 1054); Windows binaries and installer have a valid Authenticode signature with the
   correct publisher (Task 1055). Until then: ⊘ waived only through a written, approved waiver
-  (for v0.2.0: [proposed waiver](#gate-4-waiver-proposal-for-v020-unsigned-release)), with the
+  (for v0.2.0: [approved waiver](#gate-4-waiver-proposal-for-v020-unsigned-release)), with the
   unsigned-build notes in README, TROUBLESHOOTING and the release notes.
 
 ## Go / no-go
@@ -201,21 +224,91 @@ Pushing a branch or a tag never starts `release.yml` or `publish-release.yml`: b
    release* in the web UI, after the same review.
 8. After publishing: download one asset from the public page and verify it against
    `SHA256SUMS`. Then run the `Packaging manifests` workflow, a separate approval (Go/no-go
-   steps 3–5). Change the CHANGELOG heading `## [X.Y.Z]: unreleased` to the release date in a
-   follow-up commit.
+   steps 3–5). Change the CHANGELOG heading `## [X.Y.Z]: unreleased` to
+   `## [X.Y.Z] - YYYY-MM-DD` (the publication date) in a follow-up commit.
 
 Never create or push a `vX.Y.Z` tag by hand: it starts nothing, and a tag at a different commit
 makes `release.yml` and `publish-release.yml` refuse to continue.
 
-## v0.2.0 release candidate
+## v0.2.0 release record (published 2026-12-05)
+
+Verified after publication on 2026-12-05 against the public GitHub API and the downloaded
+assets (read-only; nothing was changed on GitHub).
+
+| Item | Result |
+|---|---|
+| Release | [v0.2.0](https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.0) "JSON Formatter v0.2.0", published 2026-12-05 12:26:33 UTC; not a draft, not a pre-release; the only release of the repository |
+| Tag and commit | `v0.2.0` → commit `d08946b053a789a1c6ba7758d85530bf5e2a9ec9` (merge of PR #10); release target is the same full SHA; `main` was at this commit |
+| Version | 0.2.0 in `Cargo.toml`, `Cargo.lock`, `manifest.json` and every asset name; the released Windows binaries report `jsonfmt 0.2.0` / `jsonfmt-gui 0.2.0` |
+| Release notes | identical to `scripts/release-notes.sh 0.2.0` at `d08946b` (CHANGELOG section + downloads, verification and unsigned-build sections) |
+| Assets | 12 = 10 packages + `SHA256SUMS` + `manifest.json`; `verify-release-assets.sh --complete` confirms the set |
+| Checksums | `sha256sum -c SHA256SUMS`: 10/10 OK; `manifest.json` matches `SHA256SUMS`; GitHub's per-asset digests match |
+| Provenance | each of the 10 packages has 1 SLSA v1 build provenance attestation (Sigstore bundle) from `release.yml` run 47503665768, `refs/heads/main`, commit `d08946b`; `Publish release` ran `gh attestation verify` on every package before publishing. `SHA256SUMS` and `manifest.json` are not attested (by design: the attestation subjects are the files listed in `SHA256SUMS`) |
+| Workflow runs | CI on `main` `d08946b`: 47497171976 ✓ · `Release` candidate: 47497483440 ✓ (draft) · `Release` 0.2.0: 47503665768 ✓ (draft) · `Publish release`: 47519556983 ✓ (`release` environment, steps: confirmation, draft check, asset re-verification, provenance, publish, tag check) |
+| Update check | the released Windows CLI (`jsonfmt-cli-…-windows-msvc.zip`, extracted, not installed) ran `jsonfmt update --check` and `--json` against the live API: "JSON Formatter 0.2.0 is up to date", exit 0, channel stable, latest 0.2.0 |
+
+**Cross-platform automated release validation (passed on native GitHub-hosted runners, run
+47503665768; the same jobs passed in the candidate run 47497483440):**
+
+| Target | Runner | Automated checks that passed |
+|---|---|---|
+| `x86_64-pc-windows-msvc` | `windows-latest` | release-profile tests; version metadata; CLI and portable archives; NSIS installer; asset verification with `--run --gui` (CLI smoke, GUI kept running 8 s); **installer test on a clean runner**: silent install, PATH entry, CLI smoke from a new shell, GUI start, reinstall without duplicate PATH entry, uninstall |
+| `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | release-profile tests; archives and `.deb`; asset verification with `--run --gui` under Xvfb; **`.deb` installer test**: install, `/usr/bin` binaries, GUI start under Xvfb, removal |
+| `aarch64-apple-darwin` | `macos-15` | release-profile tests; CLI archive and `.dmg`; asset verification with `--run --gui`: disk image verified and mounted (licence-agreement handling), app bundle and `Info.plist` version, binary architecture, CLI smoke, GUI start |
+| `x86_64-apple-darwin` | `macos-15-intel` | the same as Apple Silicon, natively on Intel |
+| all | `ubuntu-24.04` (`assemble`) | `SHA256SUMS`, `manifest.json`, `--complete` verification of the 12 files, Linux assets run again, provenance attestations |
+
+This confirms on native runners that the fixes for the second rc.1 attempt's failures work
+(Windows installer-test helper, macOS `hdiutil` licence agreement, `.deb` mode check, Linux GUI
+start after adding `libxkbcommon-x11-0` and `libx11-xcb1`; the Linux panic's exact cause was not
+captured, so it stays "likely"). It is **automated** validation: GUI starts were checked for
+"keeps running", not operated by a person.
+
+**Local re-check on Windows 11 (2026-12-05, downloaded assets):** `verify-release-assets.sh
+<dir> 0.2.0 --complete --run` (no `--gui`, so no window was opened): 46 passed, 8 skipped (the
+`.dmg`, `.deb`, NSIS contents and non-Windows binaries need native tools), 5 failed. The 5
+failures are a limitation of running the verifier on Windows, not of the assets: Git Bash cannot
+keep the executable bit on extracted Linux/macOS binaries, while the archive listings show
+`-rwxr-xr-x` for every one of them (that check passed). See post-release task 7.
+
+**Not done (outstanding):** Gate 3 manual tests on every OS; `jsonfmt update` and the GUI
+update dialog by hand on each OS (C2, step 16); exact SmartScreen/Gatekeeper texts (I3);
+benchmarks per OS; `gh attestation verify` by a user (I1; done by the publish workflow, not
+repeated locally because the GitHub CLI is not installed here); Homebrew and WinGet.
+
+### Post-release tasks (v0.2.0)
+
+1. **Gate 3 with the published packages** on Windows, macOS (Apple Silicon; Intel if available)
+   and Linux (X11 and Wayland), recorded in a copy of [RC_TEST_RECORD.md](RC_TEST_RECORD.md):
+   completes tasks 1035–1037, 1061, 1062, the manual parts of 1044, 1047, 1048 and 1063.
+2. Benchmarks per OS in [BENCHMARKS.md](BENCHMARKS.md).
+3. Confirm Dependabot alerts and decisions D1–D12 (Gate 0).
+4. `Packaging manifests` workflow for 0.2.0 (separate approval), then Homebrew tap and WinGet
+   submission (tasks 1049–1053, 1056); WinGet only after the signing decision (Contradictions
+   §2 in IMPLEMENTATION_STATUS.md).
+5. Before 2027-04-17: move the Linux release build off `ubuntu-22.04` (see "Known limitations"
+   below) or decide a new glibc floor (D3).
+6. Signing (tasks 1054, 1055) before v0.3.0, then remove the Gate 4 waiver; automatic update
+   installation (1117) depends on it.
+7. Tooling, non-blocking: `verify-release-assets.sh` should report the extracted-file
+   executable check as SKIP when it runs on Windows for Linux/macOS assets (the archive-mode
+   check already covers it).
+8. Wording, non-blocking: the published notes say "every release file is attested"; precisely,
+   the 10 packages are, `SHA256SUMS` and `manifest.json` are not. Correct the CHANGELOG/notes
+   template for the next release; the published v0.2.0 notes stay unchanged.
+9. The first true upgrade test (0.2.0 → next version) is required from the next release on
+   (Gate 3, tasks 1047, 1087).
+
+## v0.2.0 release candidate (historical, as of 2026-12-04/05)
 
 v0.2.0 is the first version published as packages. Its features (Tasks 1058–1063, 1100) and the
 release tooling are merged into `main` (PR #4, PR #6). Automatic installation of updates is not
-included (Task 1117). Status on 2026-12-04, in addition to Gates 0–4 (☑ only with evidence):
+included (Task 1117). Status before publication, in addition to Gates 0–4 (☑ only with
+evidence); items closed by the publication are updated with the 2026-12-05 evidence:
 
 - [x] Version 0.2.0 in `Cargo.toml`/`Cargo.lock` and both binaries, checked by
-      `scripts/check-version.sh`; CHANGELOG section `## [0.2.0]` present (heading stays
-      "unreleased" until publication).
+      `scripts/check-version.sh`; CHANGELOG section `## [0.2.0]` present (heading changed to
+      the release date after publication).
 - [x] CI green on `main` after the PR #6 merge (`66948e3`; 9/9 jobs, reported by the maintainer
       2026-12-04).
 - [x] Release tooling: manual `release.yml` (prepare → build → assemble → optional draft),
@@ -237,22 +330,27 @@ included (Task 1117). Status on 2026-12-04, in addition to Gates 0–4 (☑ only
       previews are display-only). Larger previews and a virtualized viewer are v0.3.0 proposals
       (IMPLEMENTATION_STATUS.md, "v0.3.0 backlog"). Only release-blocking defects change code
       from here on.
-- [ ] **D21: the repository must be public** before the candidate (still private on
-      2026-12-04). While it is private, the `assemble` job cannot create attestations, so no
-      draft is created; downloads and `jsonfmt update` also need anonymous access.
-- [ ] Repository settings applied ([Repository settings](#repository-settings-once-repository-admin)),
-      in particular the `release` environment.
+- [x] **D21: the repository is public** (anonymous API access confirmed 2026-12-05).
+- [x] Repository settings applied ([Repository settings](#repository-settings-once-repository-admin)),
+      in particular the `release` environment (Gate 0 evidence above; Dependabot alerts still
+      to confirm).
 - [x] Gate 4 waiver approved (below), or signing set up.
-- [ ] `Release` workflow run for `0.2.0-rc.1` observed for all four targets (never run yet). The
-      Linux x86_64 and macOS packages, the installer tests and the attestations exist only
-      after that run.
-- [ ] Gate 3 with the candidate's packages on every platform, recorded in a copy of
-      [RC_TEST_RECORD.md](RC_TEST_RECORD.md). So far only launch, highlighting and one Format
-      click were confirmed on Windows with a development build.
-- [ ] Real update check: `jsonfmt update --check` (and `--pre` if a candidate is published as a
-      pre-release) against the public API on each OS, and the GUI dialog (step 16, C2).
-- [ ] Provenance: `gh attestation verify` passes for downloaded assets (I1).
-- [ ] Candidate draft reviewed, final draft reviewed, **publication explicitly approved**.
+- [x] `Release` workflow observed for all four targets: two failed `0.2.0-rc.1` attempts
+      (runs 47429633268 and 47433765560, fixed in PR #9 and PR #10; IMPLEMENTATION_STATUS.md,
+      "Defects"), then the
+      candidate run 47497483440 and the final run 47503665768, both fully green at `d08946b`.
+- [ ] **Outstanding:** Gate 3 on every platform, recorded in a copy of
+      [RC_TEST_RECORD.md](RC_TEST_RECORD.md) (now with the published v0.2.0 packages). Before
+      publication only launch, highlighting and one Format click were confirmed on Windows with
+      a development build.
+- [ ] **Partly done:** real update check. The released Windows CLI ran `jsonfmt update --check`
+      and `--json` against the public API on 2026-12-05 (up to date, exit 0). Outstanding:
+      macOS and Linux, the installed (not extracted) packages, and the GUI dialog (step 16, C2).
+- [x] Provenance: `gh attestation verify` passed for every package in the `Publish release`
+      run; each package has its attestation (public API, 2026-12-05). A user-side check with
+      the GitHub CLI (I1) is part of Gate 3.
+- [x] Publication: the maintainer reviewed the drafts and published v0.2.0 with `Publish
+      release` (run 47519556983, `release` environment approval) on 2026-12-05.
 
 Known limitations accepted for v0.2.0 (listed in the release notes):
 
