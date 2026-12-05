@@ -10,8 +10,9 @@ tool**. Both are written in Rust and share one engine, so they always give the s
 | Needs a display | yes | **no**: works over SSH, in containers and in CI |
 | Docs | [docs/GUI.md](docs/GUI.md) | [docs/CLI.md](docs/CLI.md) |
 
-Version 0.2.0 is the first version distributed as pre-built packages (earlier versions were
-source-only); changes are listed in [CHANGELOG.md](CHANGELOG.md).
+**Latest release: [v0.2.0](https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.0)**
+(2026-12-05), the first public release and the first with pre-built packages (earlier versions
+were source-only). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
@@ -56,10 +57,22 @@ platforms (ARM Linux or Windows, Linux without glibc) can build from source.
 ## Installation
 
 Download the package for your platform from the
-[Releases page](https://github.com/ZuhaibSohail163/jsonfmt/releases), together with
-`SHA256SUMS`. File names follow `jsonfmt-gui-<version>-<target>…` (desktop app, always with the
-CLI included) and `jsonfmt-cli-<version>-<target>…` (CLI only); the full list is in
-[BUILD.md](BUILD.md#release-assets).
+[v0.2.0 release page](https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.0) (newer
+versions: [latest release](https://github.com/ZuhaibSohail163/jsonfmt/releases/latest)),
+together with [`SHA256SUMS`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/SHA256SUMS).
+Direct v0.2.0 downloads:
+
+| Platform | Desktop app + CLI | CLI only |
+|---|---|---|
+| Windows 10/11 x64 | [installer (`setup.exe`)](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-gui-0.2.0-x86_64-pc-windows-msvc-setup.exe) · [portable `.zip`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-gui-0.2.0-x86_64-pc-windows-msvc-portable.zip) | [`.zip`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-cli-0.2.0-x86_64-pc-windows-msvc.zip) |
+| Linux x86_64 | [`.deb`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-gui-0.2.0-x86_64-unknown-linux-gnu.deb) · [portable `.tar.gz`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-gui-0.2.0-x86_64-unknown-linux-gnu-portable.tar.gz) | [`.tar.gz`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-cli-0.2.0-x86_64-unknown-linux-gnu.tar.gz) |
+| macOS Apple Silicon | [`.dmg`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-gui-0.2.0-aarch64-apple-darwin.dmg) | [`.tar.gz`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-cli-0.2.0-aarch64-apple-darwin.tar.gz) |
+| macOS Intel | [`.dmg`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-gui-0.2.0-x86_64-apple-darwin.dmg) | [`.tar.gz`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-cli-0.2.0-x86_64-apple-darwin.tar.gz) |
+
+[`manifest.json`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/manifest.json)
+lists every file with its size and SHA-256. File names follow `jsonfmt-gui-<version>-<target>…`
+(desktop app, always with the CLI included) and `jsonfmt-cli-<version>-<target>…` (CLI only);
+see [BUILD.md](BUILD.md#release-assets).
 
 **1. Verify the download** before opening it:
 

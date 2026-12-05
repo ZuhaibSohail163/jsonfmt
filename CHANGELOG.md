@@ -1,12 +1,13 @@
 # Changelog
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
-[Semantic Versioning](https://semver.org/). **No version has been released yet**: there is no
-tag and no published release (see [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)).
-The section of a version becomes the body of its GitHub release (`scripts/release-notes.sh`),
-so write it for users.
+[Semantic Versioning](https://semver.org/). The first published release is
+[v0.2.0](https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.0) (2026-12-05); earlier
+versions were never released. The section of a version becomes the body of its GitHub release
+(`scripts/release-notes.sh`), so write it for users. Release process:
+[docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).
 
-## [0.2.0]: unreleased
+## [0.2.0] - 2026-12-05
 
 First public release of JSON Formatter: a desktop app (`jsonfmt-gui`) and a headless
 command-line tool (`jsonfmt`) that share one engine. Both format, minify and validate JSON
@@ -89,3 +90,5 @@ was never published. Version 0.2.0 adds the features below.
 
 First feature-complete version: format, minify, validate, and convert to XML/CSV/YAML, in a
 desktop app and a headless CLI. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
+
+[0.2.0]: https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.0

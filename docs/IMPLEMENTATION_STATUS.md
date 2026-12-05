@@ -11,24 +11,27 @@ Phase 1 fix `b74bedd`/`552d68c` · Phase 2 `401038b` · Phase 3 `9efd622`/`f7ced
 the v0.2.0 closeout `364fc51`/`8a498c8`, merged to `main` in PR #4 (`0974791`) · v0.2.0
 release preparation and update support (`5432193`…`a348a6f`), merged in PR #6 (`66948e3`; all 9 CI
 checks green on `main` as reported by the maintainer, 2026-12-04) · release-candidate readiness
-pass (this update, 2026-12-04): **uncommitted**. Local verification: Windows 11 x64, Rust 1.99.1.
-Version **0.2.0** is **not tagged and not released**, and the `Release` workflow has never run.
+pass (2026-12-04) · release pipeline fixes, PR #9 (`f6b9950`) and PR #10 (`d08946b`) ·
+**v0.2.0 published 2026-12-05** at `d08946b` · post-release reconciliation (this update,
+2026-12-05): **uncommitted**. Local verification: Windows 11 x64, Rust 1.99.1.
 
-**Overall:** the code (core, CLI, GUI), tests, CI/release automation, packaging configuration
-and documentation for v0.2.0 are implemented and merged; v0.1.0 was never published and is
-included in v0.2.0, the first version to be published as packages. v0.2.0 is **not yet
-release-ready**:
+**Overall:** **v0.2.0 is released**: the first public release, tag `v0.2.0` →
+`d08946b053a789a1c6ba7758d85530bf5e2a9ec9`,
+[release page](https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.0), 12 assets with
+checksums and build provenance (evidence: RELEASE_CHECKLIST.md,
+["v0.2.0 release record"](RELEASE_CHECKLIST.md#v020-release-record-published-2026-12-05)).
+v0.1.0 was never published and is included in v0.2.0. The release passed the automated
+cross-platform validation on native runners for all four targets (installer tests on Windows
+and Linux, disk images on both macOS architectures). Still open after the release:
 
-- the repository is private (D21), which blocks provenance attestations, downloads and the
-  update check;
-- the `Release` workflow has never run, so the Linux and macOS packages and the installer tests
-  exist only on paper;
-- the GUI has not been exercised by hand on macOS or Linux, and only partly on Windows (Gate 3);
-- the unsigned-release waiver (Gate 4) awaits approval;
-- distribution through Homebrew and WinGet needs a published release plus approval.
+- **Gate 3 manual tests were not performed** before publication: the GUI has not been operated
+  by hand on macOS or Linux, and only partly on Windows; the installed packages have not been
+  checked by a person on any OS. These stay outstanding (no results are assumed);
+- the update check has run against the real release only with the Windows CLI archive;
+- Homebrew and WinGet publication (approval needed), signing (waived for v0.2.0 only), and the
+  Linux build runner retirement (2027-04-17).
 
-CI results on `main` are green (9/9 jobs, reported by the maintainer 2026-12-04). No tag or
-release exists.
+CI on the release commit `d08946b` is green (run 47497171976).
 
 ## Status legend
 
@@ -44,16 +47,20 @@ release exists.
 
 | Release | Tasks | COMPLETE | PARTIAL | NEEDS REVIEW | BLOCKED | NOT STARTED |
 |---|---|---|---|---|---|---|
-| v0.0.1 Foundation | 16 | 13 | 2 | 1 | 0 | 0 |
+| v0.0.1 Foundation | 16 | 15 | 0 | 1 | 0 | 0 |
 | v0.0.2 Core Engine + CLI | 27 | 27 | 0 | 0 | 0 | 0 |
 | v0.0.3 Desktop GUI | 15 | 9 | 3 | 3 | 0 | 0 |
-| v0.1.0-rc Packaging | 16 | 7 | 2 | 7 | 0 | 0 |
-| v0.1.0 Distribution | 13 | 4 | 1 | 1 | 7 | 0 |
+| v0.1.0-rc Packaging | 16 | 12 | 4 | 0 | 0 | 0 |
+| v0.1.0 Distribution | 13 | 5 | 1 | 1 | 6 | 0 |
 | v0.2.0 features (Phase 4, update support) | 6 | 3 | 0 | 3 | 0 | 0 |
 | v0.3.0 backlog | 1 | 0 | 0 | 0 | 0 | 1 |
 | Phase 2: repository standardization | 4 | 3 | 0 | 1 | 0 | 0 |
 | Phase 3: architecture, testing, documentation | 17 | 17 | 0 | 0 | 0 | 0 |
-| **Total** | **115** | **83** | **8** | **16** | **7** | **1** |
+| **Total** | **115** | **91** | **8** | **9** | **6** | **1** |
+
+Changes at the v0.2.0 release (2026-12-05): COMPLETE 1004, 1006 (rulesets verified), 1045,
+1046, 1085, 1086, 1090 (release runs + independent re-verification), 1057 (v0.2.0 published);
+NEEDS REVIEW → PARTIAL 1047, 1087 (automated parts verified; manual/upgrade parts open).
 
 Before this work: 1 task was complete (1001), 5 were partial (workspace scaffold, hello window,
 repo, CI skeleton, docs), and the rest had not started.
@@ -70,9 +77,9 @@ Paths are relative to the repository root. "core" = `crates/jsonfmt-core`, "cli"
 | 1001 | Install toolchain | rustup stable | COMPLETE | – | `rustc 1.99.1`, `cargo 1.99.1` |
 | 1002 | Scaffold workspace (core, GUI, CLI) | `Cargo.toml` (3 members, shared `[workspace.package]`, lints, profile) | COMPLETE | – | `cargo build --workspace --locked` OK; `cargo tree`: core has no iced/clap, CLI has no iced/winit/wgpu/rfd |
 | 1003 | iced dependency & hello window | iced `0.14` in `Cargo.toml`, `0.14.0` locked; full app in gui | COMPLETE | other OSes: see 1032 | window launched on Windows 11 (screenshot); API documented in docs/ARCHITECTURE.md |
-| 1004 | Create GitHub repo | `origin` = `ZuhaibSohail163/jsonfmt`; `main` and `first-branch` on the remote | PARTIAL | branch protection not verifiable from here (needs repo admin; Gate 0) | `git branch -a` shows remote branches |
+| 1004 | Create GitHub repo | `origin` = `ZuhaibSohail163/jsonfmt`; `main` and `first-branch` on the remote | COMPLETE | – | `git branch -a` shows remote branches; repository public; ruleset "Protect main" active (no deletion, no force push, PR required, 8 required checks) and tag ruleset "Protect release tags" active, read from the public rules API 2026-12-05 |
 | 1005 | Linters & formatters | `rustfmt.toml`, `clippy.toml`, `.editorconfig`, `.gitattributes`, `[workspace.lints]` | COMPLETE | – | `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` pass |
-| 1006 | CI quality gates | `.github/workflows/ci.yml`: fmt, clippy, tests on Ubuntu/Windows/macOS, headless, MSRV, cargo-deny | PARTIAL | "failed checks block merge" needs branch protection on `main` (1004, Gate 0; repository-admin action) | all CI jobs green on `main` after the PR #6 merge (`66948e3`, 2026-12-04, reported by the maintainer: 9/9 checks); each step's command also passes locally |
+| 1006 | CI quality gates | `.github/workflows/ci.yml`: fmt, clippy, tests on Ubuntu/Windows/macOS, headless, MSRV, cargo-deny | COMPLETE | – | all CI jobs green on `main` after the PR #6 merge (`66948e3`, 2026-12-04, reported by the maintainer: 9/9 checks) and on the release commit `d08946b` (run 47497171976); failed checks block merge: the `main` ruleset requires the 8 checks (verified 2026-12-05) |
 | 1007 | Project docs | README.md, BUILD.md, docs/ARCHITECTURE.md (moved from root), docs/CLI.md, docs/GUI.md, docs/SPEC.md | COMPLETE | – | docs cover crates, local usage, formats, GUI vs CLI |
 | 1008 | App name & identifier | "JSON Formatter", `jsonfmt`, `jsonfmt-gui`, `io.github.zuhaibsohail163.jsonfmt`, publisher "Zuhaib Sohail", WinGet id `ZuhaibSohail.JSONFormatter` (BUILD.md "Identity") | NEEDS REVIEW | the workbook marks binary names "proposal, confirm before publish" (decision D1) | consistent across packager config, packaging templates and README; no placeholders |
 | 1009 | Domain entities | core `src/domain/entities.rs` | COMPLETE | – | compiles; dependency-rule test |
@@ -143,17 +150,17 @@ Paths are relative to the repository root. "core" = `crates/jsonfmt-core`, "cli"
 | 1041 | GUI file argument | gui `main.rs::parse_args` | COMPLETE | – | `jsonfmt-gui fixtures/valid/config.json` opened with the file (window title checked); `jsonfmt-gui format x` refuses (test) |
 | 1042 | Single-instance guard | decision D4: none in v0.1.0; each launch is a new window | COMPLETE | – | documented in GUI.md; CLI invocations independent by construction |
 | 1043 | Icons & metadata | `assets/icons/*` (png, ico, icns, rgba), packager identifier | COMPLETE | icon artwork is a generated placeholder-quality design (D5) | files generated and inspected; identifier matches BUILD.md/README |
-| 1044 | cargo-packager setup | `[package.metadata.packager]` in gui `Cargo.toml` (both binaries, notices, NSIS PATH) | PARTIAL | `.app/.dmg/.deb` built only by the `Release` workflow (never run yet); AppImage dropped (2026-12-03: never smoke-tested, needs FUSE; replaced by the portable tar.gz) | Windows NSIS installer **built locally** for 0.2.0 (2026-12-03, cargo-packager 0.11.8): version resource 0.2.0; generated script installs `jsonfmt.exe`, `jsonfmt-gui.exe`, LICENSE, notices and the PATH sections |
-| 1045 | Release workflow | `.github/workflows/release.yml` (manual: prepare → build → assemble → optional draft) and `publish-release.yml` (manual, confirmation + `release` environment); rewritten 2026-12-03 | NEEDS REVIEW | needs a manual `Release` run (never run yet) | every script it calls ran locally on Windows; the Windows `build` steps were reproduced by hand (TESTING.md) |
-| 1046 | Verify all artifacts | `scripts/checksums.sh`, `scripts/check-version.sh`, `scripts/verify-release-assets.sh` (contents, permissions, extraction, architecture, `.deb`/`.dmg` metadata, version, smoke, GUI launch) | NEEDS REVIEW | Linux/macOS assets only exist after a workflow run | Windows x64 assets verified locally 2026-12-03 (22 checks); negative runs detect extra, tampered and wrong-architecture files |
-| 1047 | Installer smoke tests | `scripts/smoke-installer-windows.ps1`; `.deb` and `.app` steps | NEEDS REVIEW | not executed (they modify the machine; designed for clean CI runners) | script reviewed |
-| 1048 | Windows PATH & CLI command | NSIS `AddToPath` / `un.RemoveFromPath` (user PATH, REG_EXPAND_SZ, WM_SETTINGCHANGE) | PARTIAL | never installed on a real machine yet; verified by the CI installer test | generated NSIS script inspected; `scripts/smoke-cli.ps1` passes in PS 5.1 and 7 |
+| 1044 | cargo-packager setup | `[package.metadata.packager]` in gui `Cargo.toml` (both binaries, notices, NSIS PATH) | PARTIAL | install paths and invocation instructions not yet verified by hand per OS (Gate 3 I-steps; macOS drag-to-Applications and the documented CLI symlink were never exercised); AppImage dropped (2026-12-03: never smoke-tested, needs FUSE; replaced by the portable tar.gz) | Windows NSIS installer **built locally** for 0.2.0 (2026-12-03, cargo-packager 0.11.8); `.dmg` (both architectures), `.deb` and NSIS built and verified by the release runs 47497483440 and 47503665768 (2026-12-05); published in v0.2.0 |
+| 1045 | Release workflow | `.github/workflows/release.yml` (manual: prepare → build → assemble → optional draft) and `publish-release.yml` (manual, confirmation + `release` environment); rewritten 2026-12-03; tag checks (PR #9) and package verification (PR #10) fixed after the first two rc.1 attempts | COMPLETE | drafts come from a manual run, not a pre-release tag (deliberate: RELEASE_CHECKLIST.md) | candidate run 47497483440 and final run 47503665768 at `d08946b`: every job green for all four targets (`--version`, CLI smoke and GUI launch per target); `Publish release` run 47519556983 published v0.2.0 and verified the tag |
+| 1046 | Verify all artifacts | `scripts/checksums.sh`, `scripts/check-version.sh`, `scripts/verify-release-assets.sh` (contents, permissions, extraction, architecture, `.deb`/`.dmg` metadata, version, smoke, GUI launch) | COMPLETE | GUI launch is automated ("keeps running"), not operated by hand (Gate 3) | native verification `--run --gui` on all four runners plus `--complete` in `assemble` (run 47503665768); after publication the downloaded assets re-verified on Windows 11: `SHA256SUMS` 10/10, manifest consistent, 12-file set, Windows binaries report 0.2.0 and pass the CLI smoke test (2026-12-05) |
+| 1047 | Installer smoke tests | `scripts/smoke-installer-windows.ps1`; `.deb` and `.app` steps | PARTIAL | macOS: the disk image is mounted and its app run by the verifier, but no installation to /Applications is automated; manual install, upgrade and uninstall on real machines are Gate 3 | on clean runners in both release runs: Windows NSIS install, PATH, CLI from a new shell, GUI start, reinstall, uninstall; Linux `.deb` install, GUI start under Xvfb, removal |
+| 1048 | Windows PATH & CLI command | NSIS `AddToPath` / `un.RemoveFromPath` (user PATH, REG_EXPAND_SZ, WM_SETTINGCHANGE) | PARTIAL | the Start-menu launcher and a real (non-runner) machine are not verified (Gate 3 I2/C1) | generated NSIS script inspected; `scripts/smoke-cli.ps1` passes in PS 5.1 and 7; **CI installer test passed** on `windows-latest` (new shell with the registry PATH resolves `jsonfmt` and passes the CLI smoke test; one PATH entry after reinstall; removed on uninstall) in runs 47497483440 and 47503665768 |
 | 1084 | CLI install locations & alias | docs/CLI.md §5 install matrix | COMPLETE | shell completion not provided (documented) | – |
-| 1085 | CLI build/release target matrix | release.yml matrix: the 4 D3 targets on native runners (x86_64 macOS now on `macos-15-intel` instead of cross-compiled); ci.yml `release scripts` | NEEDS REVIEW | needs a workflow run; ARM64 Linux/Windows CLI-only targets proposed, not added (would change D3) | – |
-| 1086 | Checksums & artifact manifest | `SHA256SUMS`, `manifest.json`, re-verification | NEEDS REVIEW | needs a workflow run | script tested locally |
-| 1087 | CLI install/update/uninstall/PATH tests | installer smoke scripts (reinstall, uninstall, new shell) | NEEDS REVIEW | true N-1→N upgrade only possible after the first release | – |
+| 1085 | CLI build/release target matrix | release.yml matrix: the 4 D3 targets on native runners (x86_64 macOS now on `macos-15-intel` instead of cross-compiled); ci.yml `release scripts` | COMPLETE | ARM64 Linux/Windows CLI-only targets proposed, not added (would change D3) | both binaries built, tested and verified per declared target on native runners (release runs 47497483440, 47503665768); headless CLI job green; v0.2.0 ships exactly the 4 D3 targets |
+| 1086 | Checksums & artifact manifest | `SHA256SUMS`, `manifest.json`, re-verification | COMPLETE | – | published with v0.2.0; independent check after download (2026-12-05): `sha256sum -c` 10/10 OK, `manifest.json` (version, kind, target, size, SHA-256) matches `SHA256SUMS` and GitHub's asset digests |
+| 1087 | CLI install/update/uninstall/PATH tests | installer smoke scripts (reinstall, uninstall, new shell) | PARTIAL | true N-1→N upgrade possible only from the next release (0.2.0 → next); manual checks on real machines are Gate 3 | fresh install, same-version reinstall, uninstall and new-shell PATH resolution passed on the clean Windows runner; `.deb` install and removal on the Linux runner (both release runs) |
 | 1089 | Cross-interface parity suite | cli `tests/parity.rs`, gui `worker.rs` tests, shared goldens; SPEC §9 differences | COMPLETE | – | all pass |
-| 1090 | CLI standalone archives | `scripts/package-cli.sh` (+ `package-portable.sh` for GUI + CLI) | NEEDS REVIEW | Linux/macOS archives built only in CI | Windows CLI and portable zips built and verified locally for 0.2.0 (2026-12-03); CI job `release scripts` builds and verifies the Linux CLI tar.gz on every PR |
+| 1090 | CLI standalone archives | `scripts/package-cli.sh` (+ `package-portable.sh` for GUI + CLI) | COMPLETE | – | Windows CLI and portable zips built and verified locally for 0.2.0 (2026-12-03); CI job `release scripts` builds and verifies the Linux CLI tar.gz on every PR; all four CLI archives published in v0.2.0, contents exactly `jsonfmt`, LICENSE, README.md, CLI.md, THIRD-PARTY-NOTICES.html, run on each native runner |
 | 1091 | CI headless smoke on Linux | ci.yml job `headless` (no GUI libs, `ldd`, `env -u DISPLAY`) | COMPLETE | – | CI job `headless CLI smoke (Linux)` green: all CI jobs green on `main` after the PR #6 merge (`66948e3`, 2026-12-04, reported by the maintainer: 9/9 checks); smoke script passes locally |
 | 1093 | Release gates & go/no-go | docs/RELEASE_CHECKLIST.md | COMPLETE | gates themselves still open | – |
 
@@ -161,15 +168,15 @@ Paths are relative to the repository root. "core" = `crates/jsonfmt-core`, "cli"
 
 | ID | Task | Implementation | Status | Missing / concerns | Verification |
 |---|---|---|---|---|---|
-| 1049 | Homebrew tap + cask | `packaging/homebrew/jsonfmt.rb` (formula, CLI) + `jsonfmt-gui.rb` (cask, GUI + CLI links) | BLOCKED | tap repo `ZuhaibSohail163/homebrew-jsonfmt` must be created; needs a published release | templates render with real checksums (local test) |
-| 1050 | Verify brew install | `packaging.yml` job `homebrew` | BLOCKED | needs release + macOS runner run | – |
-| 1051 | WinGet manifests | `packaging/winget/*.yaml` (nullsoft, user scope, `Commands: jsonfmt, jsonfmt-gui`) | PARTIAL | real URLs/hashes after release; "signed installer" depends on 1055 | rendered manifests pass `winget validate` (winget 1.30) |
+| 1049 | Homebrew tap + cask | `packaging/homebrew/jsonfmt.rb` (formula, CLI) + `jsonfmt-gui.rb` (cask, GUI + CLI links) | BLOCKED | tap repo `ZuhaibSohail163/homebrew-jsonfmt` must be created and the `Packaging manifests` run approved (the published release now exists) | templates render with real checksums (local test) |
+| 1050 | Verify brew install | `packaging.yml` job `homebrew` | BLOCKED | needs the approved `Packaging manifests` run on a macOS runner (release v0.2.0 exists) | – |
+| 1051 | WinGet manifests | `packaging/winget/*.yaml` (nullsoft, user scope, `Commands: jsonfmt, jsonfmt-gui`) | PARTIAL | render with the v0.2.0 URLs and hashes (`Packaging manifests`, approval needed); "signed installer" depends on 1055 | rendered manifests pass `winget validate` (winget 1.30) |
 | 1052 | winget-pkgs PR | – | BLOCKED | external submission, needs release + approval | – |
 | 1053 | Verify winget install | – | BLOCKED | after the winget-pkgs merge | – |
 | 1054 | macOS signing + notarization | hooks prepared (commented env in release.yml) | BLOCKED | Apple Developer ID certificate + account | – |
 | 1055 | Windows Authenticode | – | BLOCKED | code-signing certificate or Azure Trusted Signing | – |
-| 1056 | Automate tap sha256 bump | `scripts/render-packaging.sh`, `packaging.yml` (renders, tests, uploads for review; no push by design) | NEEDS REVIEW | needs a release to run against | render tested locally |
-| 1057 | Publish v0.1.0 GUI + CLI | draft-only release automation; v0.1.0 was never published, so this task is now the v0.2.0 publication | BLOCKED | Gates 0–4 open (public repository, release run, manual tests, signing waiver); publication needs explicit approval | – |
+| 1056 | Automate tap sha256 bump | `scripts/render-packaging.sh`, `packaging.yml` (renders, tests, uploads for review; no push by design) | NEEDS REVIEW | release v0.2.0 exists; the `Packaging manifests` workflow has not been run (approval needed) | render tested locally |
+| 1057 | Publish v0.1.0 GUI + CLI | draft-only release automation; v0.1.0 was never published, so this task is the v0.2.0 publication | COMPLETE | published unsigned under the approved Gate 4 waiver; Gate 3 manual tests were not done before publication and remain outstanding; Homebrew/WinGet tracked separately (not blocking, per the task) | **v0.2.0 published 2026-12-05** (`Publish release` run 47519556983, `release` environment approval): tag `v0.2.0` → `d08946b`, 12 verified assets with provenance for GUI and CLI on all four targets (RELEASE_CHECKLIST.md, "v0.2.0 release record") |
 | 1077 | License, privacy, notices | LICENSE (MIT), docs/PRIVACY.md, `about.toml`/`about.hbs` → THIRD-PARTY-NOTICES.html in every package | COMPLETE | – | notices generated locally (cargo-about 0.9.3, 150 license entries) |
 | 1078 | Troubleshooting | docs/TROUBLESHOOTING.md | COMPLETE | – | messages copied from real output |
 | 1079 | Rollback & hotfix protocol | docs/RELEASE_CHECKLIST.md | COMPLETE | dry-run procedure documented, not yet exercised | – |
@@ -188,7 +195,7 @@ JSONPath; jq syntax is not supported). Design decisions are in ADR 0011 (Propose
 | 1060 | JSON diff view | `domain/diff.rs`; `AppContext::{parse, compare}`; `jsonfmt diff [--format json-patch]` (exit 6 when different); GUI *Compare with file/clipboard* with colored lines; SPEC §4.8 | COMPLETE | arrays compared by position (documented); GUI not clicked through by hand | unit tests; property test: applying the JSON Patch to the left document yields the right one (2,048 cases); CLI black-box (exit 0/6, errors name the file); GUI state tests |
 | 1061 | Tree view | GUI `tree.rs` (expansion state, 500-child chunks, viewport window) over `domain::outline`; Text/Tree switch | NEEDS REVIEW | not exercised by hand: expand/collapse and large-tree scrolling were not interactively verified (see "GUI interaction attempt" below); mouse-only (iced) | 7 tree tests incl. a 1,000,000-element document; GUI state tests (never modifies the input, stale rebuild); view smoke test (only the viewport's rows built) |
 | 1062 | Syntax highlighting | GUI `highlight.rs`: iced `Highlighter` over `domain::tokenize_line`, theme-dependent colors; input and JSON/diff outputs | NEEDS REVIEW | light theme not viewed on screen; selection/editing with highlighting not exercised by hand; a key whose `:` is on the next line is colored as a string | token classification tests; **WCAG AA contrast ≥ 4.5:1 test for every color in light and dark**; window captures on Windows show highlighting in the dark system theme in the input and, after a real (window-posted) click on Format, in the formatted output |
-| 1063 | Auto-update check | Back in v0.2.0 at the maintainer's request (D20, superseding D18; ADR 0012). Core: `domain::update` (SemVer, channels, defensive release-list reader, installation classification, asset choice, manual steps, `UpdateReport`/JSON), `application::update` (`UpdateChecker::report`), `infrastructure::update` (`GithubReleaseSource`: HTTPS via `ureq` + rustls, 10 s, 2 MiB, status/content-type checks; installation detection), `jsonfmt_core::update_checker`. CLI `jsonfmt update [--check] [--pre] [--json]`; GUI *Help → Check for updates…* dialog. Release workflow attests every asset; publish verifies the attestations. SPEC §10, PRIVACY.md | NEEDS REVIEW | the GitHub API answered **404: the repository is private**, so no successful check against a real release has been observed (D21). GUI dialog not operated by hand (TESTING.md step 16; a window-message attempt on 2026-12-03 could not open the Help menu). ADR 0012 Accepted (2026-12-03). Automatic installation is task 1117 | 29 core unit tests (mock HTTP server: timeout, offline, 403/404/429/500, content type, size, no user data in the request) + 3 asset-contract tests against a real-shaped API fixture and BUILD.md; 7 CLI black-box tests incl. **no network for every other command**; 3 CLI + 12 GUI unit tests (dialog states, cancel, stale results, modal, link allow-list); architecture rules for the HTTP client; release build verified to ignore the debug test endpoint; installation detection verified on real portable/installer/CLI layouts (2026-12-03) |
+| 1063 | Auto-update check | Back in v0.2.0 at the maintainer's request (D20, superseding D18; ADR 0012). Core: `domain::update` (SemVer, channels, defensive release-list reader, installation classification, asset choice, manual steps, `UpdateReport`/JSON), `application::update` (`UpdateChecker::report`), `infrastructure::update` (`GithubReleaseSource`: HTTPS via `ureq` + rustls, 10 s, 2 MiB, status/content-type checks; installation detection), `jsonfmt_core::update_checker`. CLI `jsonfmt update [--check] [--pre] [--json]`; GUI *Help → Check for updates…* dialog. Release workflow attests every asset; publish verifies the attestations. SPEC §10, PRIVACY.md | NEEDS REVIEW | **observed against the real release on Windows only** (2026-12-05): the released CLI archive's `jsonfmt update --check` printed "JSON Formatter 0.2.0 is up to date" (exit 0) and `--json` reported channel stable, latest 0.2.0, the release URL and notes. Not yet observed on macOS/Linux, from installed packages, with an available update (first possible with the next release), or with `--pre`. GUI dialog not operated by hand (TESTING.md step 16; a window-message attempt on 2026-12-03 could not open the Help menu). ADR 0012 Accepted (2026-12-03). Automatic installation is task 1117 | 29 core unit tests (mock HTTP server: timeout, offline, 403/404/429/500, content type, size, no user data in the request) + 3 asset-contract tests against a real-shaped API fixture and BUILD.md; 7 CLI black-box tests incl. **no network for every other command**; 3 CLI + 12 GUI unit tests (dialog states, cancel, stale results, modal, link allow-list); architecture rules for the HTTP client; release build verified to ignore the debug test endpoint; installation detection verified on real portable/installer/CLI layouts (2026-12-03) |
 
 **GUI interaction attempt (2026-12-02).** To avoid global input, mouse and keyboard messages were
 posted only to the `jsonfmt-gui` window started for the test, and only that window was captured
@@ -300,7 +307,7 @@ Minor, reversible defaults chosen during implementation. Each is documented wher
 | D17 | **Approved 2026-12-02.** ADR 0010 (GUI `TaskError`) and ADR 0011 (v0.2.0 feature design) reviewed against the code, wording corrected, both Accepted | docs/architecture/decisions/ | ADR status field |
 | D18 | **Superseded by D20 (2026-12-03).** Was: deferred 2026-12-02. No update checking in v0.2.0; task 1063 moved to v0.3.0 with its ID. v0.2.0 stays offline: no HTTP/TLS dependency, settings file or update controls | SPEC.md §10, PRIVACY.md | workbook row 64 (release v0.3.0) |
 | D20 | **Requested by the maintainer 2026-12-03** (supersedes D18): v0.2.0 includes a user-initiated update check (CLI and GUI) with manual installation. No background check, no setting, no telemetry. Automatic installation is deferred as task 1117 | ADR 0012 (Accepted 2026-12-03), SPEC.md §10, PRIVACY.md | task 1063 back in release v0.2.0 |
-| D21 | **Needs your decision** (still private on 2026-12-04: the API, the releases endpoint and the web page answer 404 anonymously). A public release needs it public: downloads, `jsonfmt update` and free provenance attestations all require anonymous access; the `assemble` job cannot attest (so no draft is created) while it is private. Before switching, decide on the commit email exposure ("Security audit before public visibility", 2026-12-04) | README.md, ADR 0012 | make the repository public before the release candidate, or publish elsewhere (not prepared) |
+| D21 | **Decided: the repository is public** (confirmed anonymously 2026-12-05; v0.2.0 downloads, `jsonfmt update` and provenance attestations work). Was: still private on 2026-12-04, with the commit email exposure to decide first ("Security audit before public visibility") | README.md, ADR 0012 | – |
 | D19 | **Approved 2026-12-02.** RFC 9535 JSONPath is the query language; jq syntax is not supported (tested: jq input exits 2) | SPEC.md §4.7, CLI.md, GUI.md | – |
 
 ## Contradictions and ambiguities in the plan
@@ -309,7 +316,8 @@ Minor, reversible defaults chosen during implementation. Each is documented wher
    while the Revision Notes say package stores must not block the GitHub release.
    *Recommendation:* allow an unsigned v0.1.0 GitHub release with a documented waiver (README
    + TROUBLESHOOTING already explain the warnings), and require signing for store submissions.
-   **Needs your decision.**
+   **Decided for v0.2.0:** Gate 4 waiver approved 2026-12-05 (RELEASE_CHECKLIST.md); v0.2.0
+   was published unsigned. Signing before store submissions remains the recommendation (#2).
 2. **1051 requires a "signed GUI installer"**, but WinGet accepts unsigned installers, and 1051
    depends on 1055. *Recommendation:* submit to WinGet only after signing (same decision as #1).
 3. **1006 "failed checks block merge"** can only be met with branch protection (1004), which
@@ -401,55 +409,55 @@ positive control matched all 5 samples.
 | *RC readiness (maintainer report):* compact JSON pasted into the GUI disappeared past the right edge: it has no spaces for word wrapping and the editor has no horizontal scrollbar | input and output editors wrap at words or, when needed, inside long tokens (`EDITOR_WRAPPING`); `editors_wrap_long_lines_without_spaces`; verified on screen before/after (Windows) |
 | *RC readiness (maintainer report):* a large input looked cut off midway: the read-only preview of inputs over 2 MiB showed only 64 KiB and did not say so | 1 MiB preview (same as the output preview; 2 MiB measured at ~3 s UI-thread load, rejected) and a notice naming the shown size; `large_input_preview_shows_the_first_mebibyte`; Copy/Save of outputs larger than the preview carry the full text (test) |
 | *First rc.1 attempt (2026-12-05):* `release.yml` failed with "tag v0.2.0-rc.1 already exists at {"message":"Not Found",…}": on an HTTP error `gh api` prints the JSON error body to stdout and skips `--jq`, and `2>/dev/null \|\| true` hid the failure, so the error text was taken for a tag SHA. The same pattern was in both tag checks of `publish-release.yml` (where the post-publication check would have accepted any error body as "tag created"), and the draft job treated any `gh release view` failure as "no release" | one tested helper, `scripts/release-tag.sh`, reads the HTTP status: only a 404 with the repository confirmed readable means "no tag"; every other failure stops the workflow; annotated tags resolved to their commit; draft target must be a full SHA and is re-checked before creating the draft and after publishing; `scripts/test-release-tag.sh` (46 cases) runs in CI |
-| *Second rc.1 attempt (`f6b9950`), Windows:* the installer smoke test failed although the CLI smoke test passed: `Invoke-InNewShell` let the child's stdout into its return value, so it returned `@(<output>, 0)` and `$code -ne 0` (a filter on an array) was true; the reinstall check had the same defect | confirmed by a local reproduction; the helper (`scripts/installer-smoke-lib.ps1`) sends the child's output to the log and returns exactly one `[int]`; 11 tests in Windows PowerShell 5.1 and 7, run by CI `test (windows-latest)` |
-| *Second rc.1 attempt, macOS (both):* `hdiutil: attach canceled`. cargo-packager embeds `LICENSE` as a licence agreement in the `.dmg` (`--eula`), and `hdiutil attach` cannot get an answer on a runner | confirmed from the cargo-packager 0.11.8 source; the verifier attaches while declining and, for an image with an agreement, mounts a plain `UDTO` copy (Homebrew's method), plus an explicit `hdiutil verify` and reliable detach; logic tested with a fake `hdiutil`; **native confirmation needs the next release run** |
-| *Second rc.1 attempt, Linux:* `/usr/bin/jsonfmt(-gui) missing or not 755` although both were present | false failure, confirmed from the source: cargo-packager stores `.deb` members as `usr/bin/…` (no `./`), modes 0755 (`tar` `HeaderMode::Deterministic`); the check now compares normalized names and checks the extracted files; tests with GNU and BSD listings |
-| *Second rc.1 attempt, Linux:* the GUI exited with 101 (a Rust panic) under Xvfb; its output was discarded | **likely cause** (from winit 0.30.13 and xkbcommon-dl 0.4.2 source, not yet confirmed on a runner): winit's X11 backend panics when `libxkbcommon-x11.so.0` cannot be loaded, and the runner installs only `libxkbcommon-dev`. The release jobs now install `libxkbcommon-x11-0` and `libx11-xcb1`, and a failed GUI start prints the exit code, the GUI's output with `RUST_BACKTRACE=1`, the display settings and the libraries present. End-user systems are unaffected (Ubuntu desktops include both) |
+| *Second rc.1 attempt (`f6b9950`), Windows:* the installer smoke test failed although the CLI smoke test passed: `Invoke-InNewShell` let the child's stdout into its return value, so it returned `@(<output>, 0)` and `$code -ne 0` (a filter on an array) was true; the reinstall check had the same defect | confirmed by a local reproduction; the helper (`scripts/installer-smoke-lib.ps1`) sends the child's output to the log and returns exactly one `[int]`; 11 tests in Windows PowerShell 5.1 and 7, run by CI `test (windows-latest)`; **confirmed natively**: the installer test passed on `windows-latest` in both release runs (2026-12-05) |
+| *PR #10 CI:* `test (macos-latest)` failed with `timeout: command not found` in the new `scripts/test-release-verify.sh` | test defect: the test forced the Linux-only `timeout` launch mode on every OS (macOS has no coreutils `timeout`; `launch_gui` uses the background mode there). The mode is now a visible SKIP where `timeout` is missing (`9caaddf`); CI green before the merge |
+| *Second rc.1 attempt, macOS (both):* `hdiutil: attach canceled`. cargo-packager embeds `LICENSE` as a licence agreement in the `.dmg` (`--eula`), and `hdiutil attach` cannot get an answer on a runner | confirmed from the cargo-packager 0.11.8 source; the verifier attaches while declining and, for an image with an agreement, mounts a plain `UDTO` copy (Homebrew's method), plus an explicit `hdiutil verify` and reliable detach; logic tested with a fake `hdiutil`; **confirmed natively** on 2026-12-05: the asset verification (mount, app, GUI start) passed on `macos-15` and `macos-15-intel` in release runs 47497483440 and 47503665768 |
+| *Second rc.1 attempt, Linux:* `/usr/bin/jsonfmt(-gui) missing or not 755` although both were present | false failure, confirmed from the source: cargo-packager stores `.deb` members as `usr/bin/…` (no `./`), modes 0755 (`tar` `HeaderMode::Deterministic`); the check now compares normalized names and checks the extracted files; tests with GNU and BSD listings; **confirmed natively**: the `.deb` checks passed on `ubuntu-22.04` and in `assemble` in both release runs (2026-12-05) |
+| *Second rc.1 attempt, Linux:* the GUI exited with 101 (a Rust panic) under Xvfb; its output was discarded | **likely cause** (from winit 0.30.13 and xkbcommon-dl 0.4.2 source, not yet confirmed on a runner): winit's X11 backend panics when `libxkbcommon-x11.so.0` cannot be loaded, and the runner installs only `libxkbcommon-dev`. The release jobs now install `libxkbcommon-x11-0` and `libx11-xcb1`, and a failed GUI start prints the exit code, the GUI's output with `RUST_BACKTRACE=1`, the display settings and the libraries present. End-user systems are unaffected (Ubuntu desktops include both). **Fix confirmed on the runner** (2026-12-05): the GUI start under Xvfb passed in the build and `.deb` installer steps of both release runs. The cause itself stays "likely" (the panic output of the failed run was not captured) |
 | *RC readiness:* in narrow windows the toolbar and tools rows hid controls past the right edge (the JSONPath box shrank to nothing) and long status messages (paths) were cut off | toolbar and tools rows wrap, the JSONPath box has a fixed width, status text wraps; verified on screen at ~500 px logical width |
 
 ## Release-by-release summary
 
-- **v0.0.1 Foundation:** done; CI runs green on GitHub (1006, 1069). Open: branch protection
-  (1004, 1006; repository-admin action) and confirming names (1008, D1).
+- **v0.0.1 Foundation:** done; CI runs green on GitHub (1006, 1069) and the `main`/tag rulesets
+  are active (1004, 1006). Open: confirming names (1008, D1; v0.2.0 shipped with them).
 - **v0.0.2 Core Engine + CLI:** done; the black-box and property suites run green on Ubuntu,
   Windows and macOS in CI (1072, 1083).
 - **v0.0.3 Desktop GUI:** functionally complete and unit-tested. Manual click-through on all
   OSes is pending (1035–1037); accessibility is limited by iced (1075); large-file GUI
   responsiveness is designed but not instrumented (1040, 1076).
-- **v0.1.0-rc Packaging:** all automation written; the Windows packages built and verified
-  locally; the headless CI job is green (1091). Everything else verifies on the first
-  `v0.2.0-rc.1` workflow run.
-- **v0.1.0 Distribution:** documentation complete. Store manifests prepared and validated
-  (WinGet). Publication, tap creation, signing and store submissions are blocked on credentials
-  and your approval.
+- **v0.1.0-rc Packaging:** release pipeline verified end to end: the release runs built, tested
+  and verified both binaries and all packages for the four targets on native runners, with the
+  Windows and `.deb` installer tests (1045, 1046, 1085, 1086, 1090 complete). Manual install
+  checks on real machines and the first true upgrade remain (1044, 1047, 1048, 1087).
+- **v0.1.0 Distribution:** **v0.2.0 published 2026-12-05** (1057), unsigned under the approved
+  waiver. Store manifests prepared and validated (WinGet); tap creation, store submissions and
+  signing still need your approval or credentials.
 - **v0.2.0 features:** generation, query and diff complete (CLI and GUI); tree view,
   highlighting (1061, 1062) and the user-initiated update check (1063, D20, ADR 0012)
-  implemented and tested, with manual GUI checks pending. Automatic update installation is
-  task 1117 (v0.3.0). Release-candidate preparation is in RELEASE_CHECKLIST.md ("v0.2.0 release
-  candidate").
+  implemented, tested and released, with manual GUI checks pending; the update check was
+  observed against the real release on Windows. Automatic update installation is task 1117
+  (v0.3.0). Release record: RELEASE_CHECKLIST.md ("v0.2.0 release record").
 
 ## Handoff: next steps in order
 
-1. Review and commit the release-candidate readiness changes (2026-12-04), open a PR to `main`
-   and check that all 9 CI jobs pass.
-2. Decide D21 and the commit-email question (security re-audit 2026-12-04: no secrets), then make
-   the repository public.
-3. Configure the repository: `release` environment, `main` and tag rulesets, Actions and
-   security settings (RELEASE_CHECKLIST.md, "Repository settings").
-4. Approve, amend or reject the Gate 4 unsigned-release waiver (RELEASE_CHECKLIST.md).
-5. Run the `Release` workflow on `main` with `0.2.0-rc.1` and `create_draft`. This is the first
-   run of the release pipeline: it verifies the Linux and macOS packages, the Windows/Linux
-   installer tests and the provenance attestations for the first time (tasks 1044–1047, 1085,
-   1086, 1090).
-6. With the candidate's packages: TESTING.md steps I1–I6, C1–C3 and 1–16 on Windows, macOS and
-   Linux, recorded in a copy of RC_TEST_RECORD.md (completes 1061 and 1062; step 16 and C2
-   cover the update check, 1063, once a release is public). Confirm D1–D12.
-7. Final build `0.2.0` at the same commit → review the draft → publication only with explicit
-   approval → packaging manifests (separate approval).
-8. Before 2027-04: move the Linux release build off `ubuntu-22.04` (runner retired 2027-04-17)
+Steps 1–7 of the pre-release handoff (readiness commit, public repository, repository
+settings, Gate 4 waiver, candidate run, final build, publication) are done; the publication is
+recorded in RELEASE_CHECKLIST.md ("v0.2.0 release record"). Remaining, in order:
+
+1. Review and commit this post-release reconciliation.
+2. **Gate 3 with the published v0.2.0 packages** (not done before publication): TESTING.md
+   steps I1–I6, C1–C3 and 1–16 on Windows, macOS and Linux, recorded in a copy of
+   RC_TEST_RECORD.md; completes 1035–1037, 1061, 1062 and the manual parts of 1044, 1047, 1048
+   and 1063. A defect found there goes through the hotfix protocol (0.2.1).
+3. Benchmarks per OS (BENCHMARKS.md); confirm Dependabot alerts and D1–D12.
+4. `Packaging manifests` for 0.2.0 (separate approval) → Homebrew tap (1049, 1050, 1056) →
+   WinGet after the signing decision (1051–1053).
+5. Before 2027-04: move the Linux release build off `ubuntu-22.04` (runner retired 2027-04-17)
    without raising the glibc 2.35 floor, or decide a new floor (changes D3).
-9. v0.3.0: task 1117 (automatic installation) needs signed releases first (ADR 0012); Windows
-   version resources for the executables (recommendation in RELEASE_CHECKLIST.md).
+6. v0.3.0: signing (1054, 1055) and removing the waiver; task 1117 (automatic installation)
+   needs signed releases first (ADR 0012); Windows version resources for the executables
+   (recommendation in RELEASE_CHECKLIST.md); the v0.3.0 proposals above.
+7. Small non-blocking items: RELEASE_CHECKLIST.md, "Post-release tasks" 7–9.
 
 ## Suggested commits
 
