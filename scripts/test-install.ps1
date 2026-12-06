@@ -29,7 +29,15 @@ Write-Host "install.ps1 tests in $edition (jsonfmt $real)"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('jsonfmt-install-test-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-    function Invoke-OpenSsl { & $openssl @args 2>$null; if ($LASTEXITCODE -ne 0) { throw "openssl $args failed" } }
+    # Success is decided by OpenSSL's exit code only. Windows PowerShell 5.1 turns every native
+    # stderr line into an error record, which $ErrorActionPreference = 'Stop' makes terminating
+    # even with 2>$null; OpenSSL 3 writes RSA key-generation progress (".+++") to stderr. So
+    # 'Continue' applies inside this function only, and stderr is shown when OpenSSL fails.
+    function Invoke-OpenSsl {
+        $ErrorActionPreference = 'Continue'
+        $stderr = @(& $openssl @args 2>&1 | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+        if ($LASTEXITCODE -ne 0) { throw "openssl $args failed (exit $LASTEXITCODE): $($stderr -join ' ')" }
+    }
     function New-TestKey([string] $Name) {
         $key = Join-Path $tmp "$Name.key"
         $ec = Join-Path $tmp "$Name.ec"
@@ -119,7 +127,16 @@ try {
     Expect 'an RSA key is not accepted' {
         Invoke-OpenSsl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out (Join-Path $tmp 'rsa.key')
         Invoke-OpenSsl pkey -in (Join-Path $tmp 'rsa.key') -pubout -out (Join-Path $tmp 'rsa.pub')
-        $null -eq (ConvertFrom-PublicKeyPem ([IO.File]::ReadAllText((Join-Path $tmp 'rsa.pub'))))
+        Invoke-OpenSsl dgst -sha256 -sign (Join-Path $tmp 'rsa.key') -out "$dataFile.rsa.sig" $dataFile
+        $rsaPem = [IO.File]::ReadAllText((Join-Path $tmp 'rsa.pub'))
+        # A real RSA public key (not an empty file), which is refused both as a key and for verifying.
+        $rsaPem.StartsWith('-----BEGIN PUBLIC KEY-----') -and $rsaPem.Length -gt 400 -and
+            ($null -eq (ConvertFrom-PublicKeyPem $rsaPem)) -and
+            -not (Test-ReleaseSignature $data ([IO.File]::ReadAllBytes("$dataFile.rsa.sig")) $rsaPem)
+    }
+    Expect 'Invoke-OpenSsl: a failing OpenSSL command throws with its exit code' {
+        try { Invoke-OpenSsl pkey -in (Join-Path $tmp 'missing.key') -pubout -out (Join-Path $tmp 'missing.pub'); $false }
+        catch { $_.Exception.Message -match '^openssl pkey .* failed \(exit [1-9][0-9]*\)' }
     }
     # Many signatures, so r and s values with leading zero bytes (shorter DER integers) occur.
     Expect '64 fresh signatures all verify (variable-length DER integers)' {

@@ -27,9 +27,15 @@ $openssl = (Get-Command openssl -ErrorAction SilentlyContinue).Source
 if (-not $openssl) { $openssl = Join-Path $env:ProgramFiles 'Git\usr\bin\openssl.exe' }
 $tmp = Join-Path $env:RUNNER_TEMP ('install-e2e-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
-& $openssl ecparam -name prime256v1 -genkey -noout -out "$tmp\ec.pem"
-& $openssl pkcs8 -topk8 -nocrypt -in "$tmp\ec.pem" -out "$tmp\key.pem"
-& $openssl pkey -in "$tmp\key.pem" -pubout -out "$tmp\key.pub"
+# Fails on OpenSSL's exit code, not on stderr output (see Invoke-OpenSsl in test-install.ps1).
+function Invoke-OpenSsl {
+    $ErrorActionPreference = 'Continue'
+    $stderr = @(& $openssl @args 2>&1 | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { throw "openssl $args failed (exit $LASTEXITCODE): $($stderr -join ' ')" }
+}
+Invoke-OpenSsl ecparam -name prime256v1 -genkey -noout -out "$tmp\ec.pem"
+Invoke-OpenSsl pkcs8 -topk8 -nocrypt -in "$tmp\ec.pem" -out "$tmp\key.pem"
+Invoke-OpenSsl pkey -in "$tmp\key.pem" -pubout -out "$tmp\key.pub"
 if ($Target -ne 'x86_64-pc-windows-msvc') { throw "install.ps1 handles x86_64-pc-windows-msvc only, not $Target" }
 $cliPkg = "jsonfmt-cli-$base-win-x64.zip"     # asset names: BUILD.md "Release assets"
 $appPkg = "jsonfmt-$base-win-x64-setup.exe"
@@ -39,7 +45,7 @@ function New-Release([string] $Label) {
     foreach ($f in $cliPkg, $appPkg) { Copy-Item (Join-Path $Dist $f) $d }
     $lines = Get-ChildItem -File $d | Sort-Object Name | ForEach-Object { "$((Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant())  $($_.Name)" }
     [IO.File]::WriteAllText("$d\SHA256SUMS", (($lines -join "`n") + "`n"))
-    & $openssl dgst -sha256 -sign "$tmp\key.pem" -out "$d\SHA256SUMS.sig" "$d\SHA256SUMS"
+    Invoke-OpenSsl dgst -sha256 -sign "$tmp\key.pem" -out "$d\SHA256SUMS.sig" "$d\SHA256SUMS"
     return $d
 }
 New-Release $Version | Out-Null
