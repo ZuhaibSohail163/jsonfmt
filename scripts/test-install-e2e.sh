@@ -28,8 +28,9 @@ cli_pkg="jsonfmt-cli-$base-$(platform_id "$target").tar.gz"
 openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl pkcs8 -topk8 -nocrypt -out "$tmp/key.pem"
 openssl pkey -in "$tmp/key.pem" -pubout -out "$tmp/key.pub"
 make_release() { # <label> <files...>: copies the packages and signs a fresh SHA256SUMS
-  local d="$tmp/releases/v$1"; shift; mkdir -p "$d"
-  for f in "$@"; do cp "$dist/$f" "$d/"; done
+  # The packages get the file names install.sh expects for <label> (they carry X.Y.Z).
+  local d="$tmp/releases/v$1" label_base="${1%%-*}"; shift; mkdir -p "$d"
+  for f in "$@"; do cp "$dist/$f" "$d/${f/-$base-/-$label_base-}"; done
   (cd "$d" && { sha256sum -b -- * 2>/dev/null || shasum -a 256 -b -- *; } >SHA256SUMS)
   openssl dgst -sha256 -sign "$tmp/key.pem" -out "$d/SHA256SUMS.sig" "$d/SHA256SUMS"
 }
@@ -84,11 +85,14 @@ if [[ $os == mac ]]; then
 fi
 
 echo "== refusal of a tampered package"
-mkdir -p "$tmp/releases/v9.9.9"
-cp -R "$tmp/releases/v$version/." "$tmp/releases/v9.9.9/"
-printf 'x' >>"$tmp/releases/v9.9.9/$app_pkg"
+# A correctly signed 9.9.9 release whose package is changed after signing: install.sh must
+# reach the checksum comparison and refuse there (not earlier, e.g. on a missing file).
+make_release 9.9.9 "$cli_pkg" "$app_pkg"
+printf 'x' >>"$tmp/releases/v9.9.9/${app_pkg/-$base-/-9.9.9-}"
 before="$("$bin/jsonfmt" --version)"
-if inst --version 9.9.9; then no "a tampered package was installed"; else ok "a tampered package is refused"; fi
+if inst --version 9.9.9; then no "a tampered package was installed"
+elif grep -q 'does not match the signed SHA256SUMS' "$tmp/out"; then ok "a tampered package is refused"
+else no "a tampered package is refused by the checksum check"; show; fi
 expect "the installed version is untouched" test "$("$bin/jsonfmt" --version)" = "$before"
 
 echo "== uninstall"
