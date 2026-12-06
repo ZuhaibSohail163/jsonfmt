@@ -9,18 +9,18 @@ class Jsonfmt < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v@VERSION@/jsonfmt-cli-@VERSION@-aarch64-apple-darwin.tar.gz"
+      url "https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v@VERSION@/jsonfmt-cli-@VERSION@-osx-arm64.tar.gz"
       sha256 "@SHA_CLI_AARCH64_APPLE_DARWIN@"
     end
     on_intel do
-      url "https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v@VERSION@/jsonfmt-cli-@VERSION@-x86_64-apple-darwin.tar.gz"
+      url "https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v@VERSION@/jsonfmt-cli-@VERSION@-osx-x64.tar.gz"
       sha256 "@SHA_CLI_X86_64_APPLE_DARWIN@"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v@VERSION@/jsonfmt-cli-@VERSION@-x86_64-unknown-linux-gnu.tar.gz"
+      url "https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v@VERSION@/jsonfmt-cli-@VERSION@-linux-x64.tar.gz"
       sha256 "@SHA_CLI_X86_64_UNKNOWN_LINUX_GNU@"
     end
   end

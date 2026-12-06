@@ -54,7 +54,7 @@ impl Platform {
         Some(Self { os, arch })
     }
 
-    /// The Rust target triple used in release asset names.
+    /// The Rust target triple (used in release asset names up to 0.2.0).
     pub fn target_triple(self) -> &'static str {
         match (self.os, self.arch) {
             (Os::Windows, Arch::X86_64) => "x86_64-pc-windows-msvc",
@@ -63,6 +63,20 @@ impl Platform {
             (Os::Linux, Arch::Aarch64) => "aarch64-unknown-linux-gnu",
             (Os::MacOs, Arch::X86_64) => "x86_64-apple-darwin",
             (Os::MacOs, Arch::Aarch64) => "aarch64-apple-darwin",
+        }
+    }
+
+    /// The short platform name in release asset names from 0.2.1 on:
+    /// `win-x64`, `linux-x64`, `osx-arm64`, `osx-x64` (the `arm64` variants of
+    /// Windows and Linux are not built yet).
+    pub fn platform_id(self) -> &'static str {
+        match (self.os, self.arch) {
+            (Os::Windows, Arch::X86_64) => "win-x64",
+            (Os::Windows, Arch::Aarch64) => "win-arm64",
+            (Os::Linux, Arch::X86_64) => "linux-x64",
+            (Os::Linux, Arch::Aarch64) => "linux-arm64",
+            (Os::MacOs, Arch::X86_64) => "osx-x64",
+            (Os::MacOs, Arch::Aarch64) => "osx-arm64",
         }
     }
 }
@@ -231,9 +245,35 @@ impl AssetKind {
 
 /// The release file name for `version` (`X.Y.Z`; release candidates use the
 /// same names), `platform` and `kind`, following BUILD.md "Release assets".
+/// From 0.2.1 the names carry the short platform name and the desktop
+/// packages start with `jsonfmt-` (`jsonfmt-0.2.1-win-x64-setup.exe`); up to
+/// 0.2.0 they carried the target triple and started with `jsonfmt-gui-`.
 /// `None` for combinations that are never built (a Linux installer, say).
 pub fn asset_name(version: &Version, platform: Platform, kind: AssetKind) -> Option<String> {
     let v = format!("{}.{}.{}", version.major, version.minor, version.patch);
+    if (version.major, version.minor, version.patch) <= (0, 2, 0) {
+        return legacy_asset_name(&v, platform, kind);
+    }
+    let p = platform.platform_id();
+    let archive = if platform.os == Os::Windows {
+        "zip"
+    } else {
+        "tar.gz"
+    };
+    match (kind, platform.os) {
+        (AssetKind::CliArchive, _) => Some(format!("jsonfmt-cli-{v}-{p}.{archive}")),
+        (AssetKind::Installer, Os::Windows) => Some(format!("jsonfmt-{v}-{p}-setup.exe")),
+        (AssetKind::Portable, Os::Windows | Os::Linux) => {
+            Some(format!("jsonfmt-{v}-{p}-portable.{archive}"))
+        }
+        (AssetKind::Deb, Os::Linux) => Some(format!("jsonfmt-{v}-{p}.deb")),
+        (AssetKind::DiskImage, Os::MacOs) => Some(format!("jsonfmt-{v}-{p}.dmg")),
+        _ => None,
+    }
+}
+
+/// Asset names of releases up to 0.2.0.
+fn legacy_asset_name(v: &str, platform: Platform, kind: AssetKind) -> Option<String> {
     let t = platform.target_triple();
     let archive = if platform.os == Os::Windows {
         "zip"
@@ -602,12 +642,12 @@ mod tests {
         let rc = v("0.3.0-rc.2");
         assert_eq!(
             asset_name(&rc, win, AssetKind::Installer).as_deref(),
-            Some("jsonfmt-gui-0.3.0-x86_64-pc-windows-msvc-setup.exe"),
+            Some("jsonfmt-0.3.0-win-x64-setup.exe"),
             "release candidates use the plain version"
         );
         assert_eq!(
             asset_name(&rc, mac, AssetKind::CliArchive).as_deref(),
-            Some("jsonfmt-cli-0.3.0-aarch64-apple-darwin.tar.gz")
+            Some("jsonfmt-cli-0.3.0-osx-arm64.tar.gz")
         );
         assert_eq!(asset_name(&rc, mac, AssetKind::Portable), None);
         assert_eq!(asset_name(&rc, mac, AssetKind::Installer), None);
@@ -615,11 +655,38 @@ mod tests {
     }
 
     #[test]
+    fn names_changed_with_0_2_1_and_older_releases_keep_theirs() {
+        let linux = Platform::from_consts("linux", "x86_64").unwrap();
+        let intel = Platform::from_consts("macos", "x86_64").unwrap();
+        let name = |ver: &str, p, k| asset_name(&v(ver), p, k);
+        assert_eq!(
+            name("0.2.0", linux, AssetKind::Deb).as_deref(),
+            Some("jsonfmt-gui-0.2.0-x86_64-unknown-linux-gnu.deb")
+        );
+        assert_eq!(
+            name("0.2.0", intel, AssetKind::CliArchive).as_deref(),
+            Some("jsonfmt-cli-0.2.0-x86_64-apple-darwin.tar.gz")
+        );
+        assert_eq!(
+            name("0.2.1-rc.1", linux, AssetKind::Portable).as_deref(),
+            Some("jsonfmt-0.2.1-linux-x64-portable.tar.gz")
+        );
+        assert_eq!(
+            name("0.2.1", intel, AssetKind::DiskImage).as_deref(),
+            Some("jsonfmt-0.2.1-osx-x64.dmg")
+        );
+        assert_eq!(
+            name("1.0.0", linux, AssetKind::CliArchive).as_deref(),
+            Some("jsonfmt-cli-1.0.0-linux-x64.tar.gz")
+        );
+    }
+
+    #[test]
     fn downloads_are_chosen_per_method_and_missing_files_are_reported() {
         let linux = Platform::from_consts("linux", "x86_64");
         let r = release_with(&[
-            "jsonfmt-cli-0.3.0-x86_64-unknown-linux-gnu.tar.gz",
-            "jsonfmt-gui-0.3.0-x86_64-unknown-linux-gnu.deb",
+            "jsonfmt-cli-0.3.0-linux-x64.tar.gz",
+            "jsonfmt-0.3.0-linux-x64.deb",
         ]);
         match choose_download(&r, linux, InstallMethod::LinuxDeb) {
             Download::Asset(a) => assert!(a.name.ends_with(".deb")),
@@ -628,7 +695,7 @@ mod tests {
         assert_eq!(
             choose_download(&r, linux, InstallMethod::LinuxPortable),
             Download::NotPublished {
-                expected: Some("jsonfmt-gui-0.3.0-x86_64-unknown-linux-gnu-portable.tar.gz".into())
+                expected: Some("jsonfmt-0.3.0-linux-x64-portable.tar.gz".into())
             }
         );
         assert!(matches!(
@@ -648,7 +715,7 @@ mod tests {
         assert_eq!(
             choose_download(&r, arm, InstallMethod::CliArchive),
             Download::NotPublished {
-                expected: Some("jsonfmt-cli-0.3.0-aarch64-unknown-linux-gnu.tar.gz".into())
+                expected: Some("jsonfmt-cli-0.3.0-linux-arm64.tar.gz".into())
             },
             "no ARM64 Linux builds are published"
         );
@@ -657,7 +724,7 @@ mod tests {
     #[test]
     fn instructions_never_suggest_running_anything_automatically() {
         let win = Platform::from_consts("windows", "x86_64");
-        let mut r = release_with(&["jsonfmt-gui-0.3.0-x86_64-pc-windows-msvc-setup.exe"]);
+        let mut r = release_with(&["jsonfmt-0.3.0-win-x64-setup.exe"]);
         r.assets[0].sha256 = Some("ab".repeat(32));
         let inst = Installation {
             method: InstallMethod::WindowsInstaller,
@@ -665,9 +732,9 @@ mod tests {
         };
         let d = choose_download(&r, win, inst.method);
         let steps = instructions(&r, &inst, &d);
-        assert!(steps[0].starts_with(
-            "Download jsonfmt-gui-0.3.0-x86_64-pc-windows-msvc-setup.exe: https://github.com/"
-        ));
+        assert!(
+            steps[0].starts_with("Download jsonfmt-0.3.0-win-x64-setup.exe: https://github.com/")
+        );
         assert!(steps[1].contains(&"ab".repeat(32)));
         assert!(steps[2].contains("gh attestation verify"));
         assert!(steps.iter().any(|s| s.contains("Close JSON Formatter")));
@@ -676,7 +743,7 @@ mod tests {
             method: InstallMethod::CliArchive,
             exe: "/home/a/.local/bin/jsonfmt".into(),
         };
-        let r = release_with(&["jsonfmt-cli-0.3.0-x86_64-unknown-linux-gnu.tar.gz"]);
+        let r = release_with(&["jsonfmt-cli-0.3.0-linux-x64.tar.gz"]);
         let steps = instructions(
             &r,
             &cli,
@@ -701,7 +768,7 @@ mod tests {
             method: InstallMethod::MacApp,
             exe: "/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt-gui".into(),
         };
-        let r = release_with(&["jsonfmt-gui-0.3.0-aarch64-apple-darwin.dmg"]);
+        let r = release_with(&["jsonfmt-0.3.0-osx-arm64.dmg"]);
         assert_eq!(r.assets[0].sha256, None);
         let d = choose_download(&r, Platform::from_consts("macos", "aarch64"), mac.method);
         let steps = instructions(&r, &mac, &d);
@@ -721,12 +788,12 @@ mod tests {
             method: InstallMethod::LinuxDeb,
             exe: "/usr/bin/jsonfmt".into(),
         };
-        let r = release_with(&["jsonfmt-gui-0.3.0-x86_64-unknown-linux-gnu.deb"]);
+        let r = release_with(&["jsonfmt-0.3.0-linux-x64.deb"]);
         let d = choose_download(&r, Platform::from_consts("linux", "x86_64"), deb.method);
         let steps = instructions(&r, &deb, &d);
         assert_eq!(
             steps.last().unwrap(),
-            "Install it with: sudo apt install ./jsonfmt-gui-0.3.0-x86_64-unknown-linux-gnu.deb"
+            "Install it with: sudo apt install ./jsonfmt-0.3.0-linux-x64.deb"
         );
     }
 }

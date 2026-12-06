@@ -38,6 +38,9 @@
 .env.*
 !.env.example
 *.pem
+# The release signing PUBLIC key is committed (ADR 0013); every other .pem stays ignored.
+# tests/release_workflows.rs checks that this file holds a public key only.
+!/packaging/release-signing/jsonfmt-release-signing.pub.pem
 *.p12
 *.pfx
 *.key

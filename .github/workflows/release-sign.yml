@@ -1,0 +1,290 @@
+# Release signing and draft creation (ADR 0013, ADR 0014). Never publishes.
+#
+# Started by GitHub when a "Release" run (release.yml) completes. GitHub runs this file and the
+# scripts it uses from the protected default branch (main), never from the tagged commit, and
+# the run's ref is main, which the `release` environment's branch rule allows. So the signing
+# key is reachable only from reviewed main code, after a reviewer approves the `sign` job.
+#
+# The Release run's artifacts are treated as untrusted data: no job runs, sources or installs
+# anything from them, no job restores a cache, and every script comes from this checkout of
+# main. Only the `verify` job (read-only token) extracts archives, after their digests and
+# provenance are confirmed, into a temporary folder, and only archives whose listing passes
+# (scripts/verify-release-assets.sh). The jobs that hold the signing key or a write token
+# never extract anything.
+#
+# Jobs:
+#   gate      the triggering run is a successful tag-push run of .github/workflows/release.yml
+#             in this repository; the tag is vX.Y.Z or vX.Y.Z-rc.N and points at the run's
+#             commit; that commit is on main and its CI push run on main passed every
+#             required job; a final tag is at the commit of a successfully built release
+#             candidate; no release exists for the tag yet
+#   verify    downloads that run's 12 unsigned files: exact names, regular files only,
+#             SHA-256 of every package, build provenance of each of the 10 packages (signed by
+#             release.yml of this repository for this tag and commit on a GitHub-hosted
+#             runner); then the full content checks. Pins the digest of SHA256SUMS and passes
+#             on only that file
+#   sign      `release` environment (required reviewer, main only): checks the pinned digest,
+#             signs SHA256SUMS with the secret JSONFMT_RELEASE_SIGNING_KEY (only this step
+#             receives it)
+#   draft     checks the 14-file set without extracting it (pinned SHA256SUMS digest, package
+#             digests, signature and attached key against the committed public key) and creates
+#             a DRAFT release for the existing tag. Publication is publish-release.yml.
+# Dry runs ("Run workflow" on release.yml) and failed runs are ignored (gate is skipped).
+name: Release signing
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  # One signing run per tag (head_branch is the tag name for tag pushes); dry runs group by
+  # branch and are skipped by the gate.
+  group: release-signing-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: gate (triggering run, tag, commit on main, CI, candidate)
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.path == '.github/workflows/release.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.g.outputs.TAG }}
+      version: ${{ steps.g.outputs.VERSION }}
+      sha: ${{ steps.g.outputs.SHA }}
+      run_id: ${{ steps.g.outputs.RUN_ID }}
+      prerelease: ${{ steps.g.outputs.PRERELEASE }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # Event values go through the environment, never into the script text.
+      EVENT_TAG: ${{ github.event.workflow_run.head_branch }}
+      EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+      EVENT_RUN_ID: ${{ github.event.workflow_run.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git token on disk for later steps
+      - id: g
+        name: Check the triggering Release run
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$GITHUB_REF" == "refs/heads/main" ]] || fail "this workflow must run from main (ref: $GITHUB_REF)"
+          [[ "$EVENT_RUN_ID" =~ ^[0-9]+$ ]] || fail "invalid run id"
+          # Re-read the run from the API instead of trusting the event payload alone.
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$EVENT_RUN_ID" \
+            --jq '[.event, .conclusion, .path, .head_branch, .head_sha, .head_repository.full_name] | @tsv')" \
+            || fail "could not read run $EVENT_RUN_ID"
+          IFS=$'\t' read -r event conclusion path tag sha head_repo <<<"$run"
+          [[ "$event" == "push" && "$conclusion" == "success" ]] || fail "run $EVENT_RUN_ID is '$event'/'$conclusion', not a successful push run"
+          [[ "$path" == ".github/workflows/release.yml" ]] || fail "run $EVENT_RUN_ID is not release.yml ($path)"
+          [[ "$head_repo" == "$GITHUB_REPOSITORY" ]] || fail "run $EVENT_RUN_ID comes from $head_repo"
+          [[ "$tag" == "$EVENT_TAG" && "$sha" == "$EVENT_SHA" ]] || fail "run details differ from the event"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || fail "'$tag' is not a release tag"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "invalid commit '$sha'"
+          bash scripts/release-tag.sh check "$GITHUB_REPOSITORY" "$tag" "$sha" --require
+          bash scripts/release-tag.sh on-main "$GITHUB_REPOSITORY" "$sha"
+          # Ancestry alone is not enough: the commit's own CI push run on main must have passed
+          # every required job (the ruleset's required status checks).
+          bash scripts/release-tag.sh ci-passed "$GITHUB_REPOSITORY" "$sha"
+          if [[ "$tag" != *-rc.* ]]; then
+            # Release policy: the final release is built from the validated candidate's commit.
+            bash scripts/release-tag.sh rc-validated "$GITHUB_REPOSITORY" "$tag" "$sha"
+          fi
+          bash scripts/release-tag.sh release-absent "$GITHUB_REPOSITORY" "$tag"
+          prerelease=false; [[ "$tag" == *-rc.* ]] && prerelease=true
+          v="${tag#v}"
+          { echo "TAG=$tag"; echo "VERSION=${v%%-*}"; echo "SHA=$sha"; echo "RUN_ID=$EVENT_RUN_ID"; echo "PRERELEASE=$prerelease"; } >> "$GITHUB_OUTPUT"
+          echo "Signing request for $tag @ $sha (Release run $EVENT_RUN_ID; CI passed on main)" >> "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    name: verify the unsigned set and its provenance
+    needs: gate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read # artifacts of the Release run
+      attestations: read
+    outputs:
+      sums_sha256: ${{ steps.pin.outputs.SUMS_SHA256 }}
+      manifest_sha256: ${{ steps.pin.outputs.MANIFEST_SHA256 }}
+    env:
+      TAG: ${{ needs.gate.outputs.tag }}
+      VERSION: ${{ needs.gate.outputs.version }}
+      SHA: ${{ needs.gate.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git token on disk for later steps
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets-unsigned
+          path: dist
+          run-id: ${{ needs.gate.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - id: pin
+        name: Exact file set and package digests (nothing extracted yet)
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          # Regular files only, directly in dist/: no links, folders or special files.
+          [[ -z "$(find dist -mindepth 1 \( ! -type f -o -path 'dist/*/*' \) -print -quit)" ]] || fail "dist contains something other than regular files"
+          # 10 well-formed lines: 64 hex digits, binary-mode marker, a plain release file name.
+          [[ "$(wc -l < dist/SHA256SUMS)" -eq 10 ]] || fail "SHA256SUMS does not list 10 packages"
+          grep -Evq '^[0-9a-f]{64} \*jsonfmt-[A-Za-z0-9._-]+$' dist/SHA256SUMS && fail "SHA256SUMS has malformed lines"
+          names="$(cut -c67- dist/SHA256SUMS | sort)"
+          [[ "$(printf '%s\n' "$names" | sort -u | wc -l)" -eq 10 ]] || fail "SHA256SUMS lists a file twice"
+          want="$(printf '%s\n' "$names" SHA256SUMS manifest.json | sort)"
+          [[ "$(ls -A dist | sort)" == "$want" ]] || fail "dist is not exactly the 10 listed packages plus SHA256SUMS and manifest.json"
+          (cd dist && sha256sum --check --strict --quiet SHA256SUMS) || fail "a package does not match SHA256SUMS"
+          mkdir -p "$RUNNER_TEMP/checksums" && cp dist/SHA256SUMS "$RUNNER_TEMP/checksums/SHA256SUMS"
+          echo "SUMS_SHA256=$(sha256sum "$RUNNER_TEMP/checksums/SHA256SUMS" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+          echo "MANIFEST_SHA256=$(sha256sum dist/manifest.json | cut -c1-64)" >> "$GITHUB_OUTPUT"
+      - name: Build provenance of the 10 packages (this tag, this commit, release.yml)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cut -c67- "$RUNNER_TEMP/checksums/SHA256SUMS" | while read -r f; do
+            gh attestation verify "dist/$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG" --source-digest "$SHA" \
+              --deny-self-hosted-runners >/dev/null
+            echo "provenance OK: $f"
+          done
+      # Full content checks (names, archive listings, entries, manifest, .deb metadata). Archives
+      # are extracted into a temporary folder only if their listing passes; nothing is run
+      # (no --run).
+      - name: Verify the 12-file unsigned set (no release binary is run)
+        run: bash scripts/verify-release-assets.sh dist "$VERSION" --complete --unsigned
+      - name: The pinned SHA256SUMS and manifest.json are unchanged
+        env:
+          SUMS_SHA256: ${{ steps.pin.outputs.SUMS_SHA256 }}
+          MANIFEST_SHA256: ${{ steps.pin.outputs.MANIFEST_SHA256 }}
+        run: |
+          [[ "$(sha256sum "$RUNNER_TEMP/checksums/SHA256SUMS" | cut -c1-64)" == "$SUMS_SHA256" ]]
+          cmp "$RUNNER_TEMP/checksums/SHA256SUMS" dist/SHA256SUMS
+          [[ "$(sha256sum dist/manifest.json | cut -c1-64)" == "$MANIFEST_SHA256" ]]
+      # Only this small file goes to the signing job.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-checksums
+          path: ${{ runner.temp }}/checksums/SHA256SUMS
+          if-no-files-found: error
+
+  # The signing key (secret JSONFMT_RELEASE_SIGNING_KEY of the `release` environment) reaches
+  # only the signing step. The job waits for a required reviewer; check the tag, commit and
+  # the gate/verify results in the run before approving. scripts/sign-release.sh refuses a
+  # malformed SHA256SUMS and a key whose public half is not the committed
+  # packaging/release-signing/jsonfmt-release-signing.pub.pem, and fails if the secret is missing.
+  sign:
+    name: sign SHA256SUMS (release key, `release` environment)
+    needs: [gate, verify]
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git token on disk for later steps
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-checksums
+          path: signing
+      - name: Exactly the verified SHA256SUMS
+        env:
+          SUMS_SHA256: ${{ needs.verify.outputs.sums_sha256 }}
+        run: |
+          [[ "$SUMS_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no pinned digest from verify"; exit 1; }
+          [[ "$(ls -A signing)" == "SHA256SUMS" && -f signing/SHA256SUMS && ! -L signing/SHA256SUMS ]] \
+            || { echo "::error::the signing input is not exactly SHA256SUMS"; exit 1; }
+          [[ "$(sha256sum signing/SHA256SUMS | cut -c1-64)" == "$SUMS_SHA256" ]] \
+            || { echo "::error::SHA256SUMS differs from the verified one"; exit 1; }
+      - name: Sign SHA256SUMS with the release key
+        env:
+          JSONFMT_RELEASE_SIGNING_KEY: ${{ secrets.JSONFMT_RELEASE_SIGNING_KEY }}
+        run: bash scripts/sign-release.sh signing
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-signature
+          path: |
+            signing/SHA256SUMS.sig
+            signing/jsonfmt-release-signing.pub.pem
+          if-no-files-found: error
+
+  draft:
+    name: verify the 14-file set and create the DRAFT release (not published)
+    needs: [gate, verify, sign]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the draft release
+      actions: read # artifacts of the Release run
+    env:
+      TAG: ${{ needs.gate.outputs.tag }}
+      SHA: ${{ needs.gate.outputs.sha }}
+      PRERELEASE: ${{ needs.gate.outputs.prerelease }}
+      SUMS_SHA256: ${{ needs.verify.outputs.sums_sha256 }}
+      MANIFEST_SHA256: ${{ needs.verify.outputs.manifest_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git token on disk for later steps
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets-unsigned
+          path: dist
+          run-id: ${{ needs.gate.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-inputs
+          path: release-inputs
+          run-id: ${{ needs.gate.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-signature
+          path: dist
+      # The same files the verify job checked in full (pinned SHA256SUMS digest + package
+      # digests), now with the signature. Nothing is extracted in this job.
+      - name: Verify the 14-file signed set (no extraction)
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$SUMS_SHA256" =~ ^[0-9a-f]{64}$ ]] || fail "no pinned digest from verify"
+          [[ -z "$(find dist -mindepth 1 \( ! -type f -o -path 'dist/*/*' \) -print -quit)" ]] || fail "dist contains something other than regular files"
+          [[ "$(sha256sum dist/SHA256SUMS | cut -c1-64)" == "$SUMS_SHA256" ]] || fail "SHA256SUMS differs from the verified one"
+          [[ "$(sha256sum dist/manifest.json | cut -c1-64)" == "$MANIFEST_SHA256" ]] || fail "manifest.json differs from the verified one"
+          want="$(cut -c67- dist/SHA256SUMS; printf '%s\n' SHA256SUMS manifest.json SHA256SUMS.sig jsonfmt-release-signing.pub.pem)"
+          [[ "$(ls -A dist | sort)" == "$(printf '%s\n' "$want" | sort)" ]] || fail "dist is not exactly the 14 release files"
+          (cd dist && sha256sum --check --strict --quiet SHA256SUMS) || fail "a package does not match SHA256SUMS"
+          cmp dist/jsonfmt-release-signing.pub.pem packaging/release-signing/jsonfmt-release-signing.pub.pem \
+            || fail "the attached public key is not the committed one"
+          openssl dgst -sha256 -verify packaging/release-signing/jsonfmt-release-signing.pub.pem \
+            -signature dist/SHA256SUMS.sig dist/SHA256SUMS || fail "SHA256SUMS.sig does not verify with the committed key"
+          [[ -s release-inputs/release-notes.md && ! -L release-inputs/release-notes.md ]] || fail "release notes missing"
+      - name: Create the draft (refuses an existing release or a moved tag)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/release-tag.sh release-absent "$GITHUB_REPOSITORY" "$TAG"
+          bash scripts/release-tag.sh check "$GITHUB_REPOSITORY" "$TAG" "$SHA" --require
+          flags=(--draft --verify-tag --target "$SHA" --title "JSON Formatter $TAG" --notes-file release-inputs/release-notes.md)
+          [[ "$PRERELEASE" == "true" ]] && flags+=(--prerelease)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" dist/*
+      - name: Confirm it is a draft with all 14 files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          info="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url,targetCommitish)"
+          [[ "$(jq -r .isDraft <<<"$info")" == "true" ]] || { echo "::error::release is not a draft"; exit 1; }
+          [[ "$(jq -r .targetCommitish <<<"$info")" == "$SHA" ]] || { echo "::error::draft target is not $SHA"; exit 1; }
+          [[ "$(jq '.assets | length' <<<"$info")" -eq 14 && "$(ls dist | wc -l)" -eq 14 ]] || { echo "::error::the draft does not have exactly the 14 release files"; exit 1; }
+          echo "Draft release (not published): $(jq -r .url <<<"$info")" >> "$GITHUB_STEP_SUMMARY"
+          echo "Publish it with the 'Publish release' workflow (typed confirmation + reviewer)." >> "$GITHUB_STEP_SUMMARY"

@@ -70,9 +70,22 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: scripts/test-installer-smoke-lib.ps1
+      # install.ps1 in both PowerShell editions: signature check, PATH handling, and (on the
+      # runner only) a CLI-only install, upgrade and uninstall with a throwaway key.
+      - name: Install script (Windows PowerShell 5.1 and PowerShell 7)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File scripts/test-install.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-install.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Release verification helpers (macOS bash and BSD tools)
         if: runner.os == 'macOS'
         run: bash scripts/test-release-verify.sh
+      - name: Install script (macOS /bin/sh, BSD tools; fake platform tools)
+        if: runner.os == 'macOS'
+        run: bash scripts/test-install.sh
 
   headless:
     # The CLI must work with no display server and without the iced runtime (Task 1091).
@@ -121,11 +134,17 @@ jobs:
       - name: Shell syntax and ShellCheck (errors only)
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
+          sh -n install.sh
           shellcheck --severity=error scripts/*.sh
+          shellcheck --severity=error --shell=sh install.sh
       - name: Release tag and draft checks (mocked GitHub API, no network)
         run: bash scripts/test-release-tag.sh
       - name: Release verification helpers (.deb listings, disk images, GUI start; fake tools)
         run: bash scripts/test-release-verify.sh
+      - name: Install script and release signing (fake tools, throwaway keys, no network)
+        run: |
+          bash scripts/test-install.sh
+          bash scripts/test-release-signing.sh
       - name: Version consistency (Cargo.toml, Cargo.lock, CHANGELOG)
         run: |
           version="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' Cargo.toml)"
@@ -141,7 +160,15 @@ jobs:
           echo "<!-- CI placeholder -->" > THIRD-PARTY-NOTICES.html
           bash scripts/package-cli.sh x86_64-unknown-linux-gnu "$bin" dist
           bash scripts/checksums.sh dist "$version"
-          bash scripts/verify-release-assets.sh dist "$version" --target x86_64-unknown-linux-gnu --cli-only --complete --run
+          # As release.yml `assemble`: the unsigned set first (package, SHA256SUMS, manifest.json).
+          bash scripts/verify-release-assets.sh dist "$version" --target x86_64-unknown-linux-gnu --cli-only --complete --unsigned --run
+          # This job has no release key: sign with a throwaway key and check against it.
+          openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$RUNNER_TEMP/test-key.pem"
+          openssl pkey -in "$RUNNER_TEMP/test-key.pem" -pubout -out dist/jsonfmt-release-signing.pub.pem
+          openssl dgst -sha256 -sign "$RUNNER_TEMP/test-key.pem" -out dist/SHA256SUMS.sig dist/SHA256SUMS
+          cp dist/jsonfmt-release-signing.pub.pem "$RUNNER_TEMP/test-key.pub.pem"
+          RELEASE_PUBLIC_KEY_FILE="$RUNNER_TEMP/test-key.pub.pem" \
+            bash scripts/verify-release-assets.sh dist "$version" --target x86_64-unknown-linux-gnu --cli-only --complete --run
 
   msrv:
     name: MSRV (1.92) build

@@ -238,8 +238,8 @@ for servers and CI.
 | macOS `.dmg` | drag *JSON Formatter.app* to Applications | `/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt` | no: add a symlink, e.g. `ln -s "/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt" /usr/local/bin/jsonfmt` |
 | Homebrew (planned, Task 1049) | cask `jsonfmt-gui` | formula `jsonfmt` → `$(brew --prefix)/bin/jsonfmt` | yes |
 | Linux `.deb` | desktop entry "JSON Formatter" → `/usr/bin/jsonfmt-gui` | `/usr/bin/jsonfmt` | yes |
-| Portable archive (`jsonfmt-gui-<ver>-<target>-portable.zip` / `.tar.gz`, Windows and Linux) | run `jsonfmt-gui` from the extracted folder | `jsonfmt` in the same folder | add the folder yourself |
-| CLI archive (`jsonfmt-cli-<ver>-<target>.tar.gz` / `.zip`) | – | wherever you extract it | add it yourself (e.g. `~/.local/bin`) |
+| Portable archive (`jsonfmt-<ver>-<platform>-portable.zip` / `.tar.gz`, Windows and Linux; v0.2.0: `jsonfmt-gui-<ver>-<target>-portable…`) | run `jsonfmt-gui` from the extracted folder | `jsonfmt` in the same folder | add the folder yourself |
+| CLI archive (`jsonfmt-cli-<ver>-<platform>.tar.gz` / `.zip`; v0.2.0: `<target>` instead of `<platform>`) | – | wherever you extract it | add it yourself (e.g. `~/.local/bin`) |
 
 The executable bit is set in `.tar.gz` archives and `.deb`/`.app` packages. Shell completion is
 not provided.

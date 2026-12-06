@@ -36,3 +36,17 @@ make_archive() {
 
 # exe_suffix <target-triple>: ".exe" for Windows targets, "" otherwise.
 exe_suffix() { [[ "$1" == *windows* ]] && echo ".exe" || echo ""; }
+
+# platform_id <target-triple>: the short platform name in release asset names (from 0.2.1;
+# BUILD.md "Release assets"). Must agree with Platform::platform_id in jsonfmt-core.
+platform_id() {
+  case "$1" in
+    x86_64-pc-windows-msvc) echo win-x64 ;;
+    aarch64-pc-windows-msvc) echo win-arm64 ;;
+    x86_64-unknown-linux-gnu) echo linux-x64 ;;
+    aarch64-unknown-linux-gnu) echo linux-arm64 ;;
+    x86_64-apple-darwin) echo osx-x64 ;;
+    aarch64-apple-darwin) echo osx-arm64 ;;
+    *) echo "no platform name for target $1" >&2; return 1 ;;
+  esac
+}

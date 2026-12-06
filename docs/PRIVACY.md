@@ -24,6 +24,11 @@ JSON Formatter (`jsonfmt` and `jsonfmt-gui`) processes your data **locally only*
     and another checks that no other CLI command connects to the network. If background
     checks are ever added, they will be opt-in, can be turned off, and this page will be
     updated first.
+- **Installation scripts (v0.2.1).** `install.sh` and `install.ps1` are separate from the
+  programs and run only when you start them. They download the release files from GitHub
+  (`api.github.com` for the latest version number, `github.com` release downloads) and send
+  nothing else. `GITHUB_TOKEN`, if you set it, is sent only to `api.github.com`, never with
+  the downloads ([INSTALL.md](INSTALL.md)).
 - **No uploads.** Documents are read from files you choose, standard input or the clipboard,
   and written only to stdout, the output pane, the clipboard (when you press *Copy output*) or
   files you choose.

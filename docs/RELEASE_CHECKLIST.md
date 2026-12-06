@@ -23,6 +23,28 @@ next release.
 - ☑ `release` environment with a required reviewer and deployments limited to `main`.
   *Evidence:* environment `release` has `required_reviewers` and a custom branch policy; the
   `Publish release` run deployed to it from `main`. Tag ruleset "Protect release tags" active.
+- ☑ Release signing key created and stored (once, before v0.2.1-rc.1; ADR 0013), following
+  [Release signing key setup](#release-signing-key-setup-once-maintainer). *Evidence
+  (2026-12-06):* production key created by the maintainer with
+  `scripts/release-signing-key.sh` outside the repository; public key
+  `packaging/release-signing/jsonfmt-release-signing.pub.pem`, ECDSA P-256, SHA-256 fingerprint
+  `cafb5a516eaa3bf45702a07dc361bc1824189fa4cef64b1f5e8f8b3cac1280d6`; the copies embedded in
+  `install.sh` and `install.ps1` are identical to it (same fingerprint, checked 2026-12-06);
+  `gh secret list --env release` lists `JSONFMT_RELEASE_SIGNING_KEY` (set
+  2026-12-06T05:48:42Z) and `gh secret list` lists no repository secret. Confirmed by the
+  maintainer (not checkable from here): the encrypted offline backup matches the same
+  fingerprint and the plain private-key file is deleted.
+- ☐ Public key and the two install scripts committed to `main` (with the v0.2.1 changes;
+  `release-sign.yml` compares the signing key against the committed public key).
+- ☐ Signing on GitHub verified: the `sign` job of the first candidate run (`v0.2.1-rc.1`)
+  signs with the environment secret and the `draft` job verifies `SHA256SUMS.sig` against the
+  committed key. Pending until the candidate runs.
+- ☐ v0.2.1 settings (Repository settings below; found 2026-12-06, read-only): the `release`
+  environment still lists `usman-jamil` as a required reviewer next to `ZuhaibSohail163`
+  (decided: only `ZuhaibSohail163`); "Protect main" requires 0 approvals and no code-owner
+  review while `usman-jamil` has write access, so changes to the signing code could reach
+  `main` unreviewed; the "Create release tags" ruleset does not exist yet. Resolve before the
+  first candidate tag.
 - ☐ Dependabot alerts enabled: not visible without admin access; confirm in *Settings →
   Advanced Security*. (Version updates are active: Dependabot runs on `main` 2026-12-05.)
 - ☐ Decisions in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md#decisions-to-confirm)
@@ -40,10 +62,11 @@ next release.
 - ☑ Version bumped in `Cargo.toml` (`[workspace.package] version`); `Cargo.lock` updated and
   committed (`scripts/check-version.sh` in `prepare`).
 
-## Gate 2: release candidate build (manual `Release` workflow, version `X.Y.Z-rc.N`)
+## Gate 2: release candidate build (`Release` + `Release signing`, tag `vX.Y.Z-rc.N`)
 
-- ☑ `release.yml` succeeded: `prepare`, `build` for all four targets, `assemble` (and `draft`
-  if requested). Link the run. *Candidate:* run 47497483440; *final 0.2.0:* run 47503665768
+- ☑ `release.yml` succeeded: `prepare`, `build` for all four targets, `assemble` (from v0.2.1
+  started by the tag push, followed by `release-sign.yml`: `gate`, `verify`, `sign`, `draft`;
+  v0.2.0 used the earlier manual workflow with an optional `draft` job). Link the run. *Candidate:* run 47497483440; *final 0.2.0:* run 47503665768
   (every job and step green; installer steps ran on their platforms).
 - ☑ Each target: release-profile tests, `--version` of both binaries, CLI archive, portable
   archive (Windows, Linux), desktop package, `verify-release-assets.sh --run --gui` on the
@@ -51,7 +74,9 @@ next release.
   Linux `.deb` install + Xvfb GUI launch + removal; macOS `.dmg` mounted, app binaries run and
   GUI launched by the verifier).
 - ☑ `assemble`: `SHA256SUMS` and `manifest.json` generated and `--complete` verification passed
-  (exactly the 12 files in [BUILD.md](../BUILD.md#release-assets)). Spot-check one asset after
+  (exactly the 12 files in [BUILD.md](../BUILD.md#release-assets); from v0.2.1: 12 before
+  signing, then 14 in `release-sign.yml`'s `draft` job with `SHA256SUMS.sig` verified against the committed public
+  key; the install-script end-to-end steps and the clean-container `.deb` test green). Spot-check one asset after
   downloading (`sha256sum --check --ignore-missing SHA256SUMS`): all 10 packages re-checked
   after publication.
 - ☑ Contents as specified in [BUILD.md](../BUILD.md#release-assets): installers, disk images
@@ -91,7 +116,8 @@ v0.2.0 packages** and record them; a defect found becomes a 0.2.1 hotfix
 - ⊘ Signing (when certificates exist): macOS notarized DMG passes Gatekeeper on a clean Mac
   (Task 1054); Windows binaries and installer have a valid Authenticode signature with the
   correct publisher (Task 1055). Until then: ⊘ waived only through a written, approved waiver
-  (for v0.2.0: [approved waiver](#gate-4-waiver-proposal-for-v020-unsigned-release)), with the
+  (for v0.2.0: [approved waiver](#gate-4-waiver-proposal-for-v020-unsigned-release); for v0.2.1:
+  [approved waiver, 2026-12-06](#gate-4-waiver-proposal-for-v021-approved)), with the
   unsigned-build notes in README, TROUBLESHOOTING and the release notes.
 
 ## Go / no-go
@@ -99,7 +125,8 @@ v0.2.0 packages** and record them; a defect found becomes a 0.2.1 hotfix
 A version may be marked **release-ready** only if gates 1–4 have no open ☐ (each item done or
 waived in writing) for the GUI **and** the CLI on every declared target. Then:
 
-1. Review the draft release created by `release.yml` (with `create_draft`). Its notes come
+1. Review the draft release created by `release-sign.yml` (after the tag push and the signing
+   approval). Its notes come
    from CHANGELOG.md plus the downloads, checksum and unsigned-build sections; edit them if
    needed.
 2. A maintainer publishes the draft, either with the `Publish release` workflow or in the web
@@ -130,15 +157,16 @@ When a published release is broken:
    - WinGet: open a PR to `microsoft/winget-pkgs` removing the broken version's manifest.
      Propagation takes hours to days, depending on review.
 3. **Fix:** branch `hotfix/vX.Y.Z+1` from the broken tag, fix with a regression test, bump the
-   **patch** version (never reuse a version number), and run the `Release` workflow with
-   `X.Y.(Z+1)-rc.1` → run Gates 1–3
+   **patch** version (never reuse a version number), merge into `main` and push the tag
+   `vX.Y.(Z+1)-rc.1` at that commit (release tags must be on `main`) → run Gates 1–3
    (a reduced Gate 3 is acceptable: the affected OS plus a smoke test on the others).
 4. **Publish** `vX.Y.(Z+1)` through the normal go/no-go steps, then update the tap and WinGet.
 5. **Record** a short post-mortem in the release notes.
 
-Testable dry run: run the `Release` workflow on a throwaway branch with version
-`X.Y.Z-rc.99` and `create_draft` ticked, then delete the draft. A draft creates no tag, so
-nothing else needs cleaning up. This exercises steps 3–4 without publishing anything.
+Testable dry run: run the `Release` workflow by hand (*Run workflow*) on a throwaway branch
+with version `X.Y.Z-rc.99`. It builds and verifies everything, makes no attestations and is
+never signed or drafted, so nothing needs cleaning up. Signing and drafting are exercised only
+by a real candidate tag.
 
 ## v0.1.0 (historical)
 
@@ -148,87 +176,312 @@ published as packages. Release-by-release history:
 
 ## Creating and publishing a release
 
-Nothing below runs automatically. Pushing a branch or a tag never builds or publishes a release.
+Nothing is published automatically. A release build starts only when a maintainer pushes a
+release tag (`vX.Y.Z` or `vX.Y.Z-rc.N`) at a commit on `main`; signing waits for a `release`
+reviewer, and publication is a separate, confirmed and approved run (ADR 0014). Pushing a
+branch or opening a pull request never builds, signs or publishes a release.
 
 ### Repository settings (once, repository admin)
 
 These need a **public** repository on the free plan (environment reviewers and free provenance
 attestations are not available for private repositories on the free plan). Configure them
-right after making the repository public and **before** the first `Publish release` run: if the
-`release` environment does not exist, GitHub creates it on first use **without** a reviewer.
+**before** the first tag push: if the `release` environment does not exist, GitHub creates it
+on first use **without** a reviewer.
 
 1. **Environment** – *Settings → Environments → New environment* `release`:
-   - *Required reviewers*: add yourself (and any co-maintainer). Leave *Prevent self-review*
-     **off** while you are the only maintainer, otherwise nobody could approve. The approval is
-     still a separate, deliberate click after the typed `publish <tag>` confirmation.
-   - *Deployment branches and tags*: *Selected branches and tags* → add the branch rule `main`.
-   - No environment secrets (signing secrets come later, after an approved signing decision).
-2. **Protect `main`** – *Settings → Rules → Rulesets → New branch ruleset* (or *Branches →
-   Add classic branch protection rule*), target the default branch, enforcement *Active*:
+   - *Required reviewers*: **only ZuhaibSohail163** (the maintainer who starts and approves
+     releases). Remove any other reviewer.
+   - *Prevent self-review*: **off** (decision 2026-12-06: the maintainer starts and approves
+     releases alone; with it on, nobody could approve). The approval is still a separate,
+     deliberate click after the tag push, and publication a second one after the typed
+     `publish <tag>` confirmation. Because the reviewer is also the author, the protection
+     against unreviewed signing code is on `main` (item 2), not here.
+   - *Deployment branches and tags*: *Selected branches and tags* → only the branch rule
+     `main`. Do **not** add a tag rule: signing runs from `main` (`release-sign.yml`), never
+     from the tag, and tag runs must not reach the environment.
+   - *Environment secrets*: only `JSONFMT_RELEASE_SIGNING_KEY` (from v0.2.1; see
+     [Release signing key setup](#release-signing-key-setup-once-maintainer)). Code-signing
+     secrets come later, after an approved signing decision.
+2. **Protect `main`** – *Settings → Rules → Rulesets* → the branch ruleset "Protect main"
+   (default branch, enforcement *Active*):
    - *Restrict deletions* and *Block force pushes*: on.
-   - *Require a pull request before merging*: on; *Required approvals*: **0** while you are the
-     only maintainer (GitHub does not let you approve your own PR, so 1 would block every
-     merge). Raise it to 1 when a second maintainer exists.
    - *Require status checks to pass*: the eight checks listed in Gate 0, typed exactly as shown
      (they appear in the picker after one CI run). Do not add `coverage (informational)`.
-   - *Bypass list*: empty.
-3. **Protect release tags** – *Rulesets → New tag ruleset*, target `v*`: *Restrict updates*,
-   *Restrict deletions* and *Block force pushes* on; leave *Restrict creations* off, because
-   `Publish release` creates the tag when it publishes the draft.
+     `release.yml` and `release-sign.yml` also require these eight jobs to have passed in the
+     tagged commit's CI push run on `main` (`release-tag.sh ci-passed`).
+   - *Require a pull request before merging*: on. [`.github/CODEOWNERS`](../.github/CODEOWNERS)
+     names `@ZuhaibSohail163` as owner of the workflows, release and signing scripts,
+     installation scripts, packaging configuration, the lockfile and CODEOWNERS itself. Code
+     on `main` decides what the signing key signs, so other people's changes to these files
+     must not reach `main` without your review. Recommended: *Required approvals* **1** and
+     *Require review from Code Owners* on, and *Repository admin* in this ruleset's bypass
+     list with *For pull requests only*.
+   - **Approving your own pull requests:** GitHub never counts the author's own approval.
+     With *Require review from Code Owners* on and you as the only code owner, your own PRs
+     that touch these files can be merged only through the admin bypass (the merge button
+     offers *Merge without waiting for requirements*; GitHub records the bypass). The status
+     checks still run and are still required by the release workflows. Other contributors'
+     PRs need your approval. If you prefer to leave *Require review from Code Owners* off, the
+     file still requests your review automatically but blocks nothing, and then any account
+     with write access (currently also usman-jamil) can merge changes to the signing code
+     unreviewed: in that case reduce other accounts to *Triage* or *Read* before the
+     production key is stored.
+3. **Protect release tags: two tag rulesets** (*Rulesets → New ruleset → New tag ruleset*):
+   - The existing **"Protect release tags"**, target `refs/tags/v*`: *Restrict updates*,
+     *Restrict deletions* and *Block force pushes* on, **bypass list empty** (no one, admins
+     included, can move or delete a release tag). Keep it as it is.
+   - A separate **"Create release tags"** ruleset (recommended), target `refs/tags/v*`,
+     enforcement *Active*: only *Restrict creations* on, with **Repository admin** in its
+     bypass list (*Always*). Only an admin can then push a release tag and start a release
+     build. It is a separate ruleset so that the admin bypass applies to creation only and
+     never to updates or deletions. (Before ADR 0014 creations had to stay open because
+     publishing created the tag; now the tag exists before the build.)
 4. **Actions** – *Settings → Actions → General*:
    - *Workflow permissions*: *Read repository contents and packages permissions*; leave
      *Allow GitHub Actions to create and approve pull requests* off. The workflows request
      write access themselves, only in the jobs that need it.
    - *Fork pull request workflows from outside collaborators*: *Require approval for all
-     external contributors*. (CI uses `pull_request`, never `pull_request_target`, so fork
-     PRs get a read-only token and no secrets.)
-   - *Actions permissions*: allow all actions, or only the ones used; if offered, turn on
-     *Require actions to be pinned to a full-length commit SHA* (every workflow already does).
+     external contributors*. (No workflow uses `pull_request_target`, so fork PRs get a
+     read-only token and no secrets.)
+   - *Require actions to be pinned to a full-length commit SHA*: on (every workflow is pinned;
+     `tests/release_workflows.rs` checks it).
 5. **Security** – *Settings → Advanced Security* (or *Code security*): Dependabot alerts and
    security updates, secret scanning and push protection, and private vulnerability reporting:
    on (all free for public repositories).
 6. Attestations need no setting: `release.yml` requests `id-token: write` and
-   `attestations: write` only in its `assemble` job.
+   `attestations: write` only in its `assemble` job, and attests only tag-push runs.
 
-Pushing a branch or a tag never starts `release.yml` or `publish-release.yml`: both have only a
-`workflow_dispatch` trigger, and only users with write access can start them.
+Check the settings read-only with `gh` (prints no secret values):
 
-**Per release** (web UI: *Actions → workflow → Run workflow*; or the `gh` commands shown):
+```bash
+R=ZuhaibSohail163/jsonfmt
+gh api repos/$R/environments/release --jq '{rules: [.protection_rules[] | {type, prevent_self_review, reviewers: [.reviewers[]?.reviewer.login]}], branches: .deployment_branch_policy}'
+gh api repos/$R/environments/release/deployment-branch-policies --jq '.branch_policies[] | {name, type}'   # only main, type branch
+gh api repos/$R/rulesets --jq '.[] | {id, name, target, enforcement}'
+gh api repos/$R/rulesets/<id> --jq '{conditions, rules: [.rules[].type], bypass: .bypass_actors}'
+gh secret list --env release --repo $R    # JSONFMT_RELEASE_SIGNING_KEY only
+gh secret list --repo $R                  # must NOT list it
+```
 
-1. Merge the release-preparation PR into `main` once CI is green.
-2. **Release candidate:** run `Release` on `main` with version `X.Y.Z-rc.1` and `create_draft`
-   ticked.
-   `gh workflow run release.yml --ref main -f version=0.2.0-rc.1 -f create_draft=true`, then `gh run watch`.
-3. Check the run: `prepare`, four `build` jobs and `assemble` are green, and the summary lists 10
-   checksums. Open the draft (*Releases*; drafts are visible only to collaborators) and download
-   the assets for each OS: `gh release download v0.2.0-rc.1 --dir rc1`. Verify the checksums
-   and attestations, then run Gate 3 (TESTING.md steps I1–I6, C1–C3, 1–16) **with these
-   assets**, recording the results in a copy of [RC_TEST_RECORD.md](RC_TEST_RECORD.md).
-4. Problems: fix them on a branch and merge. Delete the draft (`gh release delete v0.2.0-rc.1`;
-   a draft has no tag), then repeat with `-rc.2`. When the candidate is good, delete its draft
-   too, unless you deliberately want a public pre-release (publishing it creates the tag
-   `v0.2.0-rc.1`, which then stays). A failed run publishes nothing: if it failed before the
-   `draft` job, just run it again; if a draft was created but the asset check failed, delete
-   that draft first (the `draft` job refuses to touch an existing release).
-5. **Final:** run `Release` on `main`, **at the same commit as the verified candidate**, with
-   version `X.Y.Z` and `create_draft`: `gh workflow run release.yml --ref main -f version=0.2.0 -f create_draft=true`.
-   The binaries are rebuilt from the same commit and lockfile, and the workflow repeats every
-   automated check. Spot-check one download per OS (checksum, `jsonfmt --version`, GUI start).
-6. Review the draft: 12 assets, title, notes (edit if needed), *Set as a pre-release* unticked,
-   target = the intended commit.
-7. **Publish (needs explicit approval):** run `Publish release` on `main` with tag `vX.Y.Z` and
-   confirm `publish vX.Y.Z`:
-   `gh workflow run publish-release.yml --ref main -f tag=v0.2.0 -f "confirm=publish v0.2.0"`.
-   The run waits until a `release` reviewer approves it. It then re-downloads and re-verifies
-   the assets and publishes, which creates the tag. Alternative: *Edit draft → Publish
-   release* in the web UI, after the same review.
-8. After publishing: download one asset from the public page and verify it against
-   `SHA256SUMS`. Then run the `Packaging manifests` workflow, a separate approval (Go/no-go
-   steps 3–5). Change the CHANGELOG heading `## [X.Y.Z]: unreleased` to
-   `## [X.Y.Z] - YYYY-MM-DD` (the publication date) in a follow-up commit.
+Web UI: the same pages (*Settings → Environments → release*, *Settings → Rules → Rulesets*,
+*Settings → Secrets and variables → Actions*).
 
-Never create or push a `vX.Y.Z` tag by hand: it starts nothing, and a tag at a different commit
-makes `release.yml` and `publish-release.yml` refuse to continue.
+### Per release
+
+Every step can be done with `gh` (Git Bash or PowerShell, logged in with `gh auth login`) or
+in the web UI. `R=ZuhaibSohail163/jsonfmt` below.
+
+1. **Prepare `main`:** merge the release-preparation PR (version in `Cargo.toml`/`Cargo.lock`,
+   CHANGELOG section) once CI is green. Optional **dry run** of the whole build without a tag
+   (never signed or drafted): *Actions → Release → Run workflow*, branch `main`, version
+   `X.Y.Z-rc.1`; or `gh workflow run release.yml --ref main -f version=0.2.1-rc.1 --repo $R`.
+   **Wait until the CI run for the push to `main` of that commit is green** (*Actions → CI*,
+   event *push*, branch `main`; or `gh run list --workflow ci.yml --branch main --event push
+   --repo $R --limit 3`). The release workflows refuse a commit whose own CI push run on `main`
+   did not pass all eight required jobs (a green pull request is not enough).
+2. **Release candidate tag** (maintainer, on an up-to-date `main`, at the commit to release):
+   ```bash
+   git switch main && git pull --ff-only
+   git log -1 --format='%H %s'                       # the commit to release
+   git tag -a v0.2.1-rc.1 -m "JSON Formatter v0.2.1-rc.1" <commit-sha>
+   git push origin v0.2.1-rc.1                       # starts "Release" on that commit
+   ```
+   There is no web-UI equivalent: GitHub's web UI creates a tag only by publishing a release,
+   which must not happen here, and a draft made in the release form would also block the
+   signing workflow's draft (it refuses an existing release). Create release tags with `git`
+   only (Git Bash, PowerShell or an IDE), always annotated and always at a commit on `main`.
+   With the recommended "Create release tags" ruleset only an admin can push the tag.
+3. **Watch the build:** *Actions → Release* (the run named after the tag), or
+   `gh run list --workflow release.yml --repo $R --limit 3` and `gh run watch <run-id> --repo $R`.
+   `prepare` refuses a tag that does not match the version, does not point at the commit or is
+   not on `main`. All of `prepare`, four `build` jobs and `assemble` must be green.
+4. **Approve signing:** when Release succeeds, GitHub starts **Release signing** from `main`.
+   Its `gate` and `verify` jobs check the run, the tag, the commit (on `main`, CI green, for a
+   final tag the candidate's commit), the files and the provenance of the 10 packages;
+   then `sign` waits for a `release` reviewer. Before approving, open the run and check
+   the summary (tag, commit, Release run id) and that `gate` and `verify` are green.
+   - Web UI: *Actions → Release signing → the run → Review deployments → release → Approve and deploy*.
+   - gh: `gh run list --workflow release-sign.yml --repo $R --limit 3`, then
+     `gh run view <run-id> --repo $R` to check it. Approve in the web UI (gh has no approval
+     command; the REST call `POST …/actions/runs/<run-id>/pending_deployments` also works).
+   `draft` then verifies the 14 files and creates the **draft** release for the tag.
+5. **Check the draft:** *Releases* (drafts are visible only to collaborators), or
+   `gh release view v0.2.1-rc.1 --repo $R` and `gh release download v0.2.1-rc.1 --dir rc1 --repo $R`.
+   For v0.2.1 follow [v0.2.1-rc.1](#v021-rc1-creating-and-validating-the-first-signed-candidate).
+   Verify the signature, checksums and attestations, then run Gate 3 (TESTING.md steps I1–I7,
+   C1–C3, 1–16) **with these assets**, recorded in a copy of [RC_TEST_RECORD.md](RC_TEST_RECORD.md).
+6. **Problems:** fix them on a branch and merge, then tag the new `main` commit `vX.Y.Z-rc.2`.
+   The rc.1 draft can be deleted (*Edit → Delete*, or `gh release delete v0.2.1-rc.1 --repo $R`,
+   which keeps the tag); the rc tag itself stays (tags are protected and never reused). If a
+   run failed, push nothing new for the same tag: a failed build or a rejected signing
+   approval publishes nothing; fix the cause and use the next rc number. (An admin may instead
+   re-run the failed jobs of the same Release run, which starts signing again.)
+7. **Final tag** at **the same commit as the verified candidate**:
+   `git tag -a v0.2.1 -m "JSON Formatter v0.2.1" <same-commit-sha>` and `git push origin v0.2.1`.
+   This is enforced: for a final tag, `release.yml` and `release-sign.yml` require a
+   `vX.Y.Z-rc.N` tag at the same commit whose Release run succeeded
+   (`release-tag.sh rc-validated`); a final tag anywhere else stops before the build. The
+   workflows cannot see the manual Gate 3 sign-off: tag the final release only after
+   [RC_TEST_RECORD.md](RC_TEST_RECORD.md) for that candidate is complete.
+   The binaries are rebuilt from the same commit and lockfile, and every automated check is
+   repeated. Approve signing as in step 4, then spot-check one download per OS (checksum,
+   `jsonfmt --version`, GUI start). If the rc draft is still there, delete it first if you
+   want; the final draft is independent.
+8. Review the final draft: 14 assets, title, notes (edit if needed), not a pre-release, target =
+   the tagged commit.
+9. **Publish (needs explicit approval):**
+   - gh: `gh workflow run publish-release.yml --ref main -f tag=v0.2.1 -f "confirm=publish v0.2.1" --repo $R`.
+   - Web UI: *Actions → Publish release → Run workflow*, branch `main`, tag `v0.2.1`, confirm
+     `publish v0.2.1`.
+   The run waits for a `release` reviewer (*Review deployments → Approve and deploy*), then
+   re-downloads and re-verifies the draft (14 files, signature, checksums, provenance for this
+   tag and commit, tag still on that commit on `main`) and publishes it as *Latest*.
+   Alternative: *Releases → the draft → Edit → Publish release* in the web UI, after the same
+   review (this skips the automatic re-verification, so do it by hand first).
+10. After publishing: download one asset from the public page and verify it against
+    `SHA256SUMS`. Then run the `Packaging manifests` workflow, a separate approval (Go/no-go
+    steps 3–5). Change the CHANGELOG heading `## [X.Y.Z]: unreleased` to
+    `## [X.Y.Z] - YYYY-MM-DD` (the publication date) in a follow-up commit.
+
+Never move or delete a pushed release tag (the tag ruleset blocks it). A tag at a commit that
+is not on `main`, or that does not match the version, stops `prepare` before anything is
+built, and `release-sign.yml` refuses it again before signing.
+
+## Release signing key setup (once, maintainer)
+
+Before v0.2.1-rc.1, on the maintainer's Windows PC, with tools already installed there: Git
+for Windows (Git Bash, which includes `openssl`), the GitHub CLI `gh` (optional; the web UI
+works too) and `icacls` (part of Windows). The private key must never be printed, pasted into
+a chat or issue, committed, or stored in a synced folder (OneDrive, Dropbox).
+
+**1. A private folder outside every Git working tree** (PowerShell):
+
+```powershell
+New-Item -ItemType Directory "$HOME\jsonfmt-keys" | Out-Null
+icacls "$HOME\jsonfmt-keys" /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F"
+icacls "$HOME\jsonfmt-keys"     # expect only your account
+```
+
+`$HOME` (`C:\Users\<you>`) itself is not synced by OneDrive, unlike *Documents* or *Desktop*
+when folder backup is on. If BitLocker is available, keep it on for this drive.
+
+**2. Create the key** (Git Bash, in the repository, on an up-to-date `main` with the v0.2.1
+changes merged and a clean `git status`):
+
+```bash
+bash scripts/release-signing-key.sh ~/jsonfmt-keys/jsonfmt-release-signing.key
+git diff --stat   # exactly: packaging/release-signing/…pub.pem (new), install.sh, install.ps1
+```
+
+The script refuses a path inside any Git working tree and never overwrites a file. It prints
+paths and a self-test result, never the key. Check the fingerprint and write it down for the
+release notes and for a possible compromise notice:
+
+```bash
+openssl pkey -pubin -in packaging/release-signing/jsonfmt-release-signing.pub.pem -outform DER | sha256sum
+```
+
+**3. Encrypted backup.** Make a passphrase-protected copy (AES-256; `openssl` asks for the
+passphrase twice; use a long, unique one stored in your password manager):
+
+```bash
+openssl pkey -in ~/jsonfmt-keys/jsonfmt-release-signing.key -aes256 -out ~/jsonfmt-keys/jsonfmt-release-signing.key.enc.pem
+# check that the backup opens and is the same key (prints only "backup OK"):
+openssl pkey -in ~/jsonfmt-keys/jsonfmt-release-signing.key.enc.pem -pubout | tr -d '\r' \
+  | cmp -s - packaging/release-signing/jsonfmt-release-signing.pub.pem && echo "backup OK"
+```
+
+Copy `jsonfmt-release-signing.key.enc.pem` to two offline places (for example a USB drive
+kept at home and a password-manager attachment). Never keep the passphrase next to the file.
+Then remove the encrypted copy from the PC unless you need it there.
+
+**4. Store the key as an environment secret.** It belongs to the `release` environment (required
+reviewer, `main` only), **not** to *Repository secrets*.
+
+- **gh** (Git Bash; the key is read from the file, never shown or kept in shell history):
+  ```bash
+  gh secret set JSONFMT_RELEASE_SIGNING_KEY --env release --repo ZuhaibSohail163/jsonfmt \
+    < ~/jsonfmt-keys/jsonfmt-release-signing.key
+  ```
+- **Web UI:** *Settings → Environments → release → Environment secrets → Add environment
+  secret*, name `JSONFMT_RELEASE_SIGNING_KEY`, value: the whole file from `-----BEGIN PRIVATE
+  KEY-----` to `-----END PRIVATE KEY-----`. Copying it needs the clipboard: open the file in
+  Notepad, copy, paste, save, close Notepad without saving, then clear the clipboard (copy
+  some other text; with clipboard history on, delete the entry in *Win+V*).
+
+**5. Check the configuration without revealing it.** GitHub never shows a secret's value:
+
+```bash
+gh secret list --env release --repo ZuhaibSohail163/jsonfmt   # JSONFMT_RELEASE_SIGNING_KEY, today's date
+gh secret list --repo ZuhaibSohail163/jsonfmt                 # must NOT list JSONFMT_RELEASE_SIGNING_KEY
+gh api repos/ZuhaibSohail163/jsonfmt/environments/release \
+  --jq '{rules: [.protection_rules[].type], branches: .deployment_branch_policy}'
+gh api repos/ZuhaibSohail163/jsonfmt/environments/release/deployment-branch-policies --jq '.branch_policies[].name'
+```
+
+Expect the rules `required_reviewers` (and possibly `branch_policy`), `custom_branch_policies:
+true`, and the single branch `main`. If the repository-level list shows the secret, delete it
+there (`gh secret delete JSONFMT_RELEASE_SIGNING_KEY --repo ZuhaibSohail163/jsonfmt`). The
+final check is the release-candidate run: the `sign` job's `sign-release.sh` refuses a key
+whose public half is not the committed one, and `draft` verifies the signature against it.
+
+**6. Remove the plain key file** after the secret and the backup are checked:
+`rm ~/jsonfmt-keys/jsonfmt-release-signing.key`. On an SSD a deleted file cannot be wiped
+reliably, which is one reason to use BitLocker and the restricted folder.
+
+**7. Commit** the public key and the two install scripts (Conventional Commit, for example
+`chore(release): add the release signing public key`) through a PR into `main`; `release-sign.yml` runs from `main` and compares against that
+committed key.
+
+Backup, rotation, revocation and compromise: [BUILD.md](../BUILD.md#release-signing-key-adr-0013)
+and [packaging/release-signing/README.md](../packaging/release-signing/README.md).
+
+## v0.2.1-rc.1: creating and validating the first signed candidate
+
+Prerequisites: Gate 1 green on `main` with the v0.2.1 changes, **including
+`.github/workflows/release-sign.yml`** (GitHub starts a `workflow_run` workflow only from the
+default branch, so it must be on `main` before the tag is pushed); the repository settings
+above (environment, rulesets); the key set up and its public half committed
+([above](#release-signing-key-setup-once-maintainer)); the
+[v0.2.1 waiver](#gate-4-waiver-proposal-for-v021-approved) (approved 2026-12-06).
+
+1. Push the tag ([Per release](#per-release) step 2): `git tag -a v0.2.1-rc.1 -m "JSON Formatter
+   v0.2.1-rc.1" <commit-sha-on-main>`, `git push origin v0.2.1-rc.1`. Watch *Actions → Release*
+   or `gh run watch <run-id> --repo ZuhaibSohail163/jsonfmt`. When **Release signing** reaches
+   `sign`, check its summary and approve the `release` deployment (web UI: *Review
+   deployments*).
+2. All jobs green. Release: `prepare`; four `build` jobs including the installer tests, the clean
+   `ubuntu:22.04` `.deb` test and the install-script end-to-end tests; `assemble` (12 files,
+   provenance attested). Release signing: `gate`; `verify` (12 files, provenance of the 10
+   packages for this tag and commit); `sign`; `draft` (14 files, draft created).
+3. Download and check (Git Bash):
+   ```bash
+   gh release download v0.2.1-rc.1 --dir rc1 --repo ZuhaibSohail163/jsonfmt
+   ls rc1 | wc -l                                   # 14
+   openssl dgst -sha256 -verify packaging/release-signing/jsonfmt-release-signing.pub.pem \
+     -signature rc1/SHA256SUMS.sig rc1/SHA256SUMS   # Verified OK (key from the repository)
+   (cd rc1 && sha256sum --check SHA256SUMS)         # 10 x OK
+   for f in $(cut -c67- rc1/SHA256SUMS); do gh attestation verify "rc1/$f" --repo ZuhaibSohail163/jsonfmt >/dev/null && echo "attested $f"; done
+   bash scripts/verify-release-assets.sh rc1 0.2.1 --complete   # Windows: non-native checks SKIP
+   ```
+4. Install scripts against the candidate. A draft has no public download URL, so use the
+   downloaded folder as the release source. The scripts still require the signature with
+   their **embedded** key (do not set `JSONFMT_INSTALL_PUBLIC_KEY_FILE`):
+   ```bash
+   mkdir -p rcsrc && cp -R rc1 rcsrc/v0.2.1-rc.1
+   JSONFMT_INSTALL_SOURCE="$PWD/rcsrc" sh install.sh --version 0.2.1-rc.1            # macOS / Linux
+   ```
+   ```powershell
+   $env:JSONFMT_INSTALL_SOURCE = "$PWD\rcsrc"; .\install.ps1 -Version 0.2.1-rc.1      # Windows
+   ```
+   Run these on test machines or VMs (TESTING.md I7), not on a daily-use PC.
+5. Gate 3 with these assets (TESTING.md I1–I7, C1–C3, 1–16; Linux X11 **and** Wayland), the
+   upgrade from 0.2.0 on each OS, and the Gatekeeper/SmartScreen texts, recorded in a copy of
+   [RC_TEST_RECORD.md](RC_TEST_RECORD.md).
+6. Problems: fix on a branch and merge, optionally delete the draft (`gh release delete
+   v0.2.1-rc.1 --repo ZuhaibSohail163/jsonfmt`, or *Edit → Delete*; the tag stays), and tag the
+   new commit `v0.2.1-rc.2`. When the candidate is good, delete its draft and continue with
+   step 7 of [Per release](#per-release) (final `v0.2.1` tag at the same commit).
 
 ## v0.2.0 release record (published 2026-12-05)
 
@@ -292,10 +545,14 @@ repeated locally because the GitHub CLI is not installed here); Homebrew and Win
    installation (1117) depends on it.
 7. Tooling, non-blocking: `verify-release-assets.sh` should report the extracted-file
    executable check as SKIP when it runs on Windows for Linux/macOS assets (the archive-mode
-   check already covers it).
+   check already covers it). **Fixed for 0.2.1** (uncommitted): SKIP under Git Bash on
+   Windows; test in `scripts/test-release-signing.sh` (Windows-verified; the POSIX branch of
+   that test runs in CI).
 8. Wording, non-blocking: the published notes say "every release file is attested"; precisely,
    the 10 packages are, `SHA256SUMS` and `manifest.json` are not. Correct the CHANGELOG/notes
-   template for the next release; the published v0.2.0 notes stay unchanged.
+   template for the next release; the published v0.2.0 notes stay unchanged. **Fixed for
+   0.2.1** (uncommitted): `scripts/release-notes.sh` names the 10 attested packages and the
+   four release files that are not attested; the v0.2.0 release is untouched.
 9. The first true upgrade test (0.2.0 → next version) is required from the next release on
    (Gate 3, tasks 1047, 1087).
 
@@ -382,3 +639,37 @@ waiver covers no other gate.
 | Mitigations | Verification steps first in every install instruction; warnings described exactly, with the instruction to allow only a verified file and never to disable SmartScreen or Gatekeeper globally; provenance attestations required by the publish workflow; HTTPS-only release links; no automatic update installation (Task 1117 requires origin-authenticated signatures first, ADR 0012). |
 | Future plan | Revisit before v0.3.0: obtain an Authenticode certificate or Azure Trusted Signing and an Apple Developer ID, enable the prepared hooks in `release.yml` via secrets (Tasks 1054, 1055), then remove this waiver and the unsigned-build notes. |
 | Approval | ☑ Approved by: Zuhaib Sohail (release owner and maintainer) · Date: 2026-12-05 · Accepted: unsigned Windows executables and installer, non-notarized macOS app and disk images, unsigned Linux packages, with the limitations above. Conditions: `SHA256SUMS`/`manifest.json` and build provenance attestations stay in place. |
+
+## Gate 4 waiver proposal for v0.2.1 (approved)
+
+**Status: APPROVED (2026-12-06, release owner).** Gate 4's operating-system signing requirement is
+waived for v0.2.1 only (candidates and final release). Signed `SHA256SUMS`, trusted public-key
+verification, package checksum verification and build provenance attestations remain
+**mandatory**; the waiver covers no other gate, and no test or gate is completed by it. The
+v0.2.0 waiver above did not carry over; this is a separate approval.
+
+v0.2.1 adds protections, but none of them is the operating-system code signing that Gate 4
+asks for. What each one is:
+
+| Protection | In v0.2.1? | What it proves | Checked by | Does it stop OS warnings? |
+|---|---|---|---|---|
+| SHA-256 checksums (`SHA256SUMS`, `manifest.json`) | yes (as in 0.2.0) | a file is intact and is the one listed | the user, the install scripts, `publish-release.yml` | no |
+| Signed `SHA256SUMS` (`SHA256SUMS.sig`, project release key, ADR 0013) | **new** | the list, and so every package in it, was signed with the JSON Formatter release key | the install scripts (embedded key) and users with `openssl` and the key from the repository; **not** the operating system | no |
+| Build provenance attestations (Sigstore) | yes, for the 10 packages | a package was built by this repository's `release.yml` from a given commit | users with `gh attestation verify`, `publish-release.yml` | no |
+| macOS ad-hoc code signature (`codesign -s -`) | **new** | the app bundle has not changed since it was sealed; no identity | macOS (integrity only) | no: Gatekeeper still blocks the first launch of a downloaded app; *Open Anyway* is expected to be offered instead of "damaged" (to be confirmed, TESTING.md I7) |
+| Apple Developer ID signature + notarization (Task 1054) | **no** | a verified Apple developer published it and Apple scanned it | Gatekeeper on every launch | yes, on macOS |
+| Windows Authenticode signature (Task 1055) | **no** | a verified publisher signed it | Windows, SmartScreen (reputation) | reduces SmartScreen warnings over time; not guaranteed |
+
+| Field | Content |
+|---|---|
+| Release | v0.2.1 (candidates `v0.2.1-rc.N` and the final release) |
+| Waived requirement | Gate 4 signing: Authenticode for the Windows executables and installer (Task 1055); Developer ID signature and notarization of the macOS app and disk images (Task 1054); platform-specific signing of the Linux packages |
+| Affected platforms | Windows x64 (installer, portable and CLI archives: no Authenticode signature); macOS Apple Silicon and Intel (app and disk images with an ad-hoc signature only, no Developer ID signature, not notarized; CLI archives unsigned); Linux x86_64 (`.deb` and archives without platform-specific signing) |
+| Reason | Unchanged from v0.2.0: no Windows code-signing certificate or Azure Trusted Signing account, no Apple Developer Program membership; both are paid and not approved |
+| Expected user-facing warnings | Windows: SmartScreen "Windows protected your PC" (*More info → Run anyway*) for the installer and for programs from a downloaded `.zip`; possibly a browser download warning. The install script downloads with PowerShell, which sets no Mark of the Web, so SmartScreen is usually not shown on that path (to be confirmed, TESTING.md I7). macOS: Gatekeeper blocks the first launch of the browser-downloaded app and CLI (*System Settings → Privacy & Security → Open Anyway* on macOS 15+). With the install script, files downloaded by `curl` carry no quarantine mark, and removing a mark from the installed app is only done with the user's consent. Exact texts to be recorded in TESTING.md I3/I7 |
+| What protects users instead | Signed `SHA256SUMS` checked by the install scripts **before** anything is extracted or run, against a key that comes from the repository, not from the release; SHA-256 checksums; provenance attestations required by `publish-release.yml`; the macOS ad-hoc integrity seal |
+| Residual risks | The operating system does not check the release signature, so users who download by hand and skip verification are protected only by HTTPS; warnings may train users to click through; a leaked release key would let an attacker sign a malicious `SHA256SUMS` that old install scripts accept (mitigated by the `release` environment, reviewer approval, provenance attestations and the compromise procedure in BUILD.md); install scripts fetched from `main` are trusted on first use (the key and the script come from the same place: HTTPS to GitHub) |
+| Mitigations | Download-and-review instructions first in README, INSTALL.md and the release notes; exact warning descriptions and "allow only a verified file, never disable SmartScreen or Gatekeeper"; key only in the `release` environment, used only in the `sign` job; no automatic update installation (Task 1117) |
+| Future plan | Unchanged: Tasks 1054/1055 before v0.3.0, then remove the waiver |
+| Mandatory conditions | Every v0.2.1 release (candidates and final) carries `SHA256SUMS.sig` that verifies against the committed public key (`packaging/release-signing/`, embedded in `install.sh` / `install.ps1`); the install scripts verify that signature and each package's SHA-256 before any change; `SHA256SUMS`/`manifest.json` checksums; build provenance attestations for the 10 packages, required by `release-sign.yml` and `publish-release.yml`. If any of these is missing or fails, the waiver does not apply and the release must not be published. |
+| Approval | ☑ Approved by: Zuhaib Sohail (release owner and maintainer; GitHub `ZuhaibSohail163`) · Date: 2026-12-06 · Accepted: Windows binaries and installer without Authenticode signing; macOS app and disk images with ad-hoc signing but without Developer ID signing or notarization; Linux packages without platform-specific signing; with the limitations above. Conditions: the mandatory conditions above stay in place. Recorded from the maintainer's written approval in the development session. |

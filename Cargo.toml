@@ -4,7 +4,7 @@ members = ["crates/jsonfmt-core", "crates/jsonfmt-cli", "crates/jsonfmt-gui"]
 
 # Single source of truth for the release version (see docs/RELEASE_CHECKLIST.md).
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -12,7 +12,7 @@ authors = ["Zuhaib Sohail"]
 repository = "https://github.com/ZuhaibSohail163/jsonfmt"
 
 [workspace.dependencies]
-jsonfmt-core = { path = "crates/jsonfmt-core", version = "0.2.0" }
+jsonfmt-core = { path = "crates/jsonfmt-core", version = "0.2.1" }
 # Number/key-order policy (docs/SPEC.md §2) depends on these two features.
 serde_json = { version = "1.0.145", features = ["preserve_order", "arbitrary_precision"] }
 serde = "1.0.219"

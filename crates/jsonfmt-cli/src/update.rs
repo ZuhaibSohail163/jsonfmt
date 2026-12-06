@@ -111,7 +111,7 @@ mod tests {
                 );
                 r.published = Some("2027-01-15".into());
                 r.notes = "### Fixed\n- a bug".into();
-                let name = format!("jsonfmt-cli-{t}-x86_64-unknown-linux-gnu.tar.gz");
+                let name = format!("jsonfmt-cli-{t}-linux-x64.tar.gz");
                 r.assets = vec![ReleaseAsset {
                     url: format!("{RELEASE_DOWNLOAD_PREFIX}v{t}/{name}"),
                     name,
@@ -153,9 +153,7 @@ mod tests {
             text.contains("Release notes:\n  ### Fixed\n  - a bug"),
             "{text}"
         );
-        assert!(
-            text.contains("Download: jsonfmt-cli-0.3.0-x86_64-unknown-linux-gnu.tar.gz (1 MiB)")
-        );
+        assert!(text.contains("Download: jsonfmt-cli-0.3.0-linux-x64.tar.gz (1 MiB)"));
         assert!(text.contains("How to update:\n  1. Download jsonfmt-cli-0.3.0"));
         assert!(text.ends_with("Nothing was downloaded or installed."));
     }

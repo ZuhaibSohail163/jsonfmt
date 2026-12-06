@@ -1,0 +1,37 @@
+# Code owners for security-sensitive release files (ADR 0013, ADR 0014).
+#
+# Code on `main` decides what the release signing key signs: release-sign.yml and the scripts
+# it runs come from `main`, and release.yml and the packaging files decide what is built.
+# Changes to these paths need a review by the release security owner once the `main`
+# ruleset turns on "Require review from Code Owners" (docs/RELEASE_CHECKLIST.md,
+# "Repository settings"). GitHub uses the LAST matching pattern, so keep the general rules
+# first. crates/jsonfmt-core/tests/release_workflows.rs checks that these entries exist.
+
+# Workflows, Dependabot configuration and this file.
+/.github/                                   @ZuhaibSohail163
+/.github/CODEOWNERS                         @ZuhaibSohail163
+
+# Release, signing, packaging, verification and installer test scripts.
+/scripts/                                   @ZuhaibSohail163
+
+# Installation scripts (they embed the release public key).
+/install.sh                                 @ZuhaibSohail163
+/install.ps1                                @ZuhaibSohail163
+
+# Release signing public key, Homebrew and WinGet templates.
+/packaging/                                 @ZuhaibSohail163
+
+# Package configuration: cargo-packager settings and .deb dependencies, workspace version,
+# release profile and lockfile, build aliases, supply-chain policy, licence notices.
+/crates/jsonfmt-gui/Cargo.toml              @ZuhaibSohail163
+/crates/jsonfmt-cli/Cargo.toml              @ZuhaibSohail163
+/Cargo.toml                                 @ZuhaibSohail163
+/Cargo.lock                                 @ZuhaibSohail163
+/.cargo/                                    @ZuhaibSohail163
+/deny.toml                                  @ZuhaibSohail163
+/about.toml                                 @ZuhaibSohail163
+/about.hbs                                  @ZuhaibSohail163
+
+# The tests that enforce the release workflow and update-asset contracts.
+/crates/jsonfmt-core/tests/release_workflows.rs  @ZuhaibSohail163
+/crates/jsonfmt-core/tests/update_assets.rs      @ZuhaibSohail163

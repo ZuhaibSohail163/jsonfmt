@@ -4,13 +4,13 @@
 # `brew install --cask jsonfmt-gui` gives the GUI plus `jsonfmt` on PATH.
 # CLI-only users (and Linux) install the `jsonfmt` formula instead.
 cask "jsonfmt-gui" do
-  arch arm: "aarch64", intel: "x86_64"
+  arch arm: "arm64", intel: "x64"
 
   version "@VERSION@"
   sha256 arm:   "@SHA_GUI_AARCH64_APPLE_DARWIN@",
          intel: "@SHA_GUI_X86_64_APPLE_DARWIN@"
 
-  url "https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v#{version}/jsonfmt-gui-#{version}-#{arch}-apple-darwin.dmg"
+  url "https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v#{version}/jsonfmt-#{version}-osx-#{arch}.dmg"
   name "JSON Formatter"
   desc "Format, minify, validate and convert JSON (desktop app + CLI)"
   homepage "https://github.com/ZuhaibSohail163/jsonfmt"
