@@ -40,9 +40,11 @@ if ($Target -ne 'x86_64-pc-windows-msvc') { throw "install.ps1 handles x86_64-pc
 $cliPkg = "jsonfmt-cli-$base-win-x64.zip"     # asset names: BUILD.md "Release assets"
 $appPkg = "jsonfmt-$base-win-x64-setup.exe"
 function New-Release([string] $Label) {
+    # The packages get the file names install.ps1 expects for $Label (they carry X.Y.Z).
     $d = Join-Path $tmp "releases\v$Label"
+    $labelBase = ($Label -split '-')[0]
     New-Item -ItemType Directory -Force -Path $d | Out-Null
-    foreach ($f in $cliPkg, $appPkg) { Copy-Item (Join-Path $Dist $f) $d }
+    foreach ($f in $cliPkg, $appPkg) { Copy-Item (Join-Path $Dist $f) (Join-Path $d $f.Replace("-$base-", "-$labelBase-")) }
     $lines = Get-ChildItem -File $d | Sort-Object Name | ForEach-Object { "$((Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant())  $($_.Name)" }
     [IO.File]::WriteAllText("$d\SHA256SUMS", (($lines -join "`n") + "`n"))
     Invoke-OpenSsl dgst -sha256 -sign "$tmp\key.pem" -out "$d\SHA256SUMS.sig" "$d\SHA256SUMS"
@@ -76,7 +78,7 @@ Expect '-CliOnly is refused while the app is installed' { (Invoke-Install @('-Cl
 
 Write-Host '== a tampered installer is refused and not run'
 $t = New-Release '9.9.9'
-[IO.File]::AppendAllText("$t\$appPkg", 'x')
+[IO.File]::AppendAllText("$t\jsonfmt-9.9.9-win-x64-setup.exe", 'x')   # after signing: SHA256SUMS lists the original
 Expect 'refused' { (Invoke-Install @('-Yes', '-Version', '9.9.9')) -ne 0 -and $script:out.Contains('does not match') }
 Expect 'the installed version is untouched' { (Get-Version "$appDir\jsonfmt.exe") -eq "jsonfmt $base" }
 
