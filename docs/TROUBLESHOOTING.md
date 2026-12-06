@@ -82,6 +82,25 @@ whole (for example with `spctl --master-disable`).
   `gh attestation verify <file> --repo ZuhaibSohail163/jsonfmt` (needs the
   [GitHub CLI](https://cli.github.com)); it must report a verified attestation from
   `.github/workflows/release.yml`.
+- **Verify the signature (from v0.2.1):** `SHA256SUMS.sig` is a signature of `SHA256SUMS` made
+  with the JSON Formatter release key. With the public key from this repository
+  (`packaging/release-signing/jsonfmt-release-signing.pub.pem`),
+  `openssl dgst -sha256 -verify jsonfmt-release-signing.pub.pem -signature SHA256SUMS.sig SHA256SUMS`
+  must print `Verified OK`. The installation scripts ([INSTALL.md](INSTALL.md)) do this, and
+  the checksum check, for you.
+- **macOS: "JSON Formatter is damaged and can't be opened" (v0.2.0):** the v0.2.0 app has no
+  code signature over the whole bundle, so macOS reports a downloaded copy as damaged instead
+  of offering *Open Anyway*. Verify the `.dmg` against `SHA256SUMS` first, copy the app to
+  *Applications*, then remove the quarantine mark from that one app only:
+  `xattr -dr com.apple.quarantine "/Applications/JSON Formatter.app"`. From v0.2.1 the app has
+  an ad-hoc signature and this message should not appear; use the installation script or the
+  *Open Anyway* steps below. Never disable Gatekeeper as a whole.
+- **Installation script errors:** "is not signed with the JSON Formatter release key" or
+  "does not match the signed SHA256SUMS" means a download failed or was changed. Nothing was
+  installed; try again later, and report it if it persists. "was not installed by this script"
+  means a `jsonfmt` from another source (Homebrew, `.deb`, a manual copy) is in the way: remove
+  it or use `--bin-dir`. "run with --uninstall first" appears when you switch between the app
+  and `--cli-only`. Details: [INSTALL.md](INSTALL.md).
 - **Windows "Windows protected your PC" (SmartScreen):** shown for the installer, and for
   programs from a downloaded `.zip`. Click *More info → Run anyway* only if the checksum
   matched. Browsers may also say the file "isn't commonly downloaded"; choose *Keep* only after
@@ -110,14 +129,23 @@ whole (for example with `spctl --master-disable`).
 - **Linux: `jsonfmt-gui` exits at start with "Library libxkbcommon-x11.so could not be
   loaded"** (or another missing `libX…` library): the desktop app loads the X11 keyboard and
   window libraries when it starts. Desktop installations include them; on a minimal system
-  install them with `sudo apt install libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxrandr2
-  libxi6`. The `jsonfmt` CLI does not need them.
+  install them with `sudo apt install libx11-6 libx11-xcb1 libxcursor1 libxi6 libxcb1
+  libxkbcommon0 libxkbcommon-x11-0 libwayland-client0` (Fedora: `sudo dnf install libX11
+  libX11-xcb libXcursor libXi libxcb libxkbcommon libxkbcommon-x11 libwayland-client`). From
+  0.2.1 the `.deb` declares them, so `apt` installs them with the package, and `install.sh`
+  lists any that are missing before it installs. The `jsonfmt` CLI does not need them.
 - **`jsonfmt` not found after installing on Windows:** open a *new* terminal; already-open
   terminals keep their old PATH. Check with `Get-Command jsonfmt`. The entry is
   `%LOCALAPPDATA%\JSON Formatter` in your *user* PATH.
-- **`jsonfmt` not found after the macOS `.dmg`:** the dmg does not touch PATH. Use the Homebrew
-  formula, or link it as described in [CLI.md §5](CLI.md#5-install-locations-and-path).
-- **Uninstall:** Windows: *Settings → Apps → JSON Formatter → Uninstall* (also removes the PATH
+- **`jsonfmt` not found after the macOS `.dmg`:** the dmg does not touch PATH. Use the
+  installation script (links it into `~/.local/bin`), the Homebrew formula, or link it as
+  described in [CLI.md §5](CLI.md#5-install-locations-and-path).
+- **`jsonfmt` not found after the installation script (macOS, Linux):** the script installs
+  into `~/.local/bin` and prints the line to add if that folder is not on your `PATH`, for
+  example `export PATH="$HOME/.local/bin:$PATH"` in `~/.zshrc` or `~/.bashrc`; open a new
+  terminal afterwards.
+- **Uninstall:** installed with a script: `sh install.sh --uninstall` or
+  `.\install.ps1 -Uninstall` ([INSTALL.md](INSTALL.md#uninstall)). Windows: *Settings → Apps → JSON Formatter → Uninstall* (also removes the PATH
   entry). Debian/Ubuntu: `sudo apt remove jsonfmt-gui`. macOS: delete the app (and the symlink,
   if you made one).
 

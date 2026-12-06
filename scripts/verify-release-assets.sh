@@ -4,7 +4,10 @@
 # Usage: bash scripts/verify-release-assets.sh <dist-dir> <version> [options]
 #   --target <triple>  check only this target's assets (repeatable); all of them must exist
 #   --complete         require exactly the full asset set of every supported target,
-#                      plus SHA256SUMS and manifest.json, and nothing else
+#                      plus SHA256SUMS, manifest.json, SHA256SUMS.sig and
+#                      jsonfmt-release-signing.pub.pem, and nothing else
+#   --unsigned         with --complete: the set before signing (release.yml `assemble`), without
+#                      SHA256SUMS.sig and the public key, which must not be present yet
 #   --run              also run the binaries of assets built for this host:
 #                      `--version` (both binaries) and the CLI smoke test
 #   --cli-only         expect only the CLI archives (used by CI, which builds no packages)
@@ -18,14 +21,15 @@
 # expected PE subsystem (jsonfmt-gui: GUI, no console window; jsonfmt: console);
 # .deb metadata, contents and modes (needs dpkg-deb); .dmg app bundle, Info.plist
 # version and binary architectures (needs hdiutil, i.e. macOS); NSIS installer
-# contents (needs 7z). SHA256SUMS is verified strictly if present. Checks whose
+# contents (needs 7z). SHA256SUMS is verified strictly if present, and its
+# signature (SHA256SUMS.sig) against the committed release public key (ADR 0013). Checks whose
 # tool is missing are reported as SKIP, never as passed. Exits 1 if any check failed.
 set -uo pipefail
 
 dist="${1:?usage: verify-release-assets.sh <dist-dir> <version> [options]}"
 version="${2:?version required}"; shift 2
 dist="$(cd "$dist" && pwd)" || exit 1
-targets=(); complete=0; run=0; gui=0; cli_only=0
+targets=(); complete=0; run=0; gui=0; cli_only=0; unsigned=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --target) targets+=("$2"); shift 2 ;;
@@ -33,6 +37,7 @@ while [[ $# -gt 0 ]]; do
     --run) run=1; shift ;;
     --gui) gui=1; shift ;;
     --cli-only) cli_only=1; shift ;;
+    --unsigned) unsigned=1; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -48,14 +53,14 @@ ALL_TARGETS=("${GUI_TARGETS[@]}" "${CLI_ONLY_TARGETS[@]+"${CLI_ONLY_TARGETS[@]}"
 is_gui_target() { local t; for t in "${GUI_TARGETS[@]}"; do [[ "$t" == "$1" ]] && return 0; done; return 1; }
 archive_ext() { [[ "$1" == *windows* ]] && echo zip || echo tar.gz; }
 exe() { [[ "$1" == *windows* ]] && echo "$2.exe" || echo "$2"; }
-assets_for() { # target -> expected asset file names
-  local t="$1" v="$version"
-  echo "jsonfmt-cli-$v-$t.$(archive_ext "$t")"
+assets_for() { # target -> expected asset file names (BUILD.md "Release assets")
+  local t="$1" v="$version" p; p="$(platform_id "$t")"
+  echo "jsonfmt-cli-$v-$p.$(archive_ext "$t")"
   [[ $cli_only -eq 0 ]] && is_gui_target "$t" || return 0
   case "$t" in
-    *windows*) echo "jsonfmt-gui-$v-$t-portable.zip"; echo "jsonfmt-gui-$v-$t-setup.exe" ;;
-    *linux*)   echo "jsonfmt-gui-$v-$t-portable.tar.gz"; echo "jsonfmt-gui-$v-$t.deb" ;;
-    *darwin*)  echo "jsonfmt-gui-$v-$t.dmg" ;;
+    *windows*) echo "jsonfmt-$v-$p-portable.zip"; echo "jsonfmt-$v-$p-setup.exe" ;;
+    *linux*)   echo "jsonfmt-$v-$p-portable.tar.gz"; echo "jsonfmt-$v-$p.deb" ;;
+    *darwin*)  echo "jsonfmt-$v-$p.dmg" ;;
   esac
 }
 file_pattern() { # target -> regex for `file` output of its executables
@@ -76,6 +81,11 @@ skip() { nskip=$((nskip+1)); echo "  SKIP  $*"; }
 bad()  { nfail=$((nfail+1)); echo "  FAIL  $*"; }
 # shellcheck source=scripts/release-verify-lib.sh
 source "$repo/scripts/release-verify-lib.sh" # run_check, launch_gui, tar listings, disk images
+# shellcheck source=scripts/archive-lib.sh
+source "$repo/scripts/archive-lib.sh" # platform_id
+# Git Bash on Windows cannot keep Unix permission bits on extracted files; there the stored
+# modes in the archive listing are checked instead (the check on extracted files is skipped).
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) unix_modes=0 ;; *) unix_modes=1 ;; esac
 check() { run_check "$@"; } # shows the command's output when it fails
 
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
@@ -131,12 +141,14 @@ check_archive() { # asset target kind(cli|portable)
   local label="$a"
   local expected=("$(exe "$t" jsonfmt)" LICENSE README.md CLI.md THIRD-PARTY-NOTICES.html)
   [[ "$kind" == portable ]] && expected+=("$(exe "$t" jsonfmt-gui)" GUI.md)
-  local want got
+  # The archive is extracted only if its listing passes every check below (listing_ok): an
+  # unexpected entry, an unsafe name, a link or another non-regular member is never written.
+  local want got listing_ok=1
   want="$(printf "$top/%s\n" "${expected[@]}" | sort)"
   got="$(list_archive "$dist/$a")" || { bad "$label: cannot list archive"; return; }
   if [[ "$got" == "$want" ]]; then pass "$label: contents = ${expected[*]}"
-  else bad "$label: unexpected contents: $(diff <(echo "$want") <(echo "$got") | grep '^[<>]' | tr '\n' ' ')"; fi
-  if grep -Eq '(^/|\\|(^|/)\.\.(/|$))' <<<"$got"; then bad "$label: unsafe entry names"; else pass "$label: entry names are relative, '/'-separated, no '..'"; fi
+  else listing_ok=0; bad "$label: unexpected contents: $(diff <(echo "$want") <(echo "$got") | grep '^[<>]' | tr '\n' ' ')"; fi
+  if grep -Eq '(^/|\\|(^|/)\.\.(/|$))' <<<"$got"; then listing_ok=0; bad "$label: unsafe entry names"; else pass "$label: entry names are relative, '/'-separated, no '..'"; fi
   if [[ "$a" == *.tar.gz ]]; then
     local modes; modes="$(tar -tvzf "$dist/$a" | awk '$1 !~ /^d/ {print $1, $NF}')"
     local ok=1 m n base
@@ -147,8 +159,14 @@ check_archive() { # asset target kind(cli|portable)
         *) [[ "$m" == -rw-r--r-- ]] || { ok=0; bad "$label: $base mode $m, expected -rw-r--r--"; } ;;
       esac
     done <<<"$modes"
-    [[ $ok -eq 1 ]] && pass "$label: permissions (binaries 755, documents 644)"
+    if [[ $ok -eq 1 ]]; then pass "$label: permissions (binaries 755, documents 644)"; else listing_ok=0; fi
+  else
+    # zipinfo prints one line per member starting with its mode; accept files and directories only.
+    if unzip -Z "$dist/$a" | awk 'NR > 1 && /^[a-z?-][r-][w-][xsStT-]/ && !/^[-d]/ { found = 1 } END { exit !found }'; then
+      listing_ok=0; bad "$label: contains links or other non-regular members"
+    fi
   fi
+  if [[ $listing_ok -eq 0 ]]; then bad "$label: not extracted (its listing failed the checks above)"; return; fi
   local x="$tmp/x-$a"; mkdir -p "$x"
   if case "$a" in *.zip) unzip -q "$dist/$a" -d "$x" ;; *) tar -xzf "$dist/$a" -C "$x" ;; esac; then
     pass "$label: extracts"
@@ -157,7 +175,10 @@ check_archive() { # asset target kind(cli|portable)
   for b in jsonfmt jsonfmt-gui; do
     [[ "$kind" == cli && "$b" == jsonfmt-gui ]] && continue
     local p; p="$x/$top/$(exe "$t" "$b")"
-    [[ "$t" == *windows* || -x "$p" ]] && pass "$label: extracted $b is executable" || bad "$label: extracted $b is not executable"
+    if [[ "$t" == *windows* ]]; then :
+    elif [[ $unix_modes -eq 0 ]]; then skip "$label: extracted $b executable bit (this filesystem keeps no Unix modes; the archive listing mode was checked)"
+    elif [[ -x "$p" ]]; then pass "$label: extracted $b is executable"
+    else bad "$label: extracted $b is not executable"; fi
     check_binary "$p" "$t" "$label: $b"
   done
   if [[ "$kind" == portable ]]; then run_binaries "$x/$top" "$t" "$label" gui; else run_binaries "$x/$top" "$t" "$label"; fi
@@ -173,6 +194,9 @@ check_deb() { # asset target
   local c; c="$(dpkg-deb -c "$dist/$a")" || { bad "$a: cannot list the package"; return; }
   local b
   for b in jsonfmt jsonfmt-gui; do check_listed_executable "$c" "usr/bin/$b" "$a"; done
+  if awk '{ print $6 }' <<<"$c" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+    bad "$a: unsafe member names; not extracted"; return
+  fi
   local x="$tmp/deb"; mkdir -p "$x"
   dpkg-deb -x "$dist/$a" "$x" || { bad "$a: cannot extract the package"; return; }
   for b in jsonfmt jsonfmt-gui; do
@@ -199,6 +223,16 @@ check_dmg() { # asset target
     [[ -x "$app/Contents/MacOS/$b" ]] && pass "$a: Contents/MacOS/$b is executable" || bad "$a: Contents/MacOS/$b missing or not executable"
     check_binary "$app/Contents/MacOS/$b" "$t" "$a: $b"
   done
+  # The bundle carries a valid ad-hoc code signature (scripts/package-dmg.sh), so Gatekeeper
+  # reports an unnotarized app rather than a damaged one.
+  if command -v codesign >/dev/null 2>&1; then
+    local cs
+    if cs="$(codesign --verify --deep --strict --verbose=2 "$app" 2>&1)"; then
+      pass "$a: code signature of $(basename "$app") is valid (codesign --verify --deep --strict)"
+    else
+      bad "$a: code signature of $(basename "$app") is missing or invalid"; printf '%s\n' "$cs" | tail -10 | sed 's/^/    /'
+    fi
+  else skip "$a: code signature (no codesign)"; fi
   [[ -f "$app/Contents/Resources/THIRD-PARTY-NOTICES.html" ]] && pass "$a: THIRD-PARTY-NOTICES.html in Resources" || bad "$a: THIRD-PARTY-NOTICES.html missing from Resources"
   run_binaries "$app/Contents/MacOS" "$t" "$a" gui
   dmg_detach "$mnt" || bad "$a: could not detach $mnt"
@@ -221,14 +255,14 @@ check_setup() { # asset target
 # ---- main -------------------------------------------------------------------
 [[ ${#targets[@]} -gt 0 ]] || targets=("${ALL_TARGETS[@]}")
 echo "Verifying release assets for $version in $dist (host: ${host:-unknown})"
-expected=()
+expected=(); expected_targets=()
 for t in "${targets[@]}"; do
   printf '%s\n' "${ALL_TARGETS[@]}" | grep -qx "$t" || { bad "target $t is not a supported release target"; continue; }
-  while IFS= read -r a; do expected+=("$a"); done < <(assets_for "$t")
+  while IFS= read -r a; do expected+=("$a"); expected_targets+=("$t"); done < <(assets_for "$t")
 done
-for a in "${expected[@]}"; do
+for i in "${!expected[@]}"; do
+  a="${expected[$i]}"; t="${expected_targets[$i]}"
   [[ -f "$dist/$a" ]] || { bad "missing asset $a"; continue; }
-  t="$(grep -oE '(x86_64|aarch64)-(unknown-linux-gnu|apple-darwin|pc-windows-msvc)' <<<"$a")"
   echo "== $a ($(wc -c <"$dist/$a" | tr -d ' ') bytes)"
   case "$a" in
     jsonfmt-cli-*) check_archive "$a" "$t" cli ;;
@@ -241,22 +275,64 @@ done
 
 echo "== set and checksums"
 if [[ $complete -eq 1 ]]; then
-  want="$(printf '%s\n' "${expected[@]}" SHA256SUMS manifest.json | sort)"
+  extra=(SHA256SUMS manifest.json SHA256SUMS.sig jsonfmt-release-signing.pub.pem)
+  [[ $unsigned -eq 1 ]] && extra=(SHA256SUMS manifest.json)
+  want="$(printf '%s\n' "${expected[@]}" "${extra[@]}" | sort)"
   have="$(cd "$dist" && find . -maxdepth 1 -type f | sed 's|^\./||' | sort)"
-  [[ "$want" == "$have" ]] && pass "exactly the ${#expected[@]} expected assets plus SHA256SUMS and manifest.json" \
+  [[ "$want" == "$have" ]] && pass "exactly the ${#expected[@]} expected assets plus ${extra[*]}" \
     || bad "asset set differs: $(diff <(echo "$want") <(echo "$have") | grep '^[<>]' | tr '\n' ' ')"
 fi
 if [[ -f "$dist/SHA256SUMS" ]]; then
+  # Every line must be "<64 hex>  <name>" or "<64 hex> *<name>" with a plain file name, so no
+  # entry can be skipped, point into a subfolder or hide behind unusual spacing.
+  if grep -Evq '^[0-9a-f]{64} [ *][A-Za-z0-9._+-]+$' "$dist/SHA256SUMS" || [[ ! -s "$dist/SHA256SUMS" ]]; then
+    bad "SHA256SUMS has malformed lines: $(grep -Evn '^[0-9a-f]{64} [ *][A-Za-z0-9._+-]+$' "$dist/SHA256SUMS" | head -3 | tr '\n' ' ')"
+  else pass "SHA256SUMS lines are well formed"; fi
   ( cd "$dist" && sha256 --check --strict SHA256SUMS >/dev/null 2>&1 ) && pass "SHA256SUMS verifies ($(wc -l <"$dist/SHA256SUMS" | tr -d ' ') files)" || bad "SHA256SUMS does not verify"
   listed="$(awk '{sub(/^\*/, "", $2); print $2}' "$dist/SHA256SUMS" | sort)"
-  present="$(cd "$dist" && find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name manifest.json | sed 's|^\./||' | sort)"
+  dupes="$(printf '%s\n' "$listed" | uniq -d)"
+  [[ -z "$dupes" ]] && pass "SHA256SUMS has no duplicate entries" || bad "SHA256SUMS lists files more than once: $(tr '\n' ' ' <<<"$dupes")"
+  if [[ $complete -eq 1 ]]; then
+    [[ "$listed" == "$(printf '%s\n' "${expected[@]}" | sort)" ]] && pass "SHA256SUMS lists exactly the ${#expected[@]} release packages" \
+      || bad "SHA256SUMS does not list exactly the expected packages: $(diff <(printf '%s\n' "${expected[@]}" | sort) <(echo "$listed") | grep '^[<>]' | tr '\n' ' ')"
+  fi
+  present="$(cd "$dist" && find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name manifest.json ! -name SHA256SUMS.sig ! -name jsonfmt-release-signing.pub.pem | sed 's|^\./||' | sort)"
   [[ "$listed" == "$present" ]] && pass "SHA256SUMS lists every asset exactly once" || bad "SHA256SUMS and the directory differ"
   if [[ -f "$dist/manifest.json" ]]; then
     ok=1; while read -r sum name; do name="${name#\*}"; grep -q "\"name\": \"$name\".*\"sha256\": \"$sum\"" "$dist/manifest.json" || ok=0; done <"$dist/SHA256SUMS"
     [[ $ok -eq 1 ]] && pass "manifest.json matches SHA256SUMS" || bad "manifest.json does not match SHA256SUMS"
+    [[ "$(grep -c "\"name\": " "$dist/manifest.json")" -eq "$(wc -l <"$dist/SHA256SUMS" | tr -d " ")" ]] \
+      && pass "manifest.json has one entry per SHA256SUMS line" || bad "manifest.json and SHA256SUMS list a different number of files"
   fi
 elif [[ $complete -eq 1 ]]; then bad "SHA256SUMS missing"
 else skip "SHA256SUMS (not generated yet; scripts/checksums.sh)"; fi
+
+# Release signature (ADR 0013): SHA256SUMS.sig must verify with the committed public key, and
+# the attached public key must be that key.
+committed_pub="$repo/packaging/release-signing/jsonfmt-release-signing.pub.pem"
+# CI only (ci.yml `release scripts`, which has no access to the release key): trust a throwaway
+# test key instead. The release and publish workflows never set this.
+if [[ -n "${RELEASE_PUBLIC_KEY_FILE:-}" ]]; then
+  echo "  NOTE  checking the signature against the test key $RELEASE_PUBLIC_KEY_FILE, not the release key"
+  committed_pub="$RELEASE_PUBLIC_KEY_FILE"
+fi
+if [[ $unsigned -eq 1 ]]; then skip "release signature (--unsigned: added by the sign job)"
+elif [[ -f "$dist/SHA256SUMS.sig" || $complete -eq 1 ]]; then
+  if [[ ! -f "$dist/SHA256SUMS.sig" ]]; then bad "SHA256SUMS.sig missing"
+  elif [[ ! -f "$committed_pub" ]]; then bad "no committed release public key (packaging/release-signing/)"
+  elif ! command -v openssl >/dev/null 2>&1; then
+    if [[ $complete -eq 1 ]]; then bad "release signature cannot be checked (no openssl)"; else skip "release signature (no openssl)"; fi
+  else
+    openssl dgst -sha256 -verify "$committed_pub" -signature "$dist/SHA256SUMS.sig" "$dist/SHA256SUMS" >/dev/null 2>&1 \
+      && pass "SHA256SUMS.sig verifies with the committed release public key" \
+      || bad "SHA256SUMS.sig does not verify with the committed release public key"
+    if [[ -f "$dist/jsonfmt-release-signing.pub.pem" ]]; then
+      cmp -s "$dist/jsonfmt-release-signing.pub.pem" "$committed_pub" \
+        && pass "jsonfmt-release-signing.pub.pem is the committed public key" \
+        || bad "jsonfmt-release-signing.pub.pem differs from the committed public key"
+    else bad "jsonfmt-release-signing.pub.pem missing"; fi
+  fi
+else skip "release signature (not signed yet; scripts/sign-release.sh)"; fi
 
 echo "Result: $npass passed, $nskip skipped, $nfail failed"
 [[ $nfail -eq 0 ]]

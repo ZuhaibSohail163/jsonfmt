@@ -1,0 +1,428 @@
+//! Security contract of the release workflows (ADR 0013, ADR 0014), checked on the
+//! workflow files as text so that a later edit cannot silently weaken it:
+//!
+//! - `release.yml` runs on release-tag pushes (and as a dry run by hand), never on pull
+//!   requests or branch pushes, and has no secrets, no environment and no write access;
+//! - `release-sign.yml` is started only by completed `Release` runs, holds the only reference
+//!   to the signing secret, in one job of the `release` environment, which receives only
+//!   `SHA256SUMS`;
+//! - `publish-release.yml` stays manual, typed-confirmation and environment-gated;
+//! - no workflow uses `pull_request_target`, and every action is pinned to a commit SHA.
+//!
+//! Comment lines are ignored, so the explanations in the files do not count.
+
+use std::path::PathBuf;
+
+fn workflow(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.github/workflows")
+        .join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The file without comment lines and trailing comments after `uses:` pins.
+fn code(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The text of one top-level job (from `  <name>:` to the next job), comments removed.
+fn job(text: &str, name: &str) -> String {
+    let lines = code(text);
+    let header = format!("  {name}:");
+    let start = lines
+        .iter()
+        .position(|l| l == &header)
+        .unwrap_or_else(|| panic!("job {name} not found"));
+    let end = lines[start + 1..]
+        .iter()
+        .position(|l| l.len() > 2 && l.starts_with("  ") && !l.starts_with("   "))
+        .map_or(lines.len(), |i| start + 1 + i);
+    lines[start..end].join("\n")
+}
+
+/// The `on:` block (until the next top-level key).
+fn triggers(text: &str) -> String {
+    let lines = code(text);
+    let start = lines
+        .iter()
+        .position(|l| l == "on:")
+        .expect("no `on:` block");
+    lines[start + 1..]
+        .iter()
+        .take_while(|l| l.is_empty() || l.starts_with(' '))
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+const ALL: [&str; 5] = [
+    "ci.yml",
+    "packaging.yml",
+    "release.yml",
+    "release-sign.yml",
+    "publish-release.yml",
+];
+
+#[test]
+fn no_workflow_uses_pull_request_target_or_unpinned_actions() {
+    for name in ALL {
+        let text = workflow(name);
+        let code = code(&text).join("\n");
+        assert!(
+            !code.contains("pull_request_target"),
+            "{name} must not use pull_request_target"
+        );
+        for line in code.lines().filter(|l| {
+            l.trim_start().starts_with("- uses:") || l.trim_start().starts_with("uses:")
+        }) {
+            let reference = line.split('@').nth(1).unwrap_or("");
+            let sha = reference.split_whitespace().next().unwrap_or("");
+            assert!(
+                sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
+                "{name}: action not pinned to a full commit SHA: {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_signing_secret_appears_only_in_the_sign_job_of_release_sign() {
+    for name in ALL {
+        let code = code(&workflow(name)).join("\n");
+        let uses = code.matches("JSONFMT_RELEASE_SIGNING_KEY").count();
+        if name == "release-sign.yml" {
+            assert_eq!(
+                uses, 2,
+                "release-sign.yml: the secret must be passed exactly once (name + value)"
+            );
+            let sign = job(&workflow(name), "sign");
+            assert_eq!(
+                sign.matches("secrets.JSONFMT_RELEASE_SIGNING_KEY").count(),
+                1
+            );
+            assert!(
+                sign.contains("environment: release"),
+                "sign job must use the release environment"
+            );
+        } else {
+            assert_eq!(uses, 0, "{name} must not reference the signing secret");
+        }
+    }
+}
+
+#[test]
+fn release_runs_on_tags_and_by_hand_only_and_never_sees_secrets() {
+    let text = workflow("release.yml");
+    let on = triggers(&text);
+    assert!(
+        on.contains("  push:\n    tags:"),
+        "release.yml must run on tag pushes"
+    );
+    assert!(
+        on.contains("workflow_dispatch:"),
+        "the manual dry run must stay available"
+    );
+    assert!(
+        !on.contains("branches"),
+        "release.yml must not run on branch pushes"
+    );
+    assert!(
+        !on.contains("pull_request"),
+        "release.yml must not run on pull requests"
+    );
+    let code = code(&text).join("\n");
+    assert!(
+        !code.contains("secrets."),
+        "release.yml must not use secrets"
+    );
+    assert!(
+        !code.contains("environment:"),
+        "release.yml must not use an environment"
+    );
+    assert!(
+        !code.contains("contents: write"),
+        "release.yml must not write to the repository"
+    );
+    assert!(
+        !code.contains("gh release"),
+        "release.yml must not create or change releases"
+    );
+    assert!(
+        code.contains(
+            "release-tag.sh check \"$GITHUB_REPOSITORY\" \"$TAG\" \"$GITHUB_SHA\" --require"
+        ) && code.contains("release-tag.sh on-main \"$GITHUB_REPOSITORY\" \"$GITHUB_SHA\""),
+        "tag runs must check the tag and that its commit is on main"
+    );
+    let prepare = job(&text, "prepare");
+    assert!(
+        prepare.contains("release-tag.sh ci-passed \"$GITHUB_REPOSITORY\" \"$GITHUB_SHA\"")
+            && prepare.contains(
+                "release-tag.sh rc-validated \"$GITHUB_REPOSITORY\" \"$TAG\" \"$GITHUB_SHA\""
+            )
+            && prepare.contains("actions: read"),
+        "tag runs must require green CI and, for a final tag, the candidate's commit"
+    );
+    let assemble = job(&text, "assemble");
+    assert!(
+        assemble.contains("if: needs.prepare.outputs.mode == 'release'"),
+        "attestations only for tag runs: a dry run must never verify as a release build"
+    );
+    assert!(
+        assemble.contains("--complete --unsigned"),
+        "assemble verifies the 12 unsigned files"
+    );
+}
+
+#[test]
+fn release_sign_is_started_only_by_release_runs_and_gated() {
+    let text = workflow("release-sign.yml");
+    let on = triggers(&text);
+    assert!(on.contains("workflow_run:\n    workflows: [Release]\n    types: [completed]"));
+    for other in ["push", "pull_request", "workflow_dispatch", "schedule"] {
+        assert!(
+            !on.contains(other),
+            "release-sign.yml must not run on {other}"
+        );
+    }
+    let code = code(&text).join("\n");
+    assert!(
+        code.contains("permissions: {}"),
+        "default permissions must be empty"
+    );
+    let gate = job(&text, "gate");
+    for condition in [
+        "github.event.workflow_run.conclusion == 'success'",
+        "github.event.workflow_run.event == 'push'",
+        "github.event.workflow_run.path == '.github/workflows/release.yml'",
+        "github.event.workflow_run.head_repository.full_name == github.repository",
+    ] {
+        assert!(gate.contains(condition), "gate must require {condition}");
+    }
+    for check in [
+        "--require",
+        "on-main",
+        "release-absent",
+        "refs/heads/main",
+        "release-tag.sh ci-passed \"$GITHUB_REPOSITORY\" \"$sha\"",
+        "release-tag.sh rc-validated \"$GITHUB_REPOSITORY\" \"$tag\" \"$sha\"",
+    ] {
+        assert!(gate.contains(check), "gate must run the {check} check");
+    }
+    assert!(
+        !gate.contains("${{ github.event.workflow_run.head_branch }}\"")
+            && !gate
+                .lines()
+                .any(|l| l.contains("run:") && l.contains("${{")),
+        "event values must reach scripts through env, not the script text"
+    );
+
+    let verify = job(&text, "verify");
+    assert!(
+        verify.contains("--complete --unsigned") && !verify.contains("--run"),
+        "verify reads the files and never runs them"
+    );
+    for flag in [
+        "--signer-workflow",
+        "--source-ref \"refs/tags/$TAG\"",
+        "--source-digest \"$SHA\"",
+        "--deny-self-hosted-runners",
+    ] {
+        assert!(verify.contains(flag), "provenance check must use {flag}");
+    }
+
+    let sign = job(&text, "sign");
+    assert!(sign.contains("needs: [gate, verify]"));
+    assert!(
+        sign.contains("name: release-checksums")
+            && !sign.contains("release-assets-unsigned")
+            && !sign.contains("run-id"),
+        "the sign job receives only SHA256SUMS from this run"
+    );
+    assert!(
+        !sign.contains("contents: write") && !sign.contains("id-token"),
+        "sign job has read-only permissions"
+    );
+
+    // Digests and provenance are checked before the verifier extracts anything, and the
+    // digest of SHA256SUMS is pinned for the sign and draft jobs.
+    let pin = verify.find("id: pin").expect("verify pins the digests");
+    let provenance = verify.find("gh attestation verify").unwrap();
+    let extraction = verify.find("verify-release-assets.sh").unwrap();
+    assert!(pin < provenance && provenance < extraction);
+    assert!(verify.contains("sha256sum --check --strict"));
+    assert!(sign.contains("$SUMS_SHA256") && sign.contains("needs.verify.outputs.sums_sha256"));
+
+    let draft = job(&text, "draft");
+    assert!(draft.contains("needs: [gate, verify, sign]"));
+    assert!(!draft.contains("environment:") && !draft.contains("secrets."));
+    assert!(
+        !draft.contains("verify-release-assets.sh")
+            && draft.contains("sha256sum --check --strict")
+            && draft.contains("openssl dgst -sha256 -verify packaging/release-signing/")
+            && draft.contains("\"$SUMS_SHA256\"")
+            && draft.contains("\"$MANIFEST_SHA256\""),
+        "the job with the write token checks the 14 files without extracting them"
+    );
+    assert!(
+        !draft.lines().any(|l| l.starts_with("      GH_TOKEN:")),
+        "the write token is passed only to the steps that call gh"
+    );
+
+    // Artifacts are data: no cache, nothing executed or sourced from the downloads.
+    for forbidden in [
+        "actions/cache",
+        "rust-cache",
+        "cache:",
+        "bash dist/",
+        " sh dist/",
+        "./dist",
+        "source dist",
+        ". dist/",
+        "chmod",
+        "--run",
+        "release-inputs/*.sh",
+    ] {
+        assert!(
+            !code.contains(forbidden),
+            "release-sign.yml must not contain `{forbidden}`"
+        );
+    }
+    assert!(draft.contains("--draft") && draft.contains("--verify-tag"));
+    assert!(
+        !code.contains("--draft=false"),
+        "release-sign.yml never publishes"
+    );
+    for name in ["gate", "verify", "sign", "draft"] {
+        assert!(
+            job(&text, name).contains("persist-credentials: false"),
+            "{name}: no git credentials on disk"
+        );
+    }
+}
+
+#[test]
+fn publication_stays_manual_confirmed_and_environment_gated() {
+    let text = workflow("publish-release.yml");
+    let on = triggers(&text);
+    assert!(on.starts_with("  workflow_dispatch:"));
+    for other in ["push", "pull_request", "workflow_run", "schedule"] {
+        assert!(
+            !on.contains(other),
+            "publish-release.yml must not run on {other}"
+        );
+    }
+    let code = code(&text).join("\n");
+    assert!(code.contains("environment: release"));
+    assert!(code.contains("[[ \"$CONFIRM\" == \"publish $TAG\" ]]"));
+    assert!(code.contains("--complete"));
+    assert!(
+        code.contains("--source-ref \"refs/tags/$TAG\"")
+            && code.contains("--source-digest \"$TARGET_SHA\"")
+    );
+    assert!(code.contains("release-tag.sh on-main"));
+}
+
+fn repo_file(path: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+#[test]
+fn codeowners_protect_the_release_security_files() {
+    let text = repo_file(".github/CODEOWNERS");
+    let owner = "@ZuhaibSohail163";
+    let rules: Vec<(&str, Vec<&str>)> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let mut parts = l.split_whitespace();
+            (parts.next().unwrap(), parts.collect())
+        })
+        .collect();
+    for path in [
+        "/.github/",
+        "/.github/CODEOWNERS",
+        "/scripts/",
+        "/install.sh",
+        "/install.ps1",
+        "/packaging/",
+        "/crates/jsonfmt-gui/Cargo.toml",
+        "/Cargo.toml",
+        "/Cargo.lock",
+        "/deny.toml",
+        "/crates/jsonfmt-core/tests/release_workflows.rs",
+    ] {
+        let rule = rules.iter().find(|(p, _)| *p == path);
+        assert!(
+            rule.is_some_and(|(_, owners)| owners == &vec![owner]),
+            "CODEOWNERS must assign {path} to {owner}"
+        );
+    }
+    // GitHub applies the last matching rule: nothing after the general rules may remove the
+    // owner, so every rule must name the owner.
+    for (path, owners) in &rules {
+        assert!(
+            owners.contains(&owner),
+            "CODEOWNERS rule {path} lacks {owner}"
+        );
+    }
+}
+
+#[test]
+fn required_ci_jobs_match_the_documented_required_checks() {
+    let script = repo_file("scripts/release-tag.sh");
+    let start = script.find("REQUIRED_CI_JOBS=(").expect("REQUIRED_CI_JOBS");
+    let end = start + script[start..].find("\n)").unwrap();
+    let mut in_script: Vec<&str> = script[start..end]
+        .lines()
+        .skip(1)
+        .map(|l| l.trim().trim_matches('"'))
+        .collect();
+    let checklist = repo_file("docs/RELEASE_CHECKLIST.md");
+    let gate0 = checklist
+        .split("## Gate 0")
+        .nth(1)
+        .and_then(|s| s.split("stays optional").next())
+        .expect("Gate 0 lists the required checks");
+    let mut documented: Vec<&str> = gate0
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|c| *c != "main")
+        .collect();
+    in_script.sort_unstable();
+    documented.sort_unstable();
+    documented.retain(|c| *c != "coverage (informational)");
+    assert_eq!(in_script, documented);
+    assert_eq!(in_script.len(), 8);
+}
+
+#[test]
+fn the_committed_release_key_file_is_a_public_key_only() {
+    // .gitignore ignores *.pem except this one path, so it must never hold a private key.
+    let pem = repo_file("packaging/release-signing/jsonfmt-release-signing.pub.pem");
+    let pem = pem.replace('\r', "");
+    assert!(pem.starts_with("-----BEGIN PUBLIC KEY-----\n"));
+    assert!(pem.trim_end().ends_with("-----END PUBLIC KEY-----"));
+    assert_eq!(pem.matches("-----BEGIN").count(), 1);
+    assert!(!pem.contains("PRIVATE"));
+    let ignore = repo_file(".gitignore");
+    assert!(
+        ignore.contains("\n*.pem\n"),
+        "private keys (*.pem) stay ignored"
+    );
+    let exceptions: Vec<&str> = ignore
+        .lines()
+        .filter(|l| l.starts_with('!') && l.contains(".pem"))
+        .collect();
+    assert_eq!(
+        exceptions,
+        ["!/packaging/release-signing/jsonfmt-release-signing.pub.pem"]
+    );
+}

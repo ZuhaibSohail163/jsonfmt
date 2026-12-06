@@ -17,15 +17,17 @@ subst=(
   -e "s/@VERSION@/${version}/g"
   -e "s/@RELEASE_DATE@/$(date -u +%Y-%m-%d)/g"
 )
+# Asset names from 0.2.1 (BUILD.md "Release assets"); placeholders keep the target triple.
+source scripts/archive-lib.sh # platform_id
 for t in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu; do
   key="$(echo "$t" | tr 'a-z-' 'A-Z_')"
-  subst+=(-e "s/@SHA_CLI_${key}@/$(sha_for "jsonfmt-cli-${version}-${t}.tar.gz")/g")
+  subst+=(-e "s/@SHA_CLI_${key}@/$(sha_for "jsonfmt-cli-${version}-$(platform_id "$t").tar.gz")/g")
 done
 for t in aarch64-apple-darwin x86_64-apple-darwin; do
   key="$(echo "$t" | tr 'a-z-' 'A-Z_')"
-  subst+=(-e "s/@SHA_GUI_${key}@/$(sha_for "jsonfmt-gui-${version}-${t}.dmg")/g")
+  subst+=(-e "s/@SHA_GUI_${key}@/$(sha_for "jsonfmt-${version}-$(platform_id "$t").dmg")/g")
 done
-subst+=(-e "s/@SHA_GUI_X86_64_PC_WINDOWS_MSVC@/$(sha_for "jsonfmt-gui-${version}-x86_64-pc-windows-msvc-setup.exe")/g")
+subst+=(-e "s/@SHA_GUI_X86_64_PC_WINDOWS_MSVC@/$(sha_for "jsonfmt-${version}-win-x64-setup.exe")/g")
 
 sed "${subst[@]}" packaging/homebrew/jsonfmt.rb > "$out/homebrew/jsonfmt.rb"
 sed "${subst[@]}" packaging/homebrew/jsonfmt-gui.rb > "$out/homebrew/jsonfmt-gui.rb"

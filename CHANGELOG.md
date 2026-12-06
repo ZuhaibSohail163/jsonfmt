@@ -7,6 +7,65 @@ versions were never released. The section of a version becomes the body of its G
 (`scripts/release-notes.sh`), so write it for users. Release process:
 [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).
 
+## [0.2.1]: unreleased
+
+> **Updating from 0.2.0 with `jsonfmt update` or *Help → Check for updates…*?** Version 0.2.0
+> looks for the old file names (`jsonfmt-gui-0.2.1-<target>…`), so it reports 0.2.1 correctly
+> but then says the file "is not part of this release". The files are here under shorter
+> names. Download the one for your system from this release page:
+>
+> | You have (0.2.0) | Download (0.2.1) |
+> |---|---|
+> | Windows installer (`…-setup.exe`) | `jsonfmt-0.2.1-win-x64-setup.exe` |
+> | Windows portable `.zip` | `jsonfmt-0.2.1-win-x64-portable.zip` |
+> | Linux `.deb` | `jsonfmt-0.2.1-linux-x64.deb` |
+> | Linux portable `.tar.gz` | `jsonfmt-0.2.1-linux-x64-portable.tar.gz` |
+> | macOS Apple Silicon `.dmg` | `jsonfmt-0.2.1-osx-arm64.dmg` |
+> | macOS Intel `.dmg` | `jsonfmt-0.2.1-osx-x64.dmg` |
+> | CLI only | `jsonfmt-cli-0.2.1-<win-x64.zip, linux-x64.tar.gz, osx-arm64.tar.gz or osx-x64.tar.gz>` |
+>
+> Install it the same way as before, after checking it (see "Verify your download" below).
+> From 0.2.1 on, the update check knows both naming schemes.
+
+A packaging release: easier, verified installation on every platform. Apart from the update
+check learning the new release file names, the app and the `jsonfmt` command work as in 0.2.0.
+
+### Added
+
+- **Installation scripts** for macOS, Linux and Windows
+  ([docs/INSTALL.md](docs/INSTALL.md)). `install.sh` (macOS, Linux) and `install.ps1` (Windows)
+  install the desktop app and the `jsonfmt` command for your user account, or only the command
+  with `--cli-only` / `-CliOnly`. They need no administrator rights, can run interactively or
+  unattended, upgrade in place by running them again (without duplicate PATH entries) and
+  remove what they installed with `--uninstall` / `-Uninstall`. The documentation shows how to
+  download and read a script before you run it.
+- **Signed checksums.** Each release has `SHA256SUMS.sig`, a signature of `SHA256SUMS` made
+  with the JSON Formatter release key, and the public key
+  `jsonfmt-release-signing.pub.pem`. The installation scripts check the signature and the
+  package's SHA-256 before they install anything; you can check them by hand with `openssl`
+  ([docs/INSTALL.md](docs/INSTALL.md#verify-a-download-by-hand)).
+
+### Changed
+
+- **Release file names** are shorter and name the platform the way most projects do:
+  `jsonfmt-0.2.1-win-x64-setup.exe`, `jsonfmt-0.2.1-osx-arm64.dmg`,
+  `jsonfmt-0.2.1-linux-x64.deb`, `jsonfmt-cli-0.2.1-linux-x64.tar.gz` and so on (0.2.0 used
+  `jsonfmt-gui-0.2.0-aarch64-apple-darwin.dmg`-style names). `jsonfmt update` and the app's
+  update check know both schemes. A 0.2.0 copy that checks for updates is sent to the release
+  page instead of a direct file, because it looks for the old names.
+- **macOS:** the app in the `.dmg` now has an ad-hoc code signature, so that macOS can offer
+  *Open Anyway* instead of reporting a downloaded copy as "damaged". It is still not notarized,
+  so the first start needs **System Settings → Privacy & Security → Open Anyway** (or the installation script's
+  `--remove-quarantine` option, which affects only the installed JSON Formatter app). The disk
+  image no longer shows a licence agreement when it opens; the licence is inside the app.
+
+### Fixed
+
+- **Linux `.deb`:** the package now declares the libraries the app needs (X11, xkbcommon and
+  Wayland client libraries, glibc 2.35 or newer), so `apt` installs any that are missing.
+  Before, a minimal system could install the package and the app then failed to start.
+  `install.sh` checks for the same libraries and names the packages to install.
+
 ## [0.2.0] - 2026-12-05
 
 First public release of JSON Formatter: a desktop app (`jsonfmt-gui`) and a headless

@@ -67,6 +67,24 @@ minimum-system-version = "11.0"
 
 [package.metadata.packager.deb]
 section = "devel"
+# Runtime dependencies (Ubuntu 22.04 / Debian 12 package names; BUILD.md "Linux runtime
+# libraries"). Linked: libc6 (glibc 2.35 floor), libgcc-s1. Loaded at run time with dlopen,
+# so ldd does not show them: winit's X11 backend (libX11, libX11-xcb, libXcursor, libXi,
+# libxcb, libxkbcommon, libxkbcommon-x11) and its Wayland backend (libwayland-client), chosen
+# by the session with no fallback between them. GPU drivers (Vulkan/EGL) are optional: the
+# renderer falls back to software. install.sh checks the same libraries for the portable app.
+depends = [
+  "libc6 (>= 2.35)",
+  "libgcc-s1",
+  "libx11-6",
+  "libx11-xcb1",
+  "libxcursor1",
+  "libxi6",
+  "libxcb1",
+  "libxkbcommon0",
+  "libxkbcommon-x11-0",
+  "libwayland-client0",
+]
 
 [package.metadata.packager.nsis]
 # Per-user install (no admin prompt) under %LOCALAPPDATA%.

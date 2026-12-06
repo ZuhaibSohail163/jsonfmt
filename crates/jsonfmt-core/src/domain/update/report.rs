@@ -178,11 +178,9 @@ mod tests {
         let mut r = Release::new(v(tag), format!("{RELEASE_PAGE_PREFIX}tag/v{tag}"), pre);
         r.notes = format!("Notes for {tag}");
         r.assets = vec![ReleaseAsset {
-            name: format!("jsonfmt-cli-{tag}-x86_64-unknown-linux-gnu.tar.gz"),
+            name: format!("jsonfmt-cli-{tag}-linux-x64.tar.gz"),
             size: 2048,
-            url: format!(
-                "{RELEASE_DOWNLOAD_PREFIX}v{tag}/jsonfmt-cli-{tag}-x86_64-unknown-linux-gnu.tar.gz"
-            ),
+            url: format!("{RELEASE_DOWNLOAD_PREFIX}v{tag}/jsonfmt-cli-{tag}-linux-x64.tar.gz"),
             sha256: None,
         }];
         r
@@ -209,7 +207,7 @@ mod tests {
         assert_eq!(r.headline(), "Version 0.3.0 is available; you have 0.2.0.");
         assert_eq!(
             r.download_summary().as_deref(),
-            Some("jsonfmt-cli-0.3.0-x86_64-unknown-linux-gnu.tar.gz (2.0 KiB)")
+            Some("jsonfmt-cli-0.3.0-linux-x64.tar.gz (2.0 KiB)")
         );
         assert!(!r.steps.is_empty());
         let json: JsonValue = serde_json::from_str(&r.to_json()).unwrap();

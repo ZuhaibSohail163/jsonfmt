@@ -56,6 +56,31 @@ platforms (ARM Linux or Windows, Linux without glibc) can build from source.
 
 ## Installation
 
+### With the installation script (from v0.2.1)
+
+The scripts install the desktop app and the `jsonfmt` command for your user account (no
+administrator rights), or only the command with `--cli-only` / `-CliOnly`. They check the
+release signature and the SHA-256 before installing anything. Download and read the script
+first:
+
+```sh
+# macOS, Linux
+curl -fsSLO https://raw.githubusercontent.com/ZuhaibSohail163/jsonfmt/main/install.sh
+less install.sh && sh install.sh
+```
+
+```powershell
+# Windows (PowerShell)
+Invoke-WebRequest https://raw.githubusercontent.com/ZuhaibSohail163/jsonfmt/main/install.ps1 -OutFile install.ps1
+notepad install.ps1; powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+[docs/INSTALL.md](docs/INSTALL.md) covers the one-step forms, unattended installs, upgrades,
+uninstalling, macOS quarantine handling and how to verify downloads by hand. The scripts can
+install v0.2.1 and later only; v0.2.0 has no signed checksums.
+
+### Manual download
+
 Download the package for your platform from the
 [v0.2.0 release page](https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.0) (newer
 versions: [latest release](https://github.com/ZuhaibSohail163/jsonfmt/releases/latest)),
@@ -70,9 +95,11 @@ Direct v0.2.0 downloads:
 | macOS Intel | [`.dmg`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-gui-0.2.0-x86_64-apple-darwin.dmg) | [`.tar.gz`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-cli-0.2.0-x86_64-apple-darwin.tar.gz) |
 
 [`manifest.json`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/manifest.json)
-lists every file with its size and SHA-256. File names follow `jsonfmt-gui-<version>-<target>…`
-(desktop app, always with the CLI included) and `jsonfmt-cli-<version>-<target>…` (CLI only);
-see [BUILD.md](BUILD.md#release-assets).
+lists every file with its size and SHA-256. From v0.2.1 file names are
+`jsonfmt-<version>-<platform>…` (desktop app, always with the CLI included) and
+`jsonfmt-cli-<version>-<platform>…` (CLI only), with the platform `win-x64`, `linux-x64`,
+`osx-arm64` or `osx-x64`; v0.2.0 used the target triple instead (`jsonfmt-gui-0.2.0-x86_64-pc-windows-msvc…`).
+See [BUILD.md](BUILD.md#release-assets).
 
 **1. Verify the download** before opening it:
 
@@ -85,6 +112,10 @@ shasum -a 256 --check --ignore-missing SHA256SUMS    # macOS
 (Get-FileHash .\<file> -Algorithm SHA256).Hash.ToLower()   # Windows: compare with SHA256SUMS
 ```
 
+From v0.2.1, check first that `SHA256SUMS` itself is genuine: its signature `SHA256SUMS.sig`
+must verify with the public key **from this repository**
+([`packaging/release-signing/`](packaging/release-signing/); `openssl dgst -sha256 -verify
+jsonfmt-release-signing.pub.pem -signature SHA256SUMS.sig SHA256SUMS` prints `Verified OK`).
 A matching checksum shows the file is intact. To check that it was built from this repository
 by the release workflow, verify its signed build provenance with the
 [GitHub CLI](https://cli.github.com):
@@ -94,9 +125,9 @@ by the release workflow, verify its signed build provenance with the
 
 | Platform | Desktop app + CLI | CLI only |
 |---|---|---|
-| Windows | Run `…-x86_64-pc-windows-msvc-setup.exe`: a per-user install (no administrator rights) to `%LOCALAPPDATA%\JSON Formatter` with a Start-menu entry; it adds `jsonfmt` to your user PATH (open a new terminal). Or extract `…-portable.zip` and run `jsonfmt-gui.exe`; `jsonfmt.exe` is in the same folder. | Extract `jsonfmt-cli-…-x86_64-pc-windows-msvc.zip` and put `jsonfmt.exe` on your PATH. |
-| Linux | `sudo apt install ./jsonfmt-gui-<version>-x86_64-unknown-linux-gnu.deb` installs `/usr/bin/jsonfmt-gui` (with a desktop entry) and `/usr/bin/jsonfmt`. Or extract `…-portable.tar.gz` and run `./jsonfmt-gui` (needs an X11 or Wayland desktop). | `tar -xzf jsonfmt-cli-<version>-x86_64-unknown-linux-gnu.tar.gz` and copy `jsonfmt` to e.g. `~/.local/bin`. Needs no display or GUI libraries. |
-| macOS | Open `…-aarch64-apple-darwin.dmg` (Apple Silicon) or `…-x86_64-apple-darwin.dmg` (Intel) and drag *JSON Formatter* to *Applications*. The CLI is inside the app; to use it from a terminal: `ln -s "/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt" /usr/local/bin/jsonfmt`. | `tar -xzf jsonfmt-cli-<version>-<arch>-apple-darwin.tar.gz` and copy `jsonfmt` to a directory on your PATH. |
+| Windows | Run `…-win-x64-setup.exe` (v0.2.0: `…-x86_64-pc-windows-msvc-setup.exe`): a per-user install (no administrator rights) to `%LOCALAPPDATA%\JSON Formatter` with a Start-menu entry; it adds `jsonfmt` to your user PATH (open a new terminal). Or extract `…-portable.zip` and run `jsonfmt-gui.exe`; `jsonfmt.exe` is in the same folder. | Extract `jsonfmt-cli-…-win-x64.zip` and put `jsonfmt.exe` on your PATH. |
+| Linux | `sudo apt install ./jsonfmt-<version>-linux-x64.deb` (v0.2.0: `jsonfmt-gui-0.2.0-x86_64-unknown-linux-gnu.deb`) installs `/usr/bin/jsonfmt-gui` (with a desktop entry) and `/usr/bin/jsonfmt`. Or extract `…-portable.tar.gz` and run `./jsonfmt-gui` (needs an X11 or Wayland desktop). | `tar -xzf jsonfmt-cli-<version>-linux-x64.tar.gz` and copy `jsonfmt` to e.g. `~/.local/bin`. Needs no display or GUI libraries. |
+| macOS | Open `…-osx-arm64.dmg` (Apple Silicon) or `…-osx-x64.dmg` (Intel; v0.2.0: `…-aarch64-apple-darwin.dmg` / `…-x86_64-apple-darwin.dmg`) and drag *JSON Formatter* to *Applications*. The CLI is inside the app; to use it from a terminal: `ln -s "/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt" /usr/local/bin/jsonfmt`. | `tar -xzf jsonfmt-cli-<version>-osx-arm64.tar.gz` (Intel: `osx-x64`) and copy `jsonfmt` to a directory on your PATH. |
 
 **3. First launch.** The packages are not yet code-signed (Windows) or notarized (macOS), so
 Windows SmartScreen and macOS Gatekeeper warn on first launch. On macOS 15 and later,
@@ -105,7 +136,8 @@ Security → Open Anyway*. Only do this for a file whose checksum you verified, 
 these protections off globally. Step-by-step instructions for every platform, including the CLI:
 [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#installation).
 
-**Uninstall:** Windows: *Settings → Apps → JSON Formatter*. Linux: `sudo apt remove jsonfmt-gui`.
+**Uninstall:** installed with a script: `sh install.sh --uninstall` / `.\install.ps1 -Uninstall`
+([docs/INSTALL.md](docs/INSTALL.md#uninstall)). Windows: *Settings → Apps → JSON Formatter*. Linux: `sudo apt remove jsonfmt-gui`.
 macOS: move the app to the Trash (and delete the symlink, if you made one). Portable and CLI
 archives: delete the extracted files.
 
@@ -213,6 +245,7 @@ assets/icons/          application icons
 
 | Topic | Document |
 |---|---|
+| Installation scripts, upgrade, uninstall, verifying downloads | [docs/INSTALL.md](docs/INSTALL.md) |
 | Behavior contract (formats, numbers, limits, errors) | [docs/SPEC.md](docs/SPEC.md) |
 | CLI reference | [docs/CLI.md](docs/CLI.md) |
 | Desktop app | [docs/GUI.md](docs/GUI.md) |

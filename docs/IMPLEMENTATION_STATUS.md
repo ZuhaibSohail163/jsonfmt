@@ -4,7 +4,8 @@ Source of truth for scope: `JSON_Formatter_Revised_Project_Release_Plan.xlsx` (9
 "Project Release Plan-Grid view", "Release Dashboard", "Revision Notes"), plus the v0.2.0
 preparation tasks 1113–1116 (Phase 2) and 1094–1110 (Phase 3), which are tracked here and in the
 workbook. This file maps every task ID to its implementation and evidence. It is updated with
-each change.
+each change. `jsonfmt-airtable.csv` is a historical export (imported in the scaffold commit
+`2df6134`) and is not kept in sync; the workbook is the current project plan.
 
 **History:** v0.1.0 implemented 2026-11-21 on `impl/v0.1.0` and merged to `main` (PR #2) ·
 Phase 1 fix `b74bedd`/`552d68c` · Phase 2 `401038b` · Phase 3 `9efd622`/`f7ced0c` · Phase 4 and
@@ -12,8 +13,9 @@ the v0.2.0 closeout `364fc51`/`8a498c8`, merged to `main` in PR #4 (`0974791`) �
 release preparation and update support (`5432193`…`a348a6f`), merged in PR #6 (`66948e3`; all 9 CI
 checks green on `main` as reported by the maintainer, 2026-12-04) · release-candidate readiness
 pass (2026-12-04) · release pipeline fixes, PR #9 (`f6b9950`) and PR #10 (`d08946b`) ·
-**v0.2.0 published 2026-12-05** at `d08946b` · post-release reconciliation (this update,
-2026-12-05): **uncommitted**. Local verification: Windows 11 x64, Rust 1.99.1.
+**v0.2.0 published 2026-12-05** at `d08946b` · post-release reconciliation, PR #11
+(`95fd450`) · v0.2.1 installation scripts and release signing (tasks 1118–1120, ADR 0013;
+this update, 2026-12-05): **uncommitted**. Local verification: Windows 11 x64, Rust 1.99.1.
 
 **Overall:** **v0.2.0 is released**: the first public release, tag `v0.2.0` →
 `d08946b053a789a1c6ba7758d85530bf5e2a9ec9`,
@@ -53,10 +55,11 @@ CI on the release commit `d08946b` is green (run 47497171976).
 | v0.1.0-rc Packaging | 16 | 12 | 4 | 0 | 0 | 0 |
 | v0.1.0 Distribution | 13 | 5 | 1 | 1 | 6 | 0 |
 | v0.2.0 features (Phase 4, update support) | 6 | 3 | 0 | 3 | 0 | 0 |
+| v0.2.1 installation and signing | 3 | 0 | 0 | 2 | 1 | 0 |
 | v0.3.0 backlog | 1 | 0 | 0 | 0 | 0 | 1 |
 | Phase 2: repository standardization | 4 | 3 | 0 | 1 | 0 | 0 |
 | Phase 3: architecture, testing, documentation | 17 | 17 | 0 | 0 | 0 | 0 |
-| **Total** | **115** | **91** | **8** | **9** | **6** | **1** |
+| **Total** | **118** | **91** | **8** | **11** | **7** | **1** |
 
 Changes at the v0.2.0 release (2026-12-05): COMPLETE 1004, 1006 (rulesets verified), 1045,
 1046, 1085, 1086, 1090 (release runs + independent re-verification), 1057 (v0.2.0 published);
@@ -151,7 +154,7 @@ Paths are relative to the repository root. "core" = `crates/jsonfmt-core`, "cli"
 | 1042 | Single-instance guard | decision D4: none in v0.1.0; each launch is a new window | COMPLETE | – | documented in GUI.md; CLI invocations independent by construction |
 | 1043 | Icons & metadata | `assets/icons/*` (png, ico, icns, rgba), packager identifier | COMPLETE | icon artwork is a generated placeholder-quality design (D5) | files generated and inspected; identifier matches BUILD.md/README |
 | 1044 | cargo-packager setup | `[package.metadata.packager]` in gui `Cargo.toml` (both binaries, notices, NSIS PATH) | PARTIAL | install paths and invocation instructions not yet verified by hand per OS (Gate 3 I-steps; macOS drag-to-Applications and the documented CLI symlink were never exercised); AppImage dropped (2026-12-03: never smoke-tested, needs FUSE; replaced by the portable tar.gz) | Windows NSIS installer **built locally** for 0.2.0 (2026-12-03, cargo-packager 0.11.8); `.dmg` (both architectures), `.deb` and NSIS built and verified by the release runs 47497483440 and 47503665768 (2026-12-05); published in v0.2.0 |
-| 1045 | Release workflow | `.github/workflows/release.yml` (manual: prepare → build → assemble → optional draft) and `publish-release.yml` (manual, confirmation + `release` environment); rewritten 2026-12-03; tag checks (PR #9) and package verification (PR #10) fixed after the first two rc.1 attempts | COMPLETE | drafts come from a manual run, not a pre-release tag (deliberate: RELEASE_CHECKLIST.md) | candidate run 47497483440 and final run 47503665768 at `d08946b`: every job green for all four targets (`--version`, CLI smoke and GUI launch per target); `Publish release` run 47519556983 published v0.2.0 and verified the tag |
+| 1045 | Release workflow | v0.2.0: `.github/workflows/release.yml` (manual: prepare → build → assemble → optional draft) and `publish-release.yml` (manual, confirmation + `release` environment); rewritten 2026-12-03; tag checks (PR #9) and package verification (PR #10) fixed after the first two rc.1 attempts. **v0.2.1 (ADR 0014, 2026-12-06, uncommitted):** `release.yml` starts on a release-tag push at a commit on `main` (or as a dry run by hand), with no secrets or environment; `release-sign.yml` (`workflow_run`, runs from `main`: gate → provenance verify → `release`-environment sign → 14-file draft); `publish-release.yml` unchanged in flow, now pinned to the tag and commit | COMPLETE (v0.2.0) · redesign NEEDS REVIEW | the ADR 0014 workflows have never run on GitHub: first evidence is the v0.2.1-rc.1 tag run; `release-sign.yml` must be on `main` first; recommended settings (Prevent self-review, tag creation restricted to admins, 1 approval + code owners) not applied | candidate run 47497483440 and final run 47503665768 at `d08946b`: every job green for all four targets (`--version`, CLI smoke and GUI launch per target); `Publish release` run 47519556983 published v0.2.0 and verified the tag |
 | 1046 | Verify all artifacts | `scripts/checksums.sh`, `scripts/check-version.sh`, `scripts/verify-release-assets.sh` (contents, permissions, extraction, architecture, `.deb`/`.dmg` metadata, version, smoke, GUI launch) | COMPLETE | GUI launch is automated ("keeps running"), not operated by hand (Gate 3) | native verification `--run --gui` on all four runners plus `--complete` in `assemble` (run 47503665768); after publication the downloaded assets re-verified on Windows 11: `SHA256SUMS` 10/10, manifest consistent, 12-file set, Windows binaries report 0.2.0 and pass the CLI smoke test (2026-12-05) |
 | 1047 | Installer smoke tests | `scripts/smoke-installer-windows.ps1`; `.deb` and `.app` steps | PARTIAL | macOS: the disk image is mounted and its app run by the verifier, but no installation to /Applications is automated; manual install, upgrade and uninstall on real machines are Gate 3 | on clean runners in both release runs: Windows NSIS install, PATH, CLI from a new shell, GUI start, reinstall, uninstall; Linux `.deb` install, GUI start under Xvfb, removal |
 | 1048 | Windows PATH & CLI command | NSIS `AddToPath` / `un.RemoveFromPath` (user PATH, REG_EXPAND_SZ, WM_SETTINGCHANGE) | PARTIAL | the Start-menu launcher and a real (non-runner) machine are not verified (Gate 3 I2/C1) | generated NSIS script inspected; `scripts/smoke-cli.ps1` passes in PS 5.1 and 7; **CI installer test passed** on `windows-latest` (new shell with the registry PATH resolves `jsonfmt` and passes the CLI smoke test; one PATH entry after reinstall; removed on uninstall) in runs 47497483440 and 47503665768 |
@@ -208,6 +211,24 @@ tree expand/collapse and large-tree scrolling, typing a JSONPath query, comparis
 TypeScript/JSON Schema conversion through the picker, file open/save dialogs, error banners from
 interaction, and the narrow layout. All of these are covered by automated state and view tests
 (TESTING.md), and must be checked by hand with TESTING.md steps 11–16 before release.
+
+### v0.2.1 installation and release signing (ADR 0013)
+
+New tasks (2026-12-05, maintainer request after macOS installation problems with v0.2.0),
+revised 2026-12-06 after the security and installation review. A packaging patch: no new app
+features; the only code change is the release asset names (update check and tests); the
+workspace version is 0.2.1. The work is **uncommitted**. Statuses stay unchanged in this
+revision: nothing below ran natively on macOS or Linux or in a release run.
+Release v0.2.1 (assignment of 1118–1120 in the plan workbook). Dependencies: 1118 on 1045,
+1086, 1090 (release pipeline, checksums, provenance); 1119 on 1118 (signature) and 1120 (macOS
+app); 1120 on 1044, 1045 (packaging, release pipeline). Work units (the workbook's estimate
+units): 1118 = 2, 1119 = 3, 1120 = 2; v0.2.1 total 3 tasks / 7 units.
+
+| ID | Task | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| 1118 | Release signing key for `SHA256SUMS` | `scripts/release-signing-key.sh` (maintainer, once; refuses paths in the repository, also case-variant or via links, and in any Git working tree; never overwrites; owner-only permissions; removes a partial key), `scripts/sign-release.sh` (well-formed `SHA256SUMS` only; private temp file in `RUNNER_TEMP`, removed on every exit), `release-sign.yml` (ADR 0014; started by tag-push Release runs, runs from `main`) job `sign` in the **`release` environment** (reviewer, `main` only; receives only `SHA256SUMS`; secret only in the signing step) after `gate` (tag, commit on `main`) and `verify` (12 files, provenance pinned to tag and commit), `draft` (14-file verification); `checksums.sh` (manifest `platform`) / `verify-release-assets.sh` (`--complete [--unsigned]`: exact set, well-formed and duplicate-free `SHA256SUMS` listing exactly the 10 packages, manifest consistency, signature and attached key against the committed key); draft and publish re-verification; asset names `jsonfmt-<v>-<platform>…` (BUILD.md) | NEEDS REVIEW | key blocker resolved 2026-12-06: production key created by the maintainer (fingerprint `cafb5a516eaa3bf45702a07dc361bc1824189fa4cef64b1f5e8f8b3cac1280d6`), stored only as the `release` environment secret, plain file deleted and encrypted backup checked (maintainer-confirmed). Pending: commit of the public key and scripts to `main`; the first real signing on GitHub (`v0.2.1-rc.1` sign and draft jobs); the v0.2.1 repository settings (RELEASE_CHECKLIST.md Gate 0) | public key and both embedded copies checked 2026-12-06: identical, same fingerprint; `gh secret list --env release` shows `JSONFMT_RELEASE_SIGNING_KEY` (2026-12-06T05:48:42Z), `gh secret list` shows no repository secret; `test-release-signing.sh` 59/59 locally (Git Bash, 2026-12-06, with the production public key embedded); `update_assets` asset contract 3/3; CI `release scripts` step defined, not yet run; `release-sign.yml` never run; `test-release-tag.sh` 85/85 (13 `on-main`, 12 `ci-passed`, 13 `rc-validated` cases); read-only against the real API: `on-main` accepted the v0.2.0 commit, `ci-passed` accepted `d08946b` (CI run 47497171976, the Gate 1 evidence) and `95fd450` and refused PR commit `b82d70c` (no push run on `main`), `rc-validated` refused v0.2.0 (its candidate was never tagged); `release_workflows.rs` 8/8, and 9 deliberate weakenings (secret in `release.yml`, provenance without `--source-ref`, `pull_request` trigger, gate without `ci-passed`, prepare without `rc-validated`, extraction in `draft`, cache in `sign`, CODEOWNERS without `/scripts/`, drifted required-job list) each made it fail; the verify/sign/draft step scripts run locally on a synthetic 12/14-file set with a throwaway key: good set accepted, 9 tampering cases refused; `test-release-signing.sh` 59/59 incl. "an archive whose listing fails is never extracted" (symbolic-link case SKIPPED on Windows, runs on Linux/macOS CI) |
+| 1119 | Installation scripts (`install.sh`, `install.ps1`) | per-user app + CLI (default) or `--cli-only` on all 4 targets, signature → SHA-256 → archive entry check → `--version` before any change, fixed repository, latest stable release only (`/releases/latest`), receipt-based upgrade/uninstall that removes only managed files, failed upgrade keeps the old install, no duplicate PATH entries, interactive/unattended, macOS quarantine removal only for the installed app, only with consent and never implied by `--yes`; Linux: GUI library check with `apt`/`dnf` instructions, no `sudo`; Windows: body in a child scope, so `irm \| iex` leaves the caller's session unchanged and never closes it; docs/INSTALL.md | NEEDS REVIEW | not yet run natively on macOS or Linux, nor against real packages (release.yml end-to-end steps); the one-step `irm \| iex` form in a real interactive window (TESTING.md I7) | `test-install.sh` 87/87 (Git Bash with fake platform tools; also with dash as `sh`); `test-install.ps1` 53/53 in PowerShell 5.1 and 7, incl. 10 session-isolation checks (PATH-writing cycle runs on CI only); a deliberately broken isolation was caught by the tests; never run as a real installation on the maintainer's machine |
+| 1120 | macOS ad-hoc signed app and `.dmg` without licence prompt; Linux `.deb` run-time dependencies | `scripts/package-dmg.sh` (inside-out `codesign --sign -`, `hdiutil create` UDZO); `release.yml` builds `--formats app` then this script; verifier checks `codesign --verify --deep --strict`. `.deb` Depends (`crates/jsonfmt-gui/Cargo.toml`): libc6 (>= 2.35), libgcc-s1, the X11/xkbcommon/Wayland libraries loaded with `dlopen` (incl. libxkbcommon-x11-0, libx11-xcb1); `scripts/test-deb-clean.sh` in a clean `ubuntu:22.04` container | NEEDS REVIEW | needs a macOS run (release.yml) and a browser-downloaded copy on a real Mac (TESTING.md I7) to confirm "Open Anyway" instead of "damaged"; not notarized (accepted by the v0.2.1 Gate 4 waiver, approved 2026-12-06); the `.deb` Depends need the container test and a Wayland session | script syntax only (`bash -n`); no macOS or Linux available here; library list derived from the vendored winit/x11-dl/xkbcommon-dl sources and kept equal to `install.sh` by `test-install.sh` |
 
 ### v0.3.0 backlog
 
@@ -444,7 +465,13 @@ Steps 1–7 of the pre-release handoff (readiness commit, public repository, rep
 settings, Gate 4 waiver, candidate run, final build, publication) are done; the publication is
 recorded in RELEASE_CHECKLIST.md ("v0.2.0 release record"). Remaining, in order:
 
-1. Review and commit this post-release reconciliation.
+1. **v0.2.1 (tasks 1118–1120):** review and commit the v0.2.1 changes and let CI pass on all
+   platforms (this includes the public key, created 2026-12-06 and stored as the `release`
+   environment secret); apply the v0.2.1 repository settings (RELEASE_CHECKLIST.md Gate 0);
+   the v0.2.1 Gate 4 waiver is approved (2026-12-06, release owner); then `0.2.1-rc.1`
+   (RELEASE_CHECKLIST.md, "v0.2.1-rc.1") with
+   TESTING.md I1–I7 on real machines, before the final 0.2.1 run and publication (separate
+   approvals).
 2. **Gate 3 with the published v0.2.0 packages** (not done before publication): TESTING.md
    steps I1–I6, C1–C3 and 1–16 on Windows, macOS and Linux, recorded in a copy of
    RC_TEST_RECORD.md; completes 1035–1037, 1061, 1062 and the manual parts of 1044, 1047, 1048
@@ -457,7 +484,8 @@ recorded in RELEASE_CHECKLIST.md ("v0.2.0 release record"). Remaining, in order:
 6. v0.3.0: signing (1054, 1055) and removing the waiver; task 1117 (automatic installation)
    needs signed releases first (ADR 0012); Windows version resources for the executables
    (recommendation in RELEASE_CHECKLIST.md); the v0.3.0 proposals above.
-7. Small non-blocking items: RELEASE_CHECKLIST.md, "Post-release tasks" 7–9.
+7. Small non-blocking items: RELEASE_CHECKLIST.md, "Post-release tasks" 9 (7 and 8 are fixed in
+   the uncommitted 0.2.1 work).
 
 ## Suggested commits
 

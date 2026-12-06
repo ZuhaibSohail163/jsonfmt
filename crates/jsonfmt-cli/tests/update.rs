@@ -50,9 +50,9 @@ fn release(tag: &str, prerelease: bool, draft: bool) -> String {
     let v = tag.trim_start_matches('v');
     let v = v.split('-').next().unwrap();
     let assets: Vec<String> = [
-        format!("jsonfmt-cli-{v}-x86_64-unknown-linux-gnu.tar.gz"),
-        format!("jsonfmt-cli-{v}-x86_64-pc-windows-msvc.zip"),
-        format!("jsonfmt-gui-{v}-x86_64-pc-windows-msvc-setup.exe"),
+        format!("jsonfmt-cli-{v}-linux-x64.tar.gz"),
+        format!("jsonfmt-cli-{v}-win-x64.zip"),
+        format!("jsonfmt-{v}-win-x64-setup.exe"),
     ]
     .iter()
     .map(|n| {

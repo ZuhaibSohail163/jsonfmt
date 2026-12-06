@@ -1755,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "jsonfmt-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "jsonfmt-core",
@@ -1765,7 +1765,7 @@ dependencies = [
 
 [[package]]
 name = "jsonfmt-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "csv",
  "jsonschema",
@@ -1780,7 +1780,7 @@ dependencies = [
 
 [[package]]
 name = "jsonfmt-gui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "iced",
  "jsonfmt-core",

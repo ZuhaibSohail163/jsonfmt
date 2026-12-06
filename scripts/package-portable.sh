@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the portable desktop archive (GUI + CLI, no installer) for one target.
 # Usage: bash scripts/package-portable.sh <target-triple> <dir-with-both-binaries> <out-dir>
-# Produces jsonfmt-gui-<version>-<target>-portable.zip (Windows) or .tar.gz
+# Produces jsonfmt-<version>-<platform>-portable.zip (Windows) or .tar.gz
 # (Linux) containing jsonfmt-gui, jsonfmt, LICENSE, README.md, CLI.md, GUI.md
 # and THIRD-PARTY-NOTICES.html (if generated). macOS ships the .dmg instead:
 # a loose .app outside a disk image is not a supported macOS download.
@@ -13,7 +13,7 @@ source scripts/archive-lib.sh
 [[ "$target" != *apple-darwin ]] || { echo "portable archives are not built for macOS (use the .dmg)" >&2; exit 2; }
 version="$(workspace_version)"
 x="$(exe_suffix "$target")"
-name="jsonfmt-gui-${version}-${target}-portable"
+name="jsonfmt-${version}-$(platform_id "$target")-portable"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 stage="$tmp/$name"
 mkdir -p "$stage"

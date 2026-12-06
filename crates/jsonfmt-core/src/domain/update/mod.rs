@@ -202,7 +202,7 @@ impl ReleaseChannel {
 /// One downloadable file of a release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseAsset {
-    /// File name, e.g. `jsonfmt-cli-0.2.0-x86_64-unknown-linux-gnu.tar.gz`.
+    /// File name, e.g. `jsonfmt-cli-0.2.0-linux-x64.tar.gz`.
     /// Only ASCII letters, digits, `.`, `_` and `-`.
     pub name: String,
     /// Size in bytes, as reported by the release source.
@@ -641,8 +641,8 @@ mod tests {
                "published_at":"2027-01-15T10:00:00Z",
                "body":"Fixes\r\n- \u001b[31mred\u001b[0m text\u0007",
                "assets":[
-                 {{"name":"jsonfmt-cli-0.3.0-x86_64-unknown-linux-gnu.tar.gz","size":12,"digest":"sha256:{SHA}",
-                   "browser_download_url":"{d}v0.3.0/jsonfmt-cli-0.3.0-x86_64-unknown-linux-gnu.tar.gz"}},
+                 {{"name":"jsonfmt-cli-0.3.0-linux-x64.tar.gz","size":12,"digest":"sha256:{SHA}",
+                   "browser_download_url":"{d}v0.3.0/jsonfmt-cli-0.3.0-linux-x64.tar.gz"}},
                  {{"name":"no-digest.zip","size":5,"digest":"md5:abc","browser_download_url":"{d}v0.3.0/no-digest.zip"}},
                  {{"name":"foreign.zip","size":5,"browser_download_url":"https://evil.example/foreign.zip"}},
                  {{"name":"other-tag.zip","size":5,"browser_download_url":"{d}v9.0.0/other-tag.zip"}},
@@ -663,10 +663,7 @@ mod tests {
         let names: Vec<&str> = r.assets.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(
             names,
-            [
-                "jsonfmt-cli-0.3.0-x86_64-unknown-linux-gnu.tar.gz",
-                "no-digest.zip"
-            ]
+            ["jsonfmt-cli-0.3.0-linux-x64.tar.gz", "no-digest.zip"]
         );
         assert_eq!(r.assets[0].sha256.as_deref(), Some(SHA));
         assert_eq!(r.assets[0].size, 12);

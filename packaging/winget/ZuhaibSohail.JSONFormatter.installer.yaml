@@ -15,7 +15,7 @@ Commands:
 ReleaseDate: "@RELEASE_DATE@"
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v@VERSION@/jsonfmt-gui-@VERSION@-x86_64-pc-windows-msvc-setup.exe
+    InstallerUrl: https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v@VERSION@/jsonfmt-@VERSION@-win-x64-setup.exe
     InstallerSha256: "@SHA_GUI_X86_64_PC_WINDOWS_MSVC@"
 ManifestType: installer
 ManifestVersion: 1.9.0

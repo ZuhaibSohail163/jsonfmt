@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the standalone CLI archive for one target (Task 1090).
 # Usage: bash scripts/package-cli.sh <target-triple> <path-to-jsonfmt-binary> <out-dir>
-# Produces jsonfmt-cli-<version>-<target>.tar.gz (.zip for Windows) holding only
+# Produces jsonfmt-cli-<version>-<platform>.tar.gz (.zip for Windows; platform: linux-x64,
+# osx-arm64, osx-x64, win-x64; scripts/archive-lib.sh platform_id) holding only
 # the CLI binary, LICENSE, README.md, CLI.md and THIRD-PARTY-NOTICES.html (if
 # generated; the release workflow always generates it). Contents are checked by
 # scripts/verify-release-assets.sh.
@@ -11,7 +12,7 @@ target="$1"; bin="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; mkdir -p "$3
 cd "$(dirname "$0")/.."
 source scripts/archive-lib.sh
 version="$(workspace_version)"
-name="jsonfmt-cli-${version}-${target}"
+name="jsonfmt-cli-${version}-$(platform_id "$target")"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 stage="$tmp/$name"
 mkdir -p "$stage"

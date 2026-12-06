@@ -1209,7 +1209,7 @@ mod updates {
             false,
         );
         r.notes = "### Fixed\n- things".into();
-        let name = format!("jsonfmt-gui-{tag}-x86_64-pc-windows-msvc-setup.exe");
+        let name = format!("jsonfmt-{tag}-win-x64-setup.exe");
         r.assets = vec![ReleaseAsset {
             url: format!("{RELEASE_DOWNLOAD_PREFIX}v{tag}/{name}"),
             name,

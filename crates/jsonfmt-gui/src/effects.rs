@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn only_release_links_are_opened() {
-        let ok = "https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.3.0/jsonfmt-cli-0.3.0-x86_64-unknown-linux-gnu.tar.gz";
+        let ok = "https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.3.0/jsonfmt-cli-0.3.0-linux-x64.tar.gz";
         assert_eq!(checked_link(ok), Ok(ok));
         for bad in [
             "https://evil.example/jsonfmt/releases/",

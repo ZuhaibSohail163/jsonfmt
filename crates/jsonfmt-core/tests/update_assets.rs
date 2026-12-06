@@ -2,7 +2,8 @@
 //! (Task 1063, ADR 0012). Checks the domain rules against
 //! `fixtures/update/github-releases.json` (a response in the exact shape of
 //! the GitHub REST API "list releases", with a draft, a pre-release and a
-//! stable release carrying the full v0.2.0 asset set) and against the asset
+//! stable v0.2.0 carrying its real 12-file asset set; the newer ones use the
+//! names introduced in 0.2.1) and against the asset
 //! table in BUILD.md "Release assets", which `release.yml` and
 //! `scripts/verify-release-assets.sh` implement.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // test code
@@ -90,10 +91,15 @@ fn every_supported_installation_finds_its_file_in_a_release() {
             for method in methods_for(p) {
                 match choose_download(release, Some(p), method) {
                     Download::Asset(a) => {
-                        assert!(a.name.contains(p.target_triple()), "{a:?}");
+                        let platform = if release.version.to_string() == "0.2.0" {
+                            p.target_triple()
+                        } else {
+                            p.platform_id()
+                        };
+                        assert!(a.name.contains(platform), "{a:?}");
                         let gui = method != InstallMethod::CliArchive;
                         assert_eq!(
-                            a.name.starts_with("jsonfmt-gui-"),
+                            !a.name.starts_with("jsonfmt-cli-"),
                             gui,
                             "{method:?} on {} got {}",
                             p.target_triple(),
@@ -119,10 +125,10 @@ fn asset_names_match_the_release_contract_in_build_md() {
         .expect("BUILD.md has a \"Release assets\" section");
     let documented: BTreeSet<String> = section
         .split('`')
-        .filter(|s| s.starts_with("jsonfmt-cli-<v>-") || s.starts_with("jsonfmt-gui-<v>-"))
-        .map(|s| s.replace("<v>", "0.2.0"))
+        .filter(|s| s.starts_with("jsonfmt-cli-<v>-") || s.starts_with("jsonfmt-<v>-"))
+        .map(|s| s.replace("<v>", "0.2.1"))
         .collect();
-    let v: Version = "0.2.0".parse().unwrap();
+    let v: Version = "0.2.1".parse().unwrap();
     let mut produced = BTreeSet::new();
     for p in release_platforms() {
         for kind in [
@@ -144,16 +150,22 @@ fn asset_names_match_the_release_contract_in_build_md() {
     let verifier =
         std::fs::read_to_string(root().join("scripts/verify-release-assets.sh")).unwrap();
     for pattern in [
-        "jsonfmt-cli-$v-$t.$(archive_ext \"$t\")",
-        "jsonfmt-gui-$v-$t-portable.zip",
-        "jsonfmt-gui-$v-$t-setup.exe",
-        "jsonfmt-gui-$v-$t-portable.tar.gz",
-        "jsonfmt-gui-$v-$t.deb",
-        "jsonfmt-gui-$v-$t.dmg",
+        "jsonfmt-cli-$v-$p.$(archive_ext \"$t\")",
+        "jsonfmt-$v-$p-portable.zip",
+        "jsonfmt-$v-$p-setup.exe",
+        "jsonfmt-$v-$p-portable.tar.gz",
+        "jsonfmt-$v-$p.deb",
+        "jsonfmt-$v-$p.dmg",
     ] {
         assert!(
             verifier.contains(pattern),
             "verify-release-assets.sh lost {pattern}"
         );
+    }
+    // $p comes from platform_id in scripts/archive-lib.sh, which must match Platform::platform_id.
+    let lib = std::fs::read_to_string(root().join("scripts/archive-lib.sh")).unwrap();
+    for p in release_platforms() {
+        let line = format!("{}) echo {} ;;", p.target_triple(), p.platform_id());
+        assert!(lib.contains(&line), "archive-lib.sh lacks `{line}`");
     }
 }
