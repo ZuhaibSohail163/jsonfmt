@@ -133,9 +133,11 @@ jobs:
         shell: pwsh
         run: scripts/test-installer-migration-windows.ps1 -Installer target/syntaxdesk-setup.exe -Legacy target/baseline/jsonfmt-0.2.1-win-x64-setup.exe
       - name: Branding evidence (screenshots and extracted icons, for review)
-        # Best effort: a hosted runner is Windows Server, and its desktop may not match Windows 11.
-        # The images are evidence for a person to review, not a pass/fail check.
-        continue-on-error: true
+        # The images are evidence for a person to review. The step fails only when essential
+        # evidence is missing (installer, desktop shortcut, running app, Explorer; the Start menu
+        # where the runner has one); features this Windows Server runner lacks, such as the
+        # Settings app, are reported as unsupported in README.txt and the job summary.
+        # The artifact below is uploaded either way.
         shell: powershell
         run: scripts/capture-installed-branding-windows.ps1 -Installer target/syntaxdesk-setup.exe -OutDir target/branding-evidence
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

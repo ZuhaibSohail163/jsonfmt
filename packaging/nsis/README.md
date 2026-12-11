@@ -4,7 +4,7 @@
 (`template` in `[package.metadata.packager.nsis]`, `crates/jsonfmt-gui/Cargo.toml`). It is a
 copy of **cargo-packager 0.11.8** `src/package/nsis/installer.nsi`, released under the MIT
 license ([LICENSE-cargo-packager-MIT](LICENSE-cargo-packager-MIT)). Every change is marked
-`SyntaxDesk:` in the file, and there are four of them. Decision record:
+`SyntaxDesk:` in the file, and there are five of them. Decision record:
 [ADR 0016](../../docs/architecture/decisions/0016-syntaxdesk-installed-branding-and-migration.md).
 
 | Change | Why |
@@ -13,6 +13,7 @@ license ([LICENSE-cargo-packager-MIT](LICENSE-cargo-packager-MIT)). Every change
 | `ClearErrors` / `$InstallIncomplete` in `Install` | The migration runs only after an install that wrote every file and registry value |
 | Shortcuts without an explicit AppUserModelID | Every launch path groups under one taskbar button (see below) |
 | `MUI_UNICON` = the installer icon | The uninstaller shows the SyntaxDesk icon too |
+| `MUI_HEADERIMAGE_RIGHT` | The page-header artwork (logo and name) sits at the right of the page title |
 
 Nothing else differs from upstream. In particular the uninstaller has no "delete app data"
 option (no `appdata-paths` is configured), so the preferences in `%APPDATA%\SyntaxDesk` survive
@@ -109,7 +110,7 @@ desktop** (needs an interactive Windows session on a disposable machine).
 When `cargo-packager` is upgraded (CI installs it with `--version 0.11.8 --locked`):
 
 1. Diff the new upstream `src/package/nsis/installer.nsi` against 0.11.8.
-2. Apply the upstream changes to `installer.nsi`, keeping the three `SyntaxDesk:` blocks.
+2. Apply the upstream changes to `installer.nsi`, keeping the five `SyntaxDesk:` blocks.
 3. Update the version here and in the header of `installer.nsi`, and the license copy if
    upstream changed it.
 4. Build an installer (`cargo packager -p jsonfmt-gui --release --formats nsis`) and run the

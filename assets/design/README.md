@@ -42,6 +42,11 @@ cargo run -p jsonfmt-gui --example design_preview -- --screenshot <scratch-dir>/
 cargo run --release --locked --manifest-path tools/icon-gen/Cargo.toml -- --compress-png <scratch-dir>/design.png assets/design/design-system-preview.png
 ```
 
+`installer-artwork-preview.png` (2026-12-11) is the `installer-preview.png` from the same
+generator run: a sketch of the installer welcome page and a later page with the generated
+artwork. It is a review aid, not a screenshot; actual installer screenshots come from the CI
+artifact `installer-windows-branding-evidence`.
+
 Keep only meaningful review images here; the two reference PNGs are about 3.8 MB together,
 so check sizes before adding more.
 

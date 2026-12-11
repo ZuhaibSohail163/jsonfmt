@@ -151,3 +151,32 @@ fn packaging_keeps_the_identifiers_and_uses_the_new_icons() {
         );
     }
 }
+
+/// The installer shows the SyntaxDesk artwork instead of the NSIS defaults: the configured
+/// files exist and are what the NSIS Modern UI loads unscaled, uncompressed 24-bit bitmaps
+/// at 164x314 (welcome and finish pages) and 150x57 (page header).
+#[test]
+fn installer_artwork_is_configured_and_has_the_modern_ui_format() {
+    let manifest =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+    for (key, file, size) in [
+        ("sidebar-image", "installer-sidebar.bmp", (164, 314)),
+        ("header-image", "installer-header.bmp", (150, 57)),
+    ] {
+        let line = format!(r#"{key} = "../../assets/icons/{file}""#);
+        assert!(manifest.contains(&line), "packager config lacks {line}");
+        let bmp = std::fs::read(workspace_file(&format!("assets/icons/{file}"))).unwrap();
+        let u32_at = |at: usize| u32::from_le_bytes(bmp[at..at + 4].try_into().unwrap());
+        assert_eq!(&bmp[..2], b"BM", "{file} is not a BMP");
+        assert_eq!(u32_at(2) as usize, bmp.len(), "{file}: file size field");
+        assert_eq!((u32_at(18), u32_at(22)), size, "{file}: dimensions");
+        assert_eq!(
+            u16::from_le_bytes([bmp[28], bmp[29]]),
+            24,
+            "{file}: bits per pixel"
+        );
+        assert_eq!(u32_at(30), 0, "{file}: compressed");
+    }
+    let template = std::fs::read_to_string(workspace_file("packaging/nsis/installer.nsi")).unwrap();
+    assert!(template.contains("!define MUI_HEADERIMAGE_RIGHT"));
+}

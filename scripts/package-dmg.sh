@@ -41,7 +41,27 @@ codesign --verify --deep --strict --verbose=2 "$bundle"
 codesign --display --verbose=2 "$bundle" 2>&1 | grep -E '^(Identifier|Signature|Sealed Resources)' || true
 
 ln -s /Applications "$stage/Applications"
-rm -f "$dmg"
-hdiutil create -quiet -volname "SyntaxDesk" -srcfolder "$stage" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$dmg"
-hdiutil verify -quiet "$dmg"
+
+# `hdiutil create` occasionally fails on CI runners for reasons outside this script (the
+# exact cause of the one observed failure is unknown: `-quiet` hid its message), so it gets
+# up to DMG_CREATE_ATTEMPTS tries. Every failure prints hdiutil's own message and a warning,
+# and a failure on the last try fails the script: a permanent error still fails, only later.
+# Before each try the image this script writes is removed, so a partial file from a failed
+# try is never kept or reused; nothing else is deleted.
+attempts="${DMG_CREATE_ATTEMPTS:-3}"
+delay="${DMG_CREATE_RETRY_SECONDS:-10}"
+for ((attempt = 1; ; attempt++)); do
+  rm -f "$dmg"
+  if hdiutil create -volname "SyntaxDesk" -srcfolder "$stage" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$dmg"; then
+    break
+  fi
+  rm -f "$dmg"
+  if ((attempt >= attempts)); then
+    echo "::error::hdiutil create failed $attempt times; see its messages above" >&2
+    exit 1
+  fi
+  echo "::warning::hdiutil create failed (attempt $attempt of $attempts); retrying in ${delay}s" >&2
+  sleep "$delay"
+done
+hdiutil verify "$dmg"
 ls -la "$dmg"

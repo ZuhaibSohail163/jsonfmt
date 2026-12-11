@@ -29,6 +29,9 @@ $newDir = Join-Path $env:LOCALAPPDATA "SyntaxDesk"
 $legacyKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\JSON Formatter"
 $newKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SyntaxDesk"
 $legacyLocationKey = "HKCU:\Software\Zuhaib Sohail\JSON Formatter"
+$desktopDir = [Environment]::GetFolderPath("Desktop")
+$desktopLnk = Join-Path $desktopDir "SyntaxDesk.lnk"
+$legacyDesktopLnk = Join-Path $desktopDir "JSON Formatter.lnk"
 $startMenu = [Environment]::GetFolderPath("Programs")
 $settings = Join-Path $env:APPDATA "SyntaxDesk\settings.toml"
 . (Join-Path $PSScriptRoot "installer-smoke-lib.ps1") # Invoke-InNewShell
@@ -62,13 +65,29 @@ function Install-Legacy([string]$dir = $legacyDir) {
     Run-Setup $Legacy @("/S", "/D=$dir")
     Check (Test-Path $legacyKey) "the v0.2.1 installer did not register itself"
     Check (Test-Path (Join-Path $dir "jsonfmt-gui.exe")) "the v0.2.1 installer did not install into $dir"
+    # Fixture check: v0.2.1 creates its own desktop shortcut on a silent install without /NS.
+    Check (Test-Path $legacyDesktopLnk) "fixture: the v0.2.1 installer created no JSON Formatter desktop shortcut"
+    Check ((Shortcut-Target $legacyDesktopLnk) -eq (Join-Path $dir "jsonfmt-gui.exe")) "fixture: the JSON Formatter desktop shortcut points to '$(Shortcut-Target $legacyDesktopLnk)'"
 }
-function Reset-Machine {
+function Reset-Machine($scenario) {
     if (Test-Path (Join-Path $newDir "uninstall.exe")) { [void](Run-Uninstaller $newDir) }
     if (Test-Path (Join-Path $legacyDir "uninstall.exe")) { [void](Run-Uninstaller $legacyDir) }
     Check (-not (Test-Path $newKey) -and -not (Test-Path $legacyKey)) "could not reset to a clean state"
+    Check-DesktopClean "after '$scenario' and its cleanup"
 }
 function Shortcut-Target($lnk) { (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath }
+# Desktop shortcuts. The v0.2.1 uninstaller removes "JSON Formatter.lnk" itself (by that exact
+# name, as its installer created it); neither SyntaxDesk nor this test deletes shortcuts by name.
+# Every scenario must end with neither application's shortcut on the desktop, so a leftover is
+# reported by the scenario that left it.
+function Check-DesktopClean($context) {
+    foreach ($lnk in $legacyDesktopLnk, $desktopLnk) {
+        if (Test-Path $lnk) { Fail "${context}: $(Split-Path -Leaf $lnk) is still on the desktop (target '$(Shortcut-Target $lnk)', target exists: $(Test-Path (Shortcut-Target $lnk)))" }
+    }
+}
+function New-TestShortcut($lnk, $target) {
+    $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk); $s.TargetPath = $target; $s.Save()
+}
 function Check-NewInstall($context) {
     foreach ($exe in "jsonfmt.exe", "jsonfmt-gui.exe", "uninstall.exe") {
         Check (Test-Path (Join-Path $newDir $exe)) "${context}: $exe not installed in $newDir"
@@ -93,9 +112,9 @@ function Resolved-Jsonfmt {
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Legacy).Hash.ToLowerInvariant()
 Check ($hash -eq $LegacySha256) "-Legacy is not the published v0.2.1 setup (SHA-256 $hash)"
 Check (-not (Test-Path $legacyKey) -and -not (Test-Path $newKey)) "the runner already has JSON Formatter or SyntaxDesk installed"
+Check-DesktopClean "before the first scenario (runner image)"
 
 "== fresh install"
-$desktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "SyntaxDesk.lnk"
 Run-Setup $Installer
 Check-NewInstall "fresh install"
 Check (Test-Path $desktopLnk) "a silent install without /NS created no desktop shortcut"
@@ -118,7 +137,7 @@ Check (-not (Test-Path $newKey)) "the uninstaller left the Installed apps entry"
 "== /NS: no shortcuts"
 Run-Setup $Installer @("/S", "/NS")
 Check (-not (Test-Path $desktopLnk)) "/NS still created a desktop shortcut"
-Reset-Machine
+Reset-Machine "/NS"
 
 "== upgrade from JSON Formatter v0.2.1"
 # An unrelated per-user installation with a similar layout must not be touched.
@@ -129,7 +148,13 @@ Set-Content -LiteralPath (Join-Path $otherDir "uninstall.exe") -Value "not a pro
 New-Item -Force $otherKey | Out-Null
 Set-ItemProperty $otherKey -Name DisplayName -Value "Unrelated Test App"
 Set-ItemProperty $otherKey -Name UninstallString -Value "`"$otherDir\uninstall.exe`""
+# Desktop shortcuts the user made must stay: one to another program, and one to the old app
+# under a different name (the old uninstaller removes only the shortcut its installer created).
+$otherLnk = Join-Path $desktopDir "Unrelated Test App.lnk"
+$userLnk = Join-Path $desktopDir "My JSON tool.lnk"
+New-TestShortcut $otherLnk (Join-Path $otherDir "uninstall.exe")
 Install-Legacy
+New-TestShortcut $userLnk (Join-Path $legacyDir "jsonfmt-gui.exe")
 Check ((Count-PathEntries $legacyDir) -eq 1) "v0.2.1 did not add its PATH entry"
 Set-Content -LiteralPath (Join-Path $legacyDir "my-notes.txt") -Value "user file" # not ours: must survive
 New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
@@ -149,8 +174,13 @@ $resolved = Resolved-Jsonfmt
 Check ($resolved -eq (Join-Path $newDir "jsonfmt.exe")) "a new terminal runs jsonfmt from '$resolved'"
 Check (Test-Path (Join-Path $startMenu "SyntaxDesk\SyntaxDesk.lnk")) "no SyntaxDesk Start menu shortcut"
 Check (-not (Test-Path (Join-Path $startMenu "JSON Formatter\JSON Formatter.lnk"))) "the JSON Formatter Start menu shortcut was left behind"
+Check (-not (Test-Path $legacyDesktopLnk)) "the JSON Formatter desktop shortcut was left behind after a successful upgrade (target '$(Shortcut-Target $legacyDesktopLnk)')"
+Check (Test-Path $desktopLnk) "no SyntaxDesk desktop shortcut after the upgrade"
+Check ((Shortcut-Target $desktopLnk) -eq (Join-Path $newDir "jsonfmt-gui.exe")) "after the upgrade the SyntaxDesk desktop shortcut points to '$(Shortcut-Target $desktopLnk)'"
+Check ((Test-Path $otherLnk) -and (Test-Path $userLnk)) "a desktop shortcut the installers did not create was removed"
 Check ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsBefore.Hash) "the settings file changed"
 Check ((Test-Path $otherKey) -and (Test-Path (Join-Path $otherDir "uninstall.exe"))) "an unrelated installation was changed"
+Remove-Item -LiteralPath $otherLnk, $userLnk
 Remove-Item -LiteralPath $otherKey; Remove-Item -LiteralPath (Join-Path $otherDir "uninstall.exe"); Remove-Item -LiteralPath $otherDir
 Remove-Item -LiteralPath (Join-Path $legacyDir "my-notes.txt"); Remove-Item -LiteralPath $legacyDir
 
@@ -171,7 +201,9 @@ Run-Setup $Installer
 Check (Test-Path (Join-Path $custom "jsonfmt-gui.exe")) "an installation in an unexpected folder was removed"
 Check (Test-Path $legacyKey) "the Installed apps entry of an unexpected installation was removed"
 Check (Test-Path (Join-Path $newDir "jsonfmt-gui.exe")) "SyntaxDesk was not installed"
+Check ((Shortcut-Target $legacyDesktopLnk) -eq (Join-Path $custom "jsonfmt-gui.exe")) "the desktop shortcut of an installation that was left alone changed or disappeared"
 [void](Run-Uninstaller $newDir); [void](Run-Uninstaller $custom)
+Check-DesktopClean "after 'old installation in another folder' and its cleanup"
 
 "== old installation with unexpected details is left alone"
 Install-Legacy
@@ -179,8 +211,9 @@ Set-ItemProperty $legacyKey -Name Publisher -Value "Someone Else"
 Run-Setup $Installer
 Check (Test-Path (Join-Path $legacyDir "jsonfmt-gui.exe")) "an installation with an unexpected publisher was removed"
 Check (Test-Path (Join-Path $newDir "jsonfmt-gui.exe")) "SyntaxDesk was not installed"
+Check ((Shortcut-Target $legacyDesktopLnk) -eq (Join-Path $legacyDir "jsonfmt-gui.exe")) "the desktop shortcut of an installation that was left alone changed or disappeared"
 Set-ItemProperty $legacyKey -Name Publisher -Value "Zuhaib Sohail"
-Reset-Machine
+Reset-Machine "old installation with unexpected details"
 
 "== old installation without its uninstaller is left alone"
 Install-Legacy
@@ -189,8 +222,9 @@ Run-Setup $Installer
 Check (Test-Path (Join-Path $legacyDir "jsonfmt-gui.exe")) "an installation without its uninstaller was removed"
 Check (Test-Path $legacyKey) "the Installed apps entry of an installation without its uninstaller was removed"
 Check-NewInstall "next to an installation without its uninstaller"
+Check ((Shortcut-Target $legacyDesktopLnk) -eq (Join-Path $legacyDir "jsonfmt-gui.exe")) "the desktop shortcut of an installation that was left alone changed or disappeared"
 Rename-Item -LiteralPath (Join-Path $legacyDir "uninstall.exe.hidden") -NewName "uninstall.exe"
-Reset-Machine
+Reset-Machine "old installation without its uninstaller"
 
 "== incomplete new install: the old installation is kept, a later run finishes"
 Install-Legacy
@@ -206,13 +240,15 @@ foreach ($exe in "jsonfmt.exe", "jsonfmt-gui.exe", "uninstall.exe") {
 }
 Check ((Count-PathEntries $legacyDir) -eq 1) "the old PATH entry was removed after an incomplete install"
 Check (Test-Path (Join-Path $newDir "jsonfmt-gui.exe")) "the new GUI is missing after an incomplete install"
+Check ((Shortcut-Target $legacyDesktopLnk) -eq (Join-Path $legacyDir "jsonfmt-gui.exe")) "the old desktop shortcut was removed although the old installation was kept"
 Run-Setup $Installer # the file is no longer open: this run completes and migrates
 Check-NewInstall "after finishing an incomplete upgrade"
 Check (-not (Test-Path $legacyKey)) "a complete second run did not remove the old installation"
+Check (-not (Test-Path $legacyDesktopLnk)) "a complete second run left the JSON Formatter desktop shortcut"
 Check ((Count-PathEntries $legacyDir) -eq 0) "a complete second run left the old PATH entry"
 Check ((Resolved-Jsonfmt) -eq (Join-Path $newDir "jsonfmt.exe")) "after finishing the upgrade a new terminal runs '$(Resolved-Jsonfmt)'"
 Remove-Item -LiteralPath $legacyDir -ErrorAction SilentlyContinue
-Reset-Machine
+Reset-Machine "incomplete new install"
 
 "== old uninstaller fails: SyntaxDesk stays installed"
 Install-Legacy
@@ -222,12 +258,17 @@ Check (Test-Path (Join-Path $newDir "jsonfmt-gui.exe")) "SyntaxDesk was removed 
 Check (Test-Path $newKey) "SyntaxDesk's Installed apps entry is missing after the old uninstaller failed"
 Check ((Count-PathEntries $newDir) -eq 1) "SyntaxDesk's PATH entry is missing after the old uninstaller failed"
 Check (Test-Path (Join-Path $legacyDir "jsonfmt.exe")) "the locked file disappeared; the failure was not simulated"
-# Clean up what the half-finished old uninstall left (test machine only).
+Check (Test-Path $desktopLnk) "no SyntaxDesk desktop shortcut after the old uninstaller failed"
+# Evidence, not a requirement: what the interrupted v0.2.1 uninstaller left (its own behaviour).
+"evidence: after the failed old uninstall, JSON Formatter.lnk on the desktop: $(Test-Path $legacyDesktopLnk); old files left: $((Get-ChildItem -LiteralPath $legacyDir -Name -ErrorAction SilentlyContinue) -join ', ')"
+# Clean up what the half-finished old uninstall left (test machine only): its locked file, then
+# its own uninstaller again (which removes its desktop shortcut if still there), then the folder.
 Remove-Item -LiteralPath (Join-Path $legacyDir "jsonfmt.exe")
 if (Test-Path (Join-Path $legacyDir "uninstall.exe")) { [void](Run-Uninstaller $legacyDir) }
 Remove-Item -LiteralPath $legacyDir -Recurse -ErrorAction SilentlyContinue
-Reset-Machine
+Reset-Machine "old uninstaller fails"
 Remove-Item -LiteralPath $settings
+Check-DesktopClean "at the end of the test"
 
 "Installer migration test passed."
 exit 0

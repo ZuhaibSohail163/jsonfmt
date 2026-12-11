@@ -27,6 +27,17 @@ magnified next to a plain downscale of the master). The output is byte-for-byte 
 with the committed `tools/icon-gen/Cargo.lock`. Delete `preview.png` afterwards; it is not an
 application asset.
 
+The same run writes the **Windows installer artwork**: `installer-sidebar.bmp` (164×314,
+welcome and finish pages) and `installer-header.bmp` (150×57, the header of the other pages,
+shown at the right), uncompressed 24-bit bitmaps as the NSIS Modern UI expects. They show the
+logo above unchanged on the Midnight Dark background `#0D1117`, the name "SyntaxDesk" in
+`#E6EDF3` and, on the sidebar, the tagline in `#8B949E`. The name is set in Segoe UI Semibold,
+so run the generator on Windows: elsewhere it stops with an error rather than write artwork in
+a different font. With `--preview` it also writes `installer-preview.png`, a sketch of both
+installer pages (kept as [`assets/design/installer-artwork-preview.png`](../design/installer-artwork-preview.png)).
+cargo-packager reads the bitmaps through `sidebar-image` and `header-image` in
+`crates/jsonfmt-gui/Cargo.toml`; delete `installer-preview.png` from `assets/icons` afterwards.
+
 **Status (Phase 4, 2026-12-11):** the maintainer approved the previews
 ([`assets/design/logo-preview.png`](../design/logo-preview.png)), and `assets/icons/` now holds
 the generated SyntaxDesk set (PNG 32–1024, `icon.ico` with 16–256 px, `icon.icns`,

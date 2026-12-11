@@ -186,6 +186,28 @@ CI additionally runs the test matrix on Ubuntu, Windows and macOS, a headless Li
 an MSRV build and `cargo deny` (supply chain; install with `cargo install cargo-deny --locked`,
 run with `cargo deny check`).
 
+### What the local gate does not prove
+
+The gate checks the code **for the platform it runs on**. On Windows, code behind
+`#[cfg(unix)]`, Linux-only dependencies (for example the Wayland stack under `winit`, which
+pulls in `sctk-adwaita` and `ab_glyph`) and macOS-only code are never compiled. Every recurring
+CI failure so far was of this kind (CI history up to PR #14, `docs/IMPLEMENTATION_STATUS.md`
+SD5.12–SD5.13):
+
+- code or test helpers used only on one platform, which become dead code (`-D warnings`)
+  elsewhere: put platform-only tests and their helpers in one `#[cfg(...)] mod`;
+- `Cargo.lock` changes: `cargo update` resolves every platform, but only the local one is
+  built, so an incompatible Linux-only crate passes locally;
+- crates yanked after the fact: `cargo deny` locally uses a cached index;
+- platform behaviour in tests, packaging scripts and CI steps that cannot run locally.
+
+So report results as **"Windows-verified"** (or whichever platform ran them) and treat these
+changes as **needing CI** before they count as verified: dependency and lockfile changes,
+platform-specific code, workflow changes and packaging or installer scripts. For larger
+cross-platform work, open a draft pull request early and push at the end of each phase, so CI
+runs on all three platforms while the change is still small, instead of only at the end. CI
+cancels superseded runs on the same branch.
+
 ## 9. Line endings (Git)
 
 The policy lives in [`.gitattributes`](../.gitattributes) and applies to everyone, whatever

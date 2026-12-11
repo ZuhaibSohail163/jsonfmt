@@ -47,10 +47,11 @@ Homebrew token, desktop-file id, artifact names, signing).
    desktop entry file stays `jsonfmt-gui.desktop` because it comes from the binary name.
    The macOS bundle becomes `SyntaxDesk.app` with the same bundle identifier.
 4. **Windows installer.** A copy of the cargo-packager 0.11.8 NSIS template
-   (`packaging/nsis/`, MIT) with four marked changes: after a successful and complete install (every file and
+   (`packaging/nsis/`, MIT) with five marked changes: after a successful and complete install (every file and
    registry value written), remove the JSON Formatter v0.2.x installation, but only one that matches exactly what that
    installer wrote, by running its own uninstaller at a path the installer builds; the
-   shortcuts carry no explicit AppUserModelID; the uninstaller shows the app icon. Any
+   shortcuts carry no explicit AppUserModelID; the uninstaller shows the app icon; the page-header
+   artwork sits at the right (the welcome and header artwork is generated from the logo). Any
    failure keeps the new installation and tells the user what is left. The uninstaller never
    deletes the preferences.
 5. **Scripts and updater.** `install.ps1` knows both Windows folders; `install.sh` installs

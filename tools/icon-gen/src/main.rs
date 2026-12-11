@@ -8,13 +8,19 @@
 //!   bitmaps, which every Windows icon consumer reads, including NSIS and rc.exe)
 //! * `icon.icns`: macOS (16 to 1024 px including the @2x sizes, PNG entries)
 //! * `icon-64.rgba`: the raw 64x64 RGBA window icon (`jsonfmt-gui/src/main.rs`)
+//! * `installer-sidebar.bmp` (164x314) and `installer-header.bmp` (150x57): the NSIS installer's
+//!   welcome-page and page-header artwork (cargo-packager `sidebar-image` / `header-image`),
+//!   24-bit bitmaps at the sizes the Modern UI shows them unscaled at 100 %
 //! * with `--preview`: `preview.png`, the sizes on dark and light backgrounds and the 16/24 px
-//!   variants magnified next to a plain downscale of the master
+//!   variants magnified next to a plain downscale of the master; and `installer-preview.png`,
+//!   the installer artwork placed in a sketch of the two installer pages that show it
 //!
 //! Usage: `cargo run --release --locked --manifest-path tools/icon-gen/Cargo.toml -- --out DIR [--preview]`
 //!
 //! The output is deterministic: the same SVGs and the same locked dependencies give the same
-//! bytes (no timestamps or metadata are written).
+//! bytes (no timestamps or metadata are written). The installer artwork also draws the
+//! "SyntaxDesk" wordmark in Segoe UI Semibold, so it is generated on Windows; elsewhere the tool
+//! stops with an error instead of writing artwork without the wordmark or in another font.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -281,6 +287,209 @@ fn preview(sources: &Sources) -> Result<Pixmap> {
     Ok(sheet)
 }
 
+/// NSIS Modern UI artwork sizes (cargo-packager 0.11.8 docs; MUI2 stretches other sizes).
+const SIDEBAR: (u32, u32) = (164, 314);
+const HEADER: (u32, u32) = (150, 57);
+/// Midnight Dark tokens (docs/DESIGN_SYSTEM.md): background, text, muted text.
+const NAVY: &str = "#0D1117";
+const TEXT: (&str, [u8; 3]) = ("#E6EDF3", [0xE6, 0xED, 0xF3]);
+const MUTED: &str = "#8B949E";
+/// The only font the wordmark may use (see the module docs).
+const WORDMARK_FONT: &str = "Segoe UI";
+
+/// One piece of installer artwork: a navy SVG with text, the logo drawn on top at
+/// (`x`, `y`) and `logo` px. `wordmark` is the box the wordmark must occupy: rendering fails
+/// when it stays empty (the font is missing), so no artwork without the name is ever written.
+fn installer_art(
+    sources: &Sources,
+    (w, h): (u32, u32),
+    text: &str,
+    (x, y, logo): (f32, f32, u32),
+    wordmark: (u32, u32, u32, u32),
+) -> Result<Pixmap> {
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" font-family="{WORDMARK_FONT}"><rect width="{w}" height="{h}" fill="{NAVY}"/>{text}</svg>"#
+    );
+    let fonts = usvg::FontdbResolver::system();
+    let resolvers = usvg::Resolvers {
+        font: &fonts,
+        ..usvg::Resolvers::default()
+    };
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default(), &resolvers)
+        .map_err(|e| format!("installer artwork: {e}"))?;
+    let mut art = Pixmap::new(w, h).ok_or("installer artwork size")?;
+    resvg::render(&tree, Transform::identity(), &mut art.as_mut());
+    let paint = PixmapPaint {
+        quality: FilterQuality::Nearest,
+        ..PixmapPaint::default()
+    };
+    art.draw_pixmap(
+        0,
+        0,
+        sources.render(logo)?.as_ref(),
+        &paint,
+        Transform::from_translate(x, y),
+        None,
+    );
+    let (x0, y0, x1, y1) = wordmark;
+    let lit = (y0..y1)
+        .flat_map(|py| (x0..x1).map(move |px| (px, py)))
+        .filter(|&(px, py)| {
+            let p = art.pixel(px, py).map(|p| p.demultiply());
+            p.is_some_and(|c| [c.red(), c.green(), c.blue()] == TEXT.1)
+        })
+        .count();
+    if lit < 20 {
+        return Err(format!(
+            "installer artwork: the wordmark did not render; is the font \"{WORDMARK_FONT}\" (Semibold) installed?"
+        ));
+    }
+    Ok(art)
+}
+
+/// Welcome and finish pages: logo, wordmark and tagline, centred in the upper half.
+fn installer_sidebar(sources: &Sources) -> Result<Pixmap> {
+    let cx = SIDEBAR.0 as f32 / 2.0;
+    installer_art(
+        sources,
+        SIDEBAR,
+        &format!(
+            r#"<text x="{cx}" y="190" font-size="22" font-weight="600" fill="{}" text-anchor="middle">SyntaxDesk</text><text x="{cx}" y="212" font-size="11" fill="{MUTED}" text-anchor="middle">Format · Validate · Convert</text>"#,
+            TEXT.0
+        ),
+        (cx - 44.0, 72.0, 88),
+        (20, 168, 144, 196),
+    )
+}
+
+/// The header of the other pages (shown at its right edge): logo and wordmark.
+fn installer_header(sources: &Sources) -> Result<Pixmap> {
+    installer_art(
+        sources,
+        HEADER,
+        &format!(
+            r#"<text x="52" y="34" font-size="15" font-weight="600" fill="{}">SyntaxDesk</text>"#,
+            TEXT.0
+        ),
+        (11.0, 12.0, 33),
+        (52, 20, 146, 38),
+    )
+}
+
+/// An uncompressed 24-bit bottom-up BMP (BITMAPFILEHEADER + BITMAPINFOHEADER), the format the
+/// NSIS Modern UI loads. The artwork is opaque, so no alpha is needed.
+fn bmp24(pixmap: &Pixmap) -> Result<Vec<u8>> {
+    let (w, h) = (pixmap.width(), pixmap.height());
+    if pixmap.pixels().iter().any(|p| p.alpha() != 255) {
+        return Err("installer artwork must be opaque".into());
+    }
+    let row = (w * 3).div_ceil(4) * 4;
+    let mut out = b"BM".to_vec();
+    for v in [54 + row * h, 0, 54, 40, w, h] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&1u16.to_le_bytes()); // planes
+    out.extend_from_slice(&24u16.to_le_bytes()); // bits per pixel
+    for v in [0, row * h, 2835, 2835, 0, 0] {
+        // BI_RGB, image size, 72 dpi, no palette
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for y in (0..h).rev() {
+        let start = out.len();
+        for x in 0..w {
+            let c = pixmap.pixel(x, y).ok_or("pixel")?.demultiply();
+            out.extend_from_slice(&[c.blue(), c.green(), c.red()]);
+        }
+        out.resize(start + row as usize, 0);
+    }
+    Ok(out)
+}
+
+/// A sketch of the two installer pages that show the artwork, for design review only: the
+/// welcome page (sidebar) and a later page (header at the right), at actual size.
+/// Window chrome and wording approximate the Modern UI; real screenshots come from the CI
+/// artifact `installer-windows-branding-evidence`.
+fn installer_preview(sidebar: &Pixmap, header: &Pixmap) -> Result<Pixmap> {
+    const PAGE: (u32, u32) = (497, 360);
+    const GAP: u32 = 24;
+    let (w, h) = (GAP * 3 + PAGE.0 * 2, GAP * 2 + 30 + PAGE.1);
+    let mut svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" font-family="Segoe UI, Arial, sans-serif"><rect width="{w}" height="{h}" fill="#E5E7EB"/><text x="{GAP}" y="30" font-size="14" fill="#24292F">Sketch of the installer pages with the generated artwork (wording approximate; actual screenshots: CI artifact installer-windows-branding-evidence)</text>"##
+    );
+    for (i, (title, body)) in [
+        (
+            "Welcome to SyntaxDesk Setup",
+            "Setup will guide you through the installation of SyntaxDesk.",
+        ),
+        (
+            "Choose Install Location",
+            "Choose the folder in which to install SyntaxDesk.",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (x, y) = (GAP + i as u32 * (PAGE.0 + GAP), GAP + 30);
+        svg += &format!(
+            r##"<rect x="{x}" y="{y}" width="{}" height="{}" fill="#FFFFFF" stroke="#9CA3AF"/><rect x="{x}" y="{}" width="{}" height="46" fill="#F0F0F0"/>"##,
+            PAGE.0,
+            PAGE.1,
+            y + PAGE.1 - 46,
+            PAGE.0
+        );
+        if i == 0 {
+            svg += &format!(
+                r##"<text x="{}" y="{}" font-size="15" font-weight="700" fill="#000">{title}</text><text x="{}" y="{}" font-size="11" fill="#000">{body}</text>"##,
+                x + 180,
+                y + 36,
+                x + 180,
+                y + 80
+            );
+        } else {
+            svg += &format!(
+                r##"<line x1="{x}" y1="{}" x2="{}" y2="{}" stroke="#D1D5DB"/><text x="{}" y="{}" font-size="11" font-weight="700" fill="#000">{title}</text><text x="{}" y="{}" font-size="11" fill="#000">{body}</text>"##,
+                y + 58,
+                x + PAGE.0,
+                y + 58,
+                x + 16,
+                y + 22,
+                x + 26,
+                y + 40
+            );
+        }
+    }
+    svg += "</svg>";
+    let fonts = usvg::FontdbResolver::system();
+    let resolvers = usvg::Resolvers {
+        font: &fonts,
+        ..usvg::Resolvers::default()
+    };
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default(), &resolvers)
+        .map_err(|e| format!("installer preview: {e}"))?;
+    let mut sheet = Pixmap::new(w, h).ok_or("installer preview size")?;
+    resvg::render(&tree, Transform::identity(), &mut sheet.as_mut());
+    let paint = PixmapPaint::default();
+    let top = (GAP + 30) as f32;
+    sheet.draw_pixmap(
+        0,
+        0,
+        sidebar.as_ref(),
+        &paint,
+        Transform::from_translate(GAP as f32, top),
+        None,
+    );
+    let header_x = (GAP * 2 + PAGE.0 * 2 - HEADER.0) as f32;
+    sheet.draw_pixmap(
+        0,
+        0,
+        header.as_ref(),
+        &paint,
+        Transform::from_translate(header_x, top),
+        None,
+    );
+    Ok(sheet)
+}
+
 fn write(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     let path = dir.join(name);
     std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -301,8 +510,16 @@ fn run(out: &Path, with_preview: bool) -> Result<()> {
     write(out, "icon.ico", &ico(&sources)?)?;
     write(out, "icon.icns", &icns(&sources)?)?;
     write(out, "icon-64.rgba", &straight_rgba(&sources.render(64)?))?;
+    let (sidebar, header) = (installer_sidebar(&sources)?, installer_header(&sources)?);
+    write(out, "installer-sidebar.bmp", &bmp24(&sidebar)?)?;
+    write(out, "installer-header.bmp", &bmp24(&header)?)?;
     if with_preview {
         write(out, "preview.png", &png(&preview(&sources)?)?)?;
+        write(
+            out,
+            "installer-preview.png",
+            &png(&installer_preview(&sidebar, &header)?)?,
+        )?;
     }
     Ok(())
 }
@@ -314,7 +531,10 @@ fn compress_png(input: &Path, output: &Path) -> Result<(u64, u64)> {
     let data = std::fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
     let pixmap = Pixmap::decode_png(&data).map_err(|e| format!("{}: {e}", input.display()))?;
     if pixmap.pixels().iter().any(|p| p.alpha() != 255) {
-        return Err(format!("{}: has transparency; not re-encoded", input.display()));
+        return Err(format!(
+            "{}: has transparency; not re-encoded",
+            input.display()
+        ));
     }
     let png = pixmap.encode_png().map_err(|e| e.to_string())?;
     let check = Pixmap::decode_png(&png).map_err(|e| e.to_string())?;
@@ -439,6 +659,71 @@ mod tests {
         let s = sources();
         assert_eq!(ico(&s).expect("ico"), ico(&s).expect("ico"));
         assert_eq!(icns(&s).expect("icns"), icns(&s).expect("icns"));
+    }
+
+    fn u32le(b: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+    }
+
+    /// The bitmaps NSIS loads: uncompressed 24-bit BMPs at exactly the Modern UI sizes,
+    /// with consistent header lengths, and identical on every run. Needs Segoe UI (Windows).
+    #[test]
+    #[cfg(windows)]
+    fn the_installer_artwork_is_24_bit_bmp_at_the_modern_ui_sizes() {
+        let s = sources();
+        for (art, (w, h)) in [
+            (installer_sidebar(&s).expect("sidebar"), SIDEBAR),
+            (installer_header(&s).expect("header"), HEADER),
+        ] {
+            let bmp = bmp24(&art).expect("bmp");
+            assert_eq!(&bmp[..2], b"BM");
+            assert_eq!(u32le(&bmp, 2) as usize, bmp.len(), "file size field");
+            assert_eq!(u32le(&bmp, 10), 54, "pixel data offset");
+            assert_eq!((u32le(&bmp, 18), u32le(&bmp, 22)), (w, h));
+            assert_eq!(u16le(&bmp, 28), 24, "bits per pixel");
+            assert_eq!(u32le(&bmp, 30), 0, "uncompressed");
+            assert_eq!(bmp.len() as u32, 54 + (w * 3).div_ceil(4) * 4 * h);
+            assert_eq!(bmp, bmp24(&art).expect("bmp"), "deterministic");
+        }
+    }
+
+    /// The artwork uses the Midnight Dark background and contains the logo's own colors.
+    #[test]
+    #[cfg(windows)]
+    fn the_installer_artwork_uses_the_brand_colors() {
+        let s = sources();
+        for art in [
+            installer_sidebar(&s).expect("sidebar"),
+            installer_header(&s).expect("header"),
+        ] {
+            let colors: BTreeSet<[u8; 3]> = art
+                .pixels()
+                .iter()
+                .map(|p| {
+                    let c = p.demultiply();
+                    [c.red(), c.green(), c.blue()]
+                })
+                .collect();
+            for expected in [
+                [0x0D, 0x11, 0x17],
+                [0x11, 0x18, 0x27],
+                [0x60, 0xA5, 0xFA],
+                [0xF1, 0xF5, 0xF9],
+            ] {
+                assert!(colors.contains(&expected), "{expected:02X?} missing");
+            }
+            let corner = art.pixel(0, 0).expect("pixel").demultiply();
+            assert_eq!(
+                [corner.red(), corner.green(), corner.blue()],
+                [0x0D, 0x11, 0x17]
+            );
+        }
+    }
+
+    #[test]
+    fn transparent_artwork_is_refused() {
+        let pixmap = Pixmap::new(4, 4).expect("pixmap");
+        assert!(bmp24(&pixmap).is_err());
     }
 
     #[test]

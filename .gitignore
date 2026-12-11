@@ -57,6 +57,7 @@
 *.swo
 *~
 .idea/
+.idea/jsonfmt.iml
 
 # --- Operating systems -------------------------------------------------------
 .DS_Store

@@ -110,6 +110,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !if "${HEADERIMAGE}" != ""
   !define MUI_HEADERIMAGE
   !define MUI_HEADERIMAGE_BITMAP  "${HEADERIMAGE}"
+  ; SyntaxDesk: the header artwork (logo and name) sits at the right, next to the page title.
+  !define MUI_HEADERIMAGE_RIGHT
 !endif
 
 ; Define registry key to store installer language
