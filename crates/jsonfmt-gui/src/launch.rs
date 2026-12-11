@@ -30,7 +30,7 @@ pub(crate) fn parse_args(args: impl IntoIterator<Item = OsString>) -> Launch {
         .map(|(keys, action)| format!("\n  {keys:<18} {action}"))
         .collect();
     let usage = format!(
-        "JSON Formatter {} (desktop)\n\nUsage: jsonfmt-gui [FILE]\n\n\
+        "SyntaxDesk {} (desktop app)\n\nUsage: jsonfmt-gui [FILE]\n\n\
          Opens the desktop window, optionally with FILE loaded.\n\
          For scripting and pipelines use the headless `jsonfmt` command (see `jsonfmt --help`).\n\n\
          Keyboard shortcuts:{shortcuts}",
@@ -87,14 +87,24 @@ mod tests {
                 file: Some("data.json".into())
             }
         );
-        assert!(matches!(
+        // `--version` keeps the program name: install scripts and release checks compare it.
+        assert_eq!(
             args(&["--version"]),
-            Launch::PrintAndExit { code: 0, .. }
-        ));
-        assert!(matches!(
-            args(&["--help"]),
-            Launch::PrintAndExit { code: 0, .. }
-        ));
+            Launch::PrintAndExit {
+                text: format!("jsonfmt-gui {}", env!("CARGO_PKG_VERSION")),
+                code: 0
+            }
+        );
+        match args(&["--help"]) {
+            Launch::PrintAndExit { code: 0, text } => assert!(
+                text.starts_with(&format!(
+                    "SyntaxDesk {} (desktop app)",
+                    env!("CARGO_PKG_VERSION")
+                )),
+                "{text}"
+            ),
+            other => panic!("{other:?}"),
+        }
         assert!(matches!(
             args(&["a.json", "b.json"]),
             Launch::PrintAndExit { code: 2, .. }

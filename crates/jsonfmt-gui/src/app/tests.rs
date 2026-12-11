@@ -269,7 +269,7 @@ fn clean_open_goes_straight_to_dialog_and_loads_file() {
     assert!(!a.loading_file && !a.input_dirty);
     assert_eq!(a.input.text(), "{\"k\":true}");
     assert_eq!(a.input_path, Some(path));
-    assert_eq!(a.title(), "data.json — JSON Formatter");
+    assert_eq!(a.title(), "data.json — SyntaxDesk");
 }
 
 #[test]
@@ -516,11 +516,28 @@ fn keyboard_shortcuts_dispatch_messages() {
 #[test]
 fn theme_choices() {
     let mut a = app();
-    assert_eq!(a.theme.theme(), None, "default follows the OS");
-    a.update(Message::ThemeSelected(ThemeChoice::Dark));
-    assert_eq!(a.theme.theme(), Some(iced::Theme::Dark));
+    use crate::theme::{CLOUD, MIDNIGHT};
+    use iced::theme::Mode;
+    assert_eq!(a.theme, ThemeChoice::System, "default follows the OS");
+    // Until the OS answers, System uses the primary theme.
+    assert_eq!(a.tokens(), &MIDNIGHT);
+    a.update(Message::SystemThemeChanged(Mode::Light));
+    assert_eq!(a.tokens(), &CLOUD);
+    a.update(Message::SystemThemeChanged(Mode::Dark));
+    assert_eq!(a.tokens(), &MIDNIGHT);
     a.update(Message::ThemeSelected(ThemeChoice::Light));
-    assert_eq!(a.theme.theme(), Some(iced::Theme::Light));
+    assert_eq!(a.tokens(), &CLOUD);
+    assert!(!a.iced_theme().extended_palette().is_dark);
+    a.update(Message::SystemThemeChanged(Mode::Dark));
+    assert_eq!(a.tokens(), &CLOUD, "an explicit choice ignores the OS");
+    a.update(Message::ThemeSelected(ThemeChoice::Dark));
+    assert_eq!(a.tokens(), &MIDNIGHT);
+    assert!(a.iced_theme().extended_palette().is_dark);
+    // The menu-bar button switches between the two themes.
+    a.update(Message::ToggleTheme);
+    assert_eq!(a.theme, ThemeChoice::Light);
+    a.update(Message::ToggleTheme);
+    assert_eq!(a.theme, ThemeChoice::Dark);
 }
 
 #[test]
@@ -1038,8 +1055,10 @@ fn run_compare(app: &mut App, effect: Effect) {
             left,
             right,
             right_name,
+            indent,
         } => {
-            let result = worker::compare(&app.ctx, &left, &right, &right_name).map(Arc::new);
+            let result =
+                worker::compare(&app.ctx, &left, &right, &right_name, indent).map(Arc::new);
             app.update(Message::CompareFinished { id, result });
         }
         other => panic!("expected Compare, got {other:?}"),
@@ -1168,10 +1187,10 @@ fn outputs_carry_the_language_used_for_highlighting() {
     complete(&mut a, effect);
     assert_eq!(a.output.as_ref().unwrap().language, Language::Json);
     for (target, language) in [
-        (OutputFormat::Xml, Language::Plain),
+        (OutputFormat::Xml, Language::Xml),
         (OutputFormat::Csv, Language::Plain),
-        (OutputFormat::Yaml, Language::Plain),
-        (OutputFormat::TypeScript, Language::Plain),
+        (OutputFormat::Yaml, Language::Yaml),
+        (OutputFormat::TypeScript, Language::TypeScript),
         (OutputFormat::JsonSchema, Language::Json),
     ] {
         a.update(Message::TargetSelected(target));
@@ -1393,6 +1412,52 @@ mod updates {
     }
 
     #[test]
+    fn instructions_open_only_for_an_available_update_and_reset_on_a_new_check() {
+        let mut app = app();
+        let (id, _) = expect_check(app.update(Message::HelpSelected(HelpItem::CheckForUpdates)));
+        // Not while checking.
+        app.update(Message::UpdateInstructions(true));
+        assert!(!app.update_dialog.as_ref().unwrap().instructions);
+        app.update(Message::UpdateChecked {
+            id,
+            result: Ok(report(false)),
+        });
+        // Not when up to date.
+        app.update(Message::UpdateInstructions(true));
+        assert!(!app.update_dialog.as_ref().unwrap().instructions);
+
+        let (id, _) = expect_check(app.update(Message::UpdateCheckRequested));
+        app.update(Message::UpdateChecked {
+            id,
+            result: Ok(report(true)),
+        });
+        assert_eq!(app.update(Message::UpdateInstructions(true)), Effect::None);
+        assert!(app.update_dialog.as_ref().unwrap().instructions);
+        // Opening the instructions runs nothing; copying is explicit.
+        app.update(Message::UpdateInstructions(false));
+        assert!(!app.update_dialog.as_ref().unwrap().instructions);
+        app.update(Message::UpdateInstructions(true));
+        expect_check(app.update(Message::UpdateCheckRequested));
+        assert!(
+            !app.update_dialog.as_ref().unwrap().instructions,
+            "a new check starts from the summary"
+        );
+    }
+
+    #[test]
+    fn the_installation_guide_may_be_opened() {
+        use jsonfmt_core::domain::update::UPDATE_GUIDE;
+        let mut app = app();
+        app.update(Message::HelpSelected(HelpItem::About));
+        assert_eq!(
+            app.update(Message::UpdateOpenLink(UPDATE_GUIDE.into())),
+            Effect::OpenLink(UPDATE_GUIDE.into())
+        );
+        let near = format!("{UPDATE_GUIDE} x");
+        assert_eq!(app.update(Message::UpdateOpenLink(near)), Effect::None);
+    }
+
+    #[test]
     fn the_dialog_is_modal() {
         let mut app = app();
         type_text(&mut app, "[1]");
@@ -1410,6 +1475,1187 @@ mod updates {
     #[test]
     fn help_items_have_labels() {
         let labels: Vec<String> = HelpItem::ALL.iter().map(ToString::to_string).collect();
-        assert_eq!(labels, ["Check for updates…", "About JSON Formatter"]);
+        assert_eq!(labels, ["Check for updates…", "About SyntaxDesk"]);
+    }
+}
+
+// --- SyntaxDesk shell (ADR 0015) ----------------------------------------------------------
+
+mod shell {
+    use super::*;
+    use crate::tools::{Category, ToolId};
+    use iced::Size;
+    use iced::keyboard::{Key, Modifiers};
+
+    /// Everything a tool switch must leave alone.
+    fn snapshot(
+        a: &App,
+    ) -> (
+        String,
+        bool,
+        u64,
+        Option<Output>,
+        Option<u64>,
+        Option<PathBuf>,
+    ) {
+        (
+            a.input.text(),
+            a.input_dirty,
+            a.input_revision,
+            a.output.clone(),
+            a.running.as_ref().map(|r| r.id),
+            a.input_path.clone(),
+        )
+    }
+
+    #[test]
+    fn switching_tools_keeps_input_output_and_running_operation() {
+        let mut a = app();
+        type_text(&mut a, "{\"b\":1,\"a\":2}");
+        let e = a.update(Message::Run(Operation::Format));
+        complete(&mut a, e);
+        type_text(&mut a, " ");
+        let running = a.update(Message::Run(Operation::Minify));
+        let before = snapshot(&a);
+        for t in crate::tools::TOOLS.iter().map(|t| t.id) {
+            assert_eq!(a.update(Message::SelectTool(t)), Effect::None);
+            assert_eq!(a.shell.tool, t);
+            assert_eq!(snapshot(&a), before, "{t:?} changed the document");
+        }
+        // The running job still completes normally after the switches.
+        complete(&mut a, running);
+        assert_eq!(
+            a.output.as_ref().unwrap().producer,
+            Activity::Transform(Operation::Minify)
+        );
+        assert_eq!(
+            a.output.as_ref().unwrap().full.as_str(),
+            "{\"b\":1,\"a\":2}"
+        );
+    }
+
+    #[test]
+    fn stale_results_are_still_rejected_after_a_tool_switch() {
+        let mut a = app();
+        type_text(&mut a, "[1]");
+        let e = a.update(Message::Run(Operation::Format));
+        a.update(Message::SelectTool(ToolId::ToYaml));
+        type_text(&mut a, " ");
+        complete(&mut a, e);
+        assert!(a.output.is_none(), "result of the old input discarded");
+        assert!(status(&a).1.contains("result discarded"));
+    }
+
+    #[test]
+    fn cancellation_still_works_after_a_tool_switch() {
+        let mut a = app();
+        type_text(&mut a, "[1]");
+        let e = a.update(Message::Run(Operation::Validate));
+        a.update(Message::SelectTool(ToolId::Diff));
+        a.update(Message::KeyPressed(
+            Key::Named(iced::keyboard::key::Named::Escape),
+            Modifiers::empty(),
+        ));
+        assert!(a.running.is_none());
+        complete(&mut a, e);
+        assert!(status(&a).1.contains("cancelled"), "late result ignored");
+    }
+
+    #[test]
+    fn converter_tools_choose_their_format() {
+        let mut a = app();
+        for (tool, target) in [
+            (ToolId::ToCsv, OutputFormat::Csv),
+            (ToolId::ToTypeScript, OutputFormat::TypeScript),
+            (ToolId::ToJsonSchema, OutputFormat::JsonSchema),
+            (ToolId::ToXml, OutputFormat::Xml),
+        ] {
+            a.update(Message::SelectTool(tool));
+            assert_eq!(a.settings.target, target);
+        }
+        // Other tools leave the last format alone.
+        a.update(Message::SelectTool(ToolId::Formatter));
+        assert_eq!(a.settings.target, OutputFormat::Xml);
+    }
+
+    #[test]
+    fn convert_menu_entries_run_the_chosen_conversion() {
+        let mut a = app();
+        type_text(&mut a, "{\"a\":1}");
+        let (_, op, settings, input) =
+            expect_process(a.update(Message::ConvertTo(OutputFormat::Yaml)));
+        assert_eq!(op, Operation::Convert);
+        assert_eq!(settings.target, OutputFormat::Yaml);
+        assert_eq!(input, "{\"a\":1}");
+        // Without input nothing starts.
+        let mut empty = app();
+        assert_eq!(
+            empty.update(Message::ConvertTo(OutputFormat::Csv)),
+            Effect::None
+        );
+    }
+
+    #[test]
+    fn search_filters_and_enter_opens_the_first_match() {
+        let mut a = app();
+        a.update(Message::SearchChanged("schema".into()));
+        assert_eq!(a.shell.search, "schema");
+        a.update(Message::SearchSubmitted);
+        assert_eq!(a.shell.tool, ToolId::ToJsonSchema);
+        a.update(Message::SearchChanged("nothing like this".into()));
+        a.update(Message::SearchSubmitted);
+        assert_eq!(a.shell.tool, ToolId::ToJsonSchema, "no match: unchanged");
+    }
+
+    #[test]
+    fn categories_collapse_but_search_shows_every_match() {
+        let mut a = app();
+        assert!(a.shell.category_open(Category::Converters));
+        a.update(Message::ToggleCategory(Category::Converters));
+        assert!(!a.shell.category_open(Category::Converters));
+        a.update(Message::SearchChanged("csv".into()));
+        assert!(a.shell.category_open(Category::Converters), "searching");
+        a.update(Message::SearchChanged(String::new()));
+        a.update(Message::ToggleCategory(Category::Converters));
+        assert!(a.shell.category_open(Category::Converters));
+    }
+
+    #[test]
+    fn ctrl_k_opens_the_sidebar_and_focuses_search() {
+        let mut a = app();
+        a.update(Message::ToggleSidebar);
+        assert!(!a.shell.sidebar_open());
+        let e = a.update(Message::KeyPressed(
+            Key::Character("k".into()),
+            Modifiers::COMMAND,
+        ));
+        assert_eq!(e, Effect::FocusSearch);
+        assert!(a.shell.sidebar_open());
+        // Also in a narrow window, where the sidebar starts collapsed.
+        a.update(Message::WindowResized(Size::new(700.0, 500.0)));
+        assert!(!a.shell.sidebar_open());
+        assert_eq!(a.update(Message::FocusSearch), Effect::FocusSearch);
+        assert!(a.shell.sidebar_open());
+    }
+
+    #[test]
+    fn ctrl_b_toggles_the_sidebar() {
+        let mut a = app();
+        let ctrl_b = || Message::KeyPressed(Key::Character("b".into()), Modifiers::COMMAND);
+        assert!(a.shell.sidebar_open());
+        a.update(ctrl_b());
+        assert!(!a.shell.sidebar_open());
+        a.update(ctrl_b());
+        assert!(a.shell.sidebar_open());
+    }
+
+    #[test]
+    fn narrow_windows_collapse_the_sidebar_and_stack_the_panels() {
+        let mut a = app();
+        assert!(!a.shell.is_narrow() && a.shell.sidebar_open() && !a.shell.stacked());
+        a.update(Message::WindowResized(MIN_WINDOW));
+        assert!(a.shell.is_narrow());
+        assert!(!a.shell.sidebar_open(), "collapsed by itself");
+        assert!(a.shell.stacked(), "640 px leaves no room for two editors");
+        assert!(a.shell.compact(), "420 px high: one-line header");
+        // Expanding in the narrow window is temporary ...
+        a.update(Message::ToggleSidebar);
+        assert!(a.shell.sidebar_open());
+        a.update(Message::WindowResized(Size::new(1280.0, 800.0)));
+        assert!(a.shell.sidebar_open() && !a.shell.stacked() && !a.shell.compact());
+        // ... and the wide-window choice is kept separately.
+        a.update(Message::ToggleSidebar);
+        a.update(Message::WindowResized(Size::new(700.0, 500.0)));
+        assert!(!a.shell.sidebar_open());
+        a.update(Message::WindowResized(Size::new(1280.0, 800.0)));
+        assert!(!a.shell.sidebar_open(), "still collapsed by the user");
+        // A wide window with the sidebar collapsed has room for side-by-side panels.
+        a.update(Message::WindowResized(Size::new(820.0, 600.0)));
+        assert!(!a.shell.stacked());
+    }
+
+    #[test]
+    fn the_split_stays_within_its_limits_in_both_layouts() {
+        let mut a = app();
+        let split = split_of(&a.shell.panes_side_by_side);
+        a.update(Message::PaneResized(split, 0.05));
+        assert_eq!(a.shell.split, SPLIT_MIN);
+        a.update(Message::PaneResized(split, 0.99));
+        assert_eq!(a.shell.split, SPLIT_MAX);
+        a.update(Message::PaneResized(split, 0.6));
+        assert_eq!(a.shell.split, 0.6);
+        for state in [&a.shell.panes_side_by_side, &a.shell.panes_stacked] {
+            match state.layout() {
+                iced::widget::pane_grid::Node::Split { ratio, .. } => assert_eq!(*ratio, 0.6),
+                other => panic!("{other:?}"),
+            }
+        }
+        // Resizing never touches the document.
+        assert!(a.input_is_empty() && a.output.is_none());
+    }
+
+    #[test]
+    fn menus_open_one_at_a_time_and_close_after_an_action() {
+        let mut a = app();
+        a.update(Message::ToggleMenu(MenuId::File));
+        assert_eq!(a.shell.open_menu, Some(MenuId::File));
+        a.update(Message::ToggleMenu(MenuId::Edit));
+        assert_eq!(a.shell.open_menu, Some(MenuId::Edit), "one at a time");
+        a.update(Message::ToggleMenu(MenuId::Edit));
+        assert_eq!(a.shell.open_menu, None, "the title closes its menu");
+        a.update(Message::ToggleMenu(MenuId::File));
+        let e = a.update(Message::MenuAction(Box::new(Message::OpenRequested)));
+        assert_eq!(e, Effect::OpenDialog, "the entry's action runs");
+        assert_eq!(a.shell.open_menu, None);
+        a.update(Message::ToggleMenu(MenuId::View));
+        a.update(Message::CloseMenus);
+        assert_eq!(a.shell.open_menu, None, "click outside");
+    }
+
+    #[test]
+    fn escape_closes_an_open_menu_before_cancelling() {
+        let mut a = app();
+        type_text(&mut a, "[1]");
+        a.update(Message::Run(Operation::Format));
+        a.update(Message::ToggleMenu(MenuId::Tools));
+        a.update(Message::Escape);
+        assert_eq!(a.shell.open_menu, None);
+        assert!(a.running.is_some(), "first Esc only closes the menu");
+        a.update(Message::Escape);
+        assert!(a.running.is_none());
+    }
+
+    #[test]
+    fn a_shortcut_closes_an_open_menu() {
+        let mut a = app();
+        a.update(Message::ToggleMenu(MenuId::Help));
+        let e = a.update(Message::KeyPressed(
+            Key::Character("o".into()),
+            Modifiers::COMMAND,
+        ));
+        assert_eq!(e, Effect::OpenDialog);
+        assert_eq!(a.shell.open_menu, None);
+    }
+
+    #[test]
+    fn shell_dialogs_are_modal() {
+        let mut a = app();
+        type_text(&mut a, "[1]");
+        a.update(Message::ShowDialog(ShellDialog::Settings));
+        assert_eq!(a.update(Message::Run(Operation::Format)), Effect::None);
+        assert_eq!(a.update(Message::SelectTool(ToolId::Minify)), Effect::None);
+        assert_eq!(a.shell.tool, ToolId::Formatter, "blocked while open");
+        // The dialog's own settings work.
+        a.update(Message::IndentSelected(IndentStyle::Tab));
+        a.update(Message::SortKeysToggled(true));
+        a.update(Message::CsvFormulaSelected(CsvFormulaPolicy::Reject));
+        a.update(Message::ThemeSelected(ThemeChoice::Light));
+        assert_eq!(a.settings.indent, IndentStyle::Tab);
+        assert!(a.settings.sort_keys);
+        assert_eq!(a.settings.csv_formula, CsvFormulaPolicy::Reject);
+        assert_eq!(a.theme, ThemeChoice::Light);
+        // Window and OS events still arrive.
+        a.update(Message::WindowResized(Size::new(900.0, 700.0)));
+        assert_eq!(a.shell.window.width, 900.0);
+        a.update(Message::Escape);
+        assert_eq!(a.shell.dialog, None);
+        expect_process(a.update(Message::Run(Operation::Format)));
+    }
+
+    #[test]
+    fn opening_a_dialog_from_a_menu_closes_the_menu() {
+        let mut a = app();
+        a.update(Message::ToggleMenu(MenuId::Help));
+        a.update(Message::MenuAction(Box::new(Message::ShowDialog(
+            ShellDialog::Shortcuts,
+        ))));
+        assert_eq!(a.shell.open_menu, None);
+        assert_eq!(a.shell.dialog, Some(ShellDialog::Shortcuts));
+        a.update(Message::CloseDialog);
+        assert_eq!(a.shell.dialog, None);
+    }
+
+    #[test]
+    fn exit_goes_through_the_unsaved_edits_check() {
+        let mut a = app();
+        assert_eq!(a.update(Message::ExitRequested), Effect::RequestClose);
+        // The close request that follows asks about unsaved edits as before.
+        type_text(&mut a, "[1]");
+        let id = window::Id::unique();
+        assert_eq!(a.update(Message::CloseRequested(id)), Effect::None);
+        assert_eq!(a.confirm, Some(Confirm::DiscardForClose(id)));
+    }
+
+    #[test]
+    fn cursor_columns_count_characters_not_bytes() {
+        let mut a = app();
+        assert_eq!(a.cursor, Some((1, 1)));
+        type_text(&mut a, "{\"ä€\":\n\"x\"}");
+        // Line 2 after `"x"}`: 4 characters.
+        assert_eq!(a.cursor, Some((2, 5)));
+        type_text(&mut a, "ä€");
+        assert_eq!(a.cursor, Some((2, 7)), "two characters, five bytes");
+        assert_eq!(a.input_stats.lines, 2);
+        assert_eq!(a.input_stats.bytes, a.input.text().len());
+        // Moving the cursor updates it without an edit.
+        let revision = a.input_revision;
+        a.update(Message::InputAction(Action::Move(Motion::DocumentStart)));
+        assert_eq!(a.input_revision, revision);
+        assert_eq!(a.cursor, Some((1, 1)));
+    }
+
+    #[test]
+    fn input_statistics_follow_every_change() {
+        let mut a = app();
+        assert_eq!(a.input_stats, InputStats::default());
+        type_text(&mut a, "  \n ");
+        assert!(a.input_is_empty(), "whitespace only");
+        assert_eq!((a.input_stats.lines, a.input_stats.bytes), (2, 4));
+        type_text(&mut a, "[1]");
+        assert!(!a.input_is_empty());
+        a.update(Message::NewRequested);
+        a.update(Message::ConfirmAccepted);
+        assert_eq!(a.input_stats, InputStats::default());
+        a.update(Message::Pasted(Some("{\r\n}".into())));
+        assert_eq!(
+            (a.input_stats.lines, a.input_stats.bytes),
+            (2, 4),
+            "CRLF kept"
+        );
+    }
+
+    #[test]
+    fn select_all_does_not_modify_the_input() {
+        let mut a = app();
+        type_text(&mut a, "[1]");
+        let before = snapshot(&a);
+        a.update(Message::SelectAllInput);
+        assert_eq!(snapshot(&a), before);
+    }
+}
+
+// --- dedicated tool workspaces (SyntaxDesk Phase 3) ------------------------------
+
+mod workspaces {
+    use super::*;
+    use crate::tools::ToolId;
+    use iced::Size;
+    use jsonfmt_core::{DiffFormat, DiffOptions};
+
+    fn compared(a: &mut App, right: &str) {
+        a.update(Message::CompareClipboardRequested);
+        let e = a.update(Message::CompareClipboard(Some(right.into())));
+        run_compare(a, e);
+    }
+
+    /// What `jsonfmt diff --format json-patch` prints for the two documents.
+    fn core_patch(a: &App, left: &str, right: &str, indent: IndentStyle) -> String {
+        let l = a.ctx.parse(left).unwrap();
+        let r = a.ctx.parse(right).unwrap();
+        a.ctx
+            .compare(
+                &l,
+                &r,
+                &DiffOptions {
+                    format: DiffFormat::JsonPatch,
+                    indent,
+                },
+            )
+            .text
+    }
+
+    const LEFT: &str = r#"{"a":1,"b":[1,2]}"#;
+    const RIGHT: &str = r#"{"b":[1],"a":2,"c":true}"#;
+
+    #[test]
+    fn validator_shows_a_verdict_only_after_validation_finished() {
+        let mut a = app();
+        a.update(Message::SelectTool(ToolId::Validator));
+        type_text(&mut a, r#"{"a":[1,2]}"#);
+        let e = a.update(Message::Run(Operation::Validate));
+        assert!(a.validation.is_none(), "no verdict while validating");
+        complete(&mut a, e);
+        let v = a.validation.clone().unwrap();
+        assert_eq!(v.revision, a.input_revision);
+        assert_eq!(
+            v.outcome,
+            ValidationOutcome::Valid {
+                kind: "object".into()
+            }
+        );
+        assert!(a.output.is_none(), "validation produces no output");
+        // Editing keeps the verdict but marks it as belonging to an older input.
+        type_text(&mut a, " ");
+        assert_ne!(a.validation.as_ref().unwrap().revision, a.input_revision);
+    }
+
+    #[test]
+    fn validator_reports_the_error_with_line_and_column() {
+        let mut a = app();
+        type_text(&mut a, "{\n  \"a\": [1,,2]\n}");
+        let e = a.update(Message::Run(Operation::Validate));
+        complete(&mut a, e);
+        match &a.validation.as_ref().unwrap().outcome {
+            ValidationOutcome::Invalid { message, location } => {
+                let (line, column) = location.expect("syntax errors have a location");
+                assert_eq!(line, 2);
+                assert!(
+                    message.contains(&format!("line 2, column {column}")),
+                    "{message}"
+                );
+            }
+            other => panic!("expected Invalid, got {other:?}"),
+        }
+        assert_eq!(status(&a).0, StatusLevel::Error);
+    }
+
+    #[test]
+    fn cancelled_stale_or_crashed_validation_leaves_no_verdict() {
+        let mut a = app();
+        type_text(&mut a, "{}");
+        let e = a.update(Message::Run(Operation::Validate));
+        a.update(Message::Cancel);
+        complete(&mut a, e);
+        assert!(a.validation.is_none(), "cancelled");
+
+        let e = a.update(Message::Run(Operation::Validate));
+        type_text(&mut a, " ");
+        complete(&mut a, e);
+        assert!(
+            a.validation.is_none(),
+            "result for an older input discarded"
+        );
+
+        let (id, ..) = expect_process(a.update(Message::Run(Operation::Validate)));
+        a.update(Message::JobFinished {
+            id,
+            result: Err(TaskError::Crashed("validation")),
+        });
+        assert!(
+            a.validation.is_none(),
+            "a crash is not a verdict about the JSON"
+        );
+        assert_eq!(status(&a).0, StatusLevel::Error);
+    }
+
+    #[test]
+    fn diff_switches_between_differences_and_the_json_patch() {
+        let mut a = app();
+        a.update(Message::SelectTool(ToolId::Diff));
+        type_text(&mut a, LEFT);
+        compared(&mut a, RIGHT);
+        let diff = a.output.clone().unwrap();
+        assert_eq!(
+            (diff.extension, diff.language, diff.producer),
+            ("diff.txt", Language::Diff, Activity::Compare)
+        );
+
+        a.update(Message::DiffViewSelected(DiffView::Patch));
+        let patch = a.output.clone().unwrap();
+        assert_eq!(
+            patch.full.as_str(),
+            core_patch(&a, LEFT, RIGHT, IndentStyle::Spaces(2)),
+            "the core's JSON Patch, unchanged"
+        );
+        assert_eq!(
+            (patch.extension, patch.language, patch.producer),
+            ("patch.json", Language::Json, Activity::Compare)
+        );
+        assert_eq!(
+            patch.label,
+            "JSON Patch to clipboard text · 3 differences (1 added, 1 removed, 1 changed)"
+        );
+
+        a.update(Message::DiffViewSelected(DiffView::Differences));
+        assert_eq!(a.output.as_ref().unwrap().full, diff.full);
+    }
+
+    #[test]
+    fn copy_and_save_use_the_rendering_that_is_shown() {
+        let mut a = app();
+        a.update(Message::SelectTool(ToolId::Diff));
+        type_text(&mut a, LEFT);
+        compared(&mut a, RIGHT);
+        a.update(Message::DiffViewSelected(DiffView::Patch));
+        let patch = Arc::clone(&a.output.as_ref().unwrap().full);
+        assert_eq!(
+            a.update(Message::CopyOutput),
+            Effect::CopyToClipboard(Arc::clone(&patch))
+        );
+        assert_eq!(
+            a.update(Message::SaveRequested),
+            Effect::SaveDialog {
+                suggested_name: "output.patch.json".into()
+            }
+        );
+        match a.update(Message::SavePicked(Some(PathBuf::from("out.patch.json")))) {
+            Effect::WriteFile { contents, .. } => {
+                assert_eq!(contents.as_str(), format!("{patch}\n"));
+            }
+            other => panic!("expected WriteFile, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_json_patch_follows_the_indentation_setting() {
+        let mut a = app();
+        a.update(Message::IndentSelected(IndentStyle::Tab));
+        type_text(&mut a, LEFT);
+        compared(&mut a, RIGHT);
+        a.update(Message::DiffViewSelected(DiffView::Patch));
+        assert_eq!(
+            a.output.as_ref().unwrap().full.as_str(),
+            core_patch(&a, LEFT, RIGHT, IndentStyle::Tab)
+        );
+    }
+
+    #[test]
+    fn another_operation_ends_the_comparison_views() {
+        let mut a = app();
+        type_text(&mut a, LEFT);
+        compared(&mut a, RIGHT);
+        assert!(a.comparison.is_some());
+        let e = a.update(Message::Run(Operation::Format));
+        complete(&mut a, e);
+        assert!(a.comparison.is_none());
+        let formatted = a.output.clone();
+        // The switch has nothing to show now; the formatted output stays.
+        a.update(Message::DiffViewSelected(DiffView::Patch));
+        assert_eq!(a.output, formatted);
+    }
+
+    #[test]
+    fn a_comparison_stays_marked_stale_when_switching_views_after_an_edit() {
+        let mut a = app();
+        type_text(&mut a, LEFT);
+        compared(&mut a, RIGHT);
+        type_text(&mut a, " ");
+        a.update(Message::DiffViewSelected(DiffView::Patch));
+        assert!(a.output_is_stale(), "made from the previous input");
+    }
+
+    #[test]
+    fn a_failed_comparison_keeps_the_previous_output() {
+        let mut a = app();
+        type_text(&mut a, LEFT);
+        compared(&mut a, RIGHT);
+        let before = a.output.clone();
+        compared(&mut a, "{not json");
+        assert_eq!(a.output, before);
+        let (level, text) = status(&a);
+        assert_eq!(level, StatusLevel::Error);
+        assert!(text.contains("clipboard text"), "{text}");
+    }
+
+    #[test]
+    fn switching_tools_keeps_validation_comparison_and_view() {
+        let mut a = app();
+        type_text(&mut a, LEFT);
+        compared(&mut a, RIGHT);
+        a.update(Message::DiffViewSelected(DiffView::Patch));
+        let e = a.update(Message::Run(Operation::Validate));
+        complete(&mut a, e);
+        let before = (
+            a.output.clone(),
+            a.comparison.clone(),
+            a.diff_view,
+            a.validation.clone(),
+        );
+        for t in crate::tools::TOOLS.iter().map(|t| t.id) {
+            a.update(Message::SelectTool(t));
+            assert_eq!(
+                (
+                    a.output.clone(),
+                    a.comparison.clone(),
+                    a.diff_view,
+                    a.validation.clone()
+                ),
+                before,
+                "{t:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tree_view_from_another_workspace_opens_the_tree_viewer() {
+        let mut a = app();
+        type_text(&mut a, LEFT);
+        a.update(Message::SelectTool(ToolId::Minify));
+        assert!(matches!(
+            a.update(Message::ShowTree),
+            Effect::BuildTree { .. }
+        ));
+        assert_eq!(a.shell.tool, ToolId::TreeViewer);
+
+        let mut a = app();
+        type_text(&mut a, LEFT);
+        a.update(Message::ShowTree);
+        assert_eq!(
+            a.shell.tool,
+            ToolId::Formatter,
+            "the Formatter has a Tree tab"
+        );
+    }
+
+    #[test]
+    fn the_tree_viewer_only_rebuilds_on_request() {
+        let mut a = app();
+        a.update(Message::SelectTool(ToolId::TreeViewer));
+        type_text(&mut a, LEFT);
+        let Effect::BuildTree { id, input } = a.update(Message::ShowTree) else {
+            panic!("expected BuildTree");
+        };
+        let doc = worker::parse(&a.ctx, &input).map(Arc::new);
+        a.update(Message::TreeBuilt {
+            id,
+            result: doc.map_err(TaskError::from),
+        });
+        let built = a.tree.as_ref().unwrap().revision;
+        type_text(&mut a, " ");
+        a.update(Message::SelectTool(ToolId::Formatter));
+        a.update(Message::SelectTool(ToolId::TreeViewer));
+        assert_eq!(
+            a.tree.as_ref().unwrap().revision,
+            built,
+            "still the old tree"
+        );
+        assert!(a.tree_is_stale());
+    }
+
+    #[test]
+    fn converter_actions_produce_their_format() {
+        for (tool, format) in [
+            (ToolId::ToXml, OutputFormat::Xml),
+            (ToolId::ToCsv, OutputFormat::Csv),
+            (ToolId::ToYaml, OutputFormat::Yaml),
+            (ToolId::ToTypeScript, OutputFormat::TypeScript),
+            (ToolId::ToJsonSchema, OutputFormat::JsonSchema),
+        ] {
+            let mut a = app();
+            type_text(&mut a, r#"[{"a":1}]"#);
+            a.update(Message::SelectTool(tool));
+            let e = a.update(Message::ConvertTo(format));
+            let (_, op, settings, _) = expect_process(e.clone());
+            assert_eq!((op, settings.target), (Operation::Convert, format));
+            complete(&mut a, e);
+            assert_eq!(
+                a.output.as_ref().unwrap().extension,
+                format.file_extension()
+            );
+            assert!(!a.output_from_other_tool(), "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn csv_formula_safety_is_unchanged_by_the_workspace() {
+        let mut a = app();
+        a.update(Message::SelectTool(ToolId::ToCsv));
+        a.update(Message::CsvFormulaSelected(CsvFormulaPolicy::Reject));
+        type_text(&mut a, r#"[{"a":"=1+1"}]"#);
+        let e = a.update(Message::Run(Operation::Convert));
+        let (_, _, settings, _) = expect_process(e.clone());
+        assert_eq!(settings.csv_formula, CsvFormulaPolicy::Reject);
+        complete(&mut a, e);
+        assert_eq!(status(&a).0, StatusLevel::Error, "rejected as before");
+    }
+
+    #[test]
+    fn output_of_another_operation_is_labelled_in_each_workspace() {
+        let mut a = app();
+        type_text(&mut a, LEFT);
+        let e = a.update(Message::Run(Operation::Minify));
+        complete(&mut a, e);
+        a.update(Message::SelectTool(ToolId::Minify));
+        assert!(!a.output_from_other_tool());
+        for t in [
+            ToolId::Formatter,
+            ToolId::ToXml,
+            ToolId::JsonPath,
+            ToolId::Diff,
+        ] {
+            a.update(Message::SelectTool(t));
+            assert!(a.output_from_other_tool(), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn the_formatter_toolbar_overflows_into_more_as_the_window_narrows() {
+        let mut a = app();
+        let fit = |a: &mut App, w: f32| {
+            a.update(Message::WindowResized(Size::new(w, 800.0)));
+            a.shell.toolbar_fit()
+        };
+        assert_eq!(fit(&mut a, 1440.0), ToolbarFit::Full);
+        assert_eq!(fit(&mut a, 1280.0), ToolbarFit::Full);
+        assert_eq!(fit(&mut a, 1100.0), ToolbarFit::Overflow);
+        assert_eq!(fit(&mut a, 640.0), ToolbarFit::Minimal);
+        // Collapsing the sidebar gives the toolbar its room back.
+        a.update(Message::WindowResized(Size::new(1100.0, 800.0)));
+        a.update(Message::ToggleSidebar);
+        assert_eq!(a.shell.toolbar_fit(), ToolbarFit::Full);
+    }
+
+    #[test]
+    fn the_tools_menu_opens_the_jsonpath_workspace() {
+        let mut a = app();
+        a.update(Message::MenuAction(Box::new(Message::SelectTool(
+            ToolId::JsonPath,
+        ))));
+        assert_eq!(a.shell.tool, ToolId::JsonPath);
+    }
+}
+
+// --- indentation: presets and the custom 1–16 range (v0.3.0) -------------------
+
+mod indentation {
+    use super::*;
+    use crate::app::shell::ShellDialog;
+    use jsonfmt_core::{DiffFormat, DiffOptions};
+
+    /// `{"a":[1]}` formatted with `unit` per level.
+    fn nested(unit: &str) -> String {
+        format!("{{\n{unit}\"a\": [\n{unit}{unit}1\n{unit}]\n}}")
+    }
+
+    fn format(a: &mut App) -> String {
+        let e = a.update(Message::Run(Operation::Format));
+        complete(a, e);
+        a.output.as_ref().unwrap().full.to_string()
+    }
+
+    #[test]
+    fn defaults_are_unchanged() {
+        let a = app();
+        assert_eq!(a.settings.indent, IndentStyle::Spaces(2));
+        assert!(!a.custom_indent);
+    }
+
+    #[test]
+    fn every_width_the_core_accepts_formats_with_that_width() {
+        let mut a = app();
+        type_text(&mut a, r#"{"a":[1]}"#);
+        a.update(Message::CustomIndentChosen);
+        for n in 1..=IndentStyle::MAX_SPACES {
+            a.update(Message::CustomIndentSelected(n));
+            assert_eq!(a.settings.indent, IndentStyle::Spaces(n));
+            assert!(a.custom_indent);
+            assert_eq!(
+                format(&mut a),
+                nested(&" ".repeat(usize::from(n))),
+                "{n} spaces"
+            );
+        }
+        a.update(Message::IndentSelected(IndentStyle::Tab));
+        assert!(!a.custom_indent);
+        assert_eq!(format(&mut a), nested("\t"));
+    }
+
+    #[test]
+    fn widths_outside_the_core_range_are_ignored() {
+        let mut a = app();
+        a.update(Message::CustomIndentChosen);
+        a.update(Message::CustomIndentSelected(5));
+        for n in [0, 17, 255] {
+            a.update(Message::CustomIndentSelected(n));
+            assert_eq!(a.settings.indent, IndentStyle::Spaces(5), "{n}");
+        }
+    }
+
+    #[test]
+    fn custom_keeps_the_current_width_and_a_preset_leaves_custom() {
+        let mut a = app();
+        a.update(Message::IndentSelected(IndentStyle::Spaces(8)));
+        a.update(Message::CustomIndentChosen);
+        assert_eq!(a.settings.indent, IndentStyle::Spaces(8));
+        assert!(a.custom_indent);
+        // Tab is not a number of spaces; Custom starts from 2.
+        a.update(Message::IndentSelected(IndentStyle::Tab));
+        a.update(Message::CustomIndentChosen);
+        assert_eq!(a.settings.indent, IndentStyle::Spaces(2));
+        a.update(Message::IndentSelected(IndentStyle::Spaces(4)));
+        assert!(!a.custom_indent);
+        assert_eq!(a.settings.indent, IndentStyle::Spaces(4));
+    }
+
+    #[test]
+    fn custom_width_reaches_conversion_generation_query_and_patch() {
+        let mut a = app();
+        a.update(Message::CustomIndentChosen);
+        a.update(Message::CustomIndentSelected(3));
+        type_text(&mut a, r#"{"a":[1]}"#);
+        let (_, _, settings, _) =
+            expect_process(a.update(Message::ConvertTo(OutputFormat::JsonSchema)));
+        assert_eq!(settings.indent, IndentStyle::Spaces(3));
+        a.update(Message::Cancel);
+        a.update(Message::QueryChanged("$.a".into()));
+        match a.update(Message::RunQuery) {
+            Effect::Query { options, .. } => assert_eq!(options.indent, IndentStyle::Spaces(3)),
+            other => panic!("expected Query, got {other:?}"),
+        }
+        a.update(Message::Cancel);
+        a.update(Message::CompareClipboardRequested);
+        let e = a.update(Message::CompareClipboard(Some(r#"{"a":[2]}"#.into())));
+        run_compare(&mut a, e);
+        a.update(Message::DiffViewSelected(DiffView::Patch));
+        let l = a.ctx.parse(r#"{"a":[1]}"#).unwrap();
+        let r = a.ctx.parse(r#"{"a":[2]}"#).unwrap();
+        let expected = a.ctx.compare(
+            &l,
+            &r,
+            &DiffOptions {
+                format: DiffFormat::JsonPatch,
+                indent: IndentStyle::Spaces(3),
+            },
+        );
+        assert_eq!(a.output.as_ref().unwrap().full.as_str(), expected.text);
+    }
+
+    #[test]
+    fn custom_indentation_works_inside_the_settings_dialog() {
+        let mut a = app();
+        a.update(Message::ShowDialog(ShellDialog::Settings));
+        a.update(Message::CustomIndentChosen);
+        a.update(Message::CustomIndentSelected(6));
+        assert_eq!(a.settings.indent, IndentStyle::Spaces(6));
+        assert!(a.shell.dialog.is_some());
+    }
+}
+
+// --- output highlighting follows the produced format (v0.3.0) -------------------
+
+mod highlighting {
+    use super::*;
+    use crate::tools::ToolId;
+
+    #[test]
+    fn a_conversion_keeps_its_format_when_the_target_changes_while_it_runs() {
+        let mut a = app();
+        type_text(&mut a, r#"{"a":1}"#);
+        let effect = a.update(Message::ConvertTo(OutputFormat::Xml));
+        // The user picks another converter before the XML conversion finishes.
+        a.update(Message::SelectTool(ToolId::ToYaml));
+        assert_eq!(a.settings.target, OutputFormat::Yaml);
+        complete(&mut a, effect);
+        let out = a.output.as_ref().unwrap();
+        assert!(out.full.starts_with("<?xml"));
+        assert_eq!(
+            (out.label.as_str(), out.extension, out.language),
+            ("XML", "xml", Language::Xml)
+        );
+    }
+
+    #[test]
+    fn previous_operation_output_keeps_its_highlighting() {
+        let mut a = app();
+        type_text(&mut a, r#"{"a":1}"#);
+        let effect = a.update(Message::ConvertTo(OutputFormat::TypeScript));
+        complete(&mut a, effect);
+        for tool in [
+            ToolId::ToXml,
+            ToolId::Formatter,
+            ToolId::Diff,
+            ToolId::ToCsv,
+        ] {
+            a.update(Message::SelectTool(tool));
+            assert_eq!(a.output.as_ref().unwrap().language, Language::TypeScript);
+        }
+    }
+
+    #[test]
+    fn every_target_is_highlighted_as_what_it_produces() {
+        for (format, language) in [
+            (OutputFormat::Xml, Language::Xml),
+            (OutputFormat::Csv, Language::Plain),
+            (OutputFormat::Yaml, Language::Yaml),
+            (OutputFormat::TypeScript, Language::TypeScript),
+            (OutputFormat::JsonSchema, Language::Json),
+        ] {
+            assert_eq!(Language::of(format), language, "{format}");
+        }
+    }
+}
+
+// --- remembered preferences (ADR 0016) -------------------------------------------
+
+mod persistence {
+    use super::*;
+    use crate::preferences::{self, Preferences};
+    use crate::tools::ToolId;
+    use iced::Size;
+    use std::time::Duration;
+
+    /// An app that remembers its preferences in `dir`.
+    fn remembering(dir: &std::path::Path) -> App {
+        let mut a = app();
+        a.restore_preferences(
+            Some(dir.join("settings.toml")),
+            preferences::Loaded::default(),
+        );
+        a
+    }
+
+    /// Pretends the debounce delay has passed since the last change.
+    fn quiet(a: &mut App) {
+        a.prefs.last_change = Some(Instant::now() - PREFERENCES_DEBOUNCE);
+    }
+
+    fn expect_write(effect: Effect) -> PreferenceWrite {
+        match effect {
+            Effect::SavePreferences(w) => w,
+            other => panic!("expected SavePreferences, got {other:?}"),
+        }
+    }
+
+    /// Runs a write the way `effects.rs` does and reports the result.
+    fn save(a: &mut App, w: &PreferenceWrite) {
+        let result = w
+            .gate
+            .save(&w.path, w.generation, &w.contents)
+            .map_err(TaskError::from);
+        a.update(Message::PreferencesSaved {
+            generation: w.generation,
+            result,
+        });
+    }
+
+    #[test]
+    fn without_a_settings_folder_nothing_is_saved() {
+        let mut a = app();
+        assert_eq!(a.update(Message::SortKeysToggled(true)), Effect::None);
+        let id = window::Id::unique();
+        assert_eq!(
+            a.update(Message::CloseRequested(id)),
+            Effect::CloseWindow(id)
+        );
+    }
+
+    #[test]
+    fn a_burst_of_changes_starts_one_timer_and_ends_in_one_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = remembering(dir.path());
+        assert_eq!(
+            a.update(Message::IndentSelected(IndentStyle::Spaces(4))),
+            Effect::PreferencesTimer(PREFERENCES_DEBOUNCE)
+        );
+        // Dragging the divider sends many messages: no further timers.
+        let split = split_of(&a.shell.panes_side_by_side);
+        for r in [0.4, 0.42, 0.45, 0.6] {
+            assert_eq!(a.update(Message::PaneResized(split, r)), Effect::None);
+        }
+        // The timer fires while changes are recent: it waits for the rest of the delay.
+        match a.update(Message::PreferencesDue) {
+            Effect::PreferencesTimer(d) => assert!(d <= PREFERENCES_DEBOUNCE),
+            other => panic!("expected a new timer, got {other:?}"),
+        }
+        quiet(&mut a);
+        let w = expect_write(a.update(Message::PreferencesDue));
+        assert_eq!(w.generation, 5);
+        assert_eq!(preferences::parse(&w.contents).0, a.preferences());
+        save(&mut a, &w);
+        assert_eq!(a.prefs.saved, 5);
+        let on_disk = preferences::load(&w.path).prefs;
+        assert_eq!(
+            (on_disk.indent, on_disk.split),
+            (IndentStyle::Spaces(4), 0.6)
+        );
+        // Nothing left to save.
+        quiet(&mut a);
+        assert_eq!(a.update(Message::PreferencesDue), Effect::None);
+    }
+
+    #[test]
+    fn rapid_changes_never_leave_an_older_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = remembering(dir.path());
+        a.update(Message::ThemeSelected(ThemeChoice::Dark));
+        quiet(&mut a);
+        let first = expect_write(a.update(Message::PreferencesDue));
+        a.update(Message::ThemeSelected(ThemeChoice::Light));
+        quiet(&mut a);
+        let second = expect_write(a.update(Message::PreferencesDue));
+        // The newer save finishes first; the older one arrives late and is skipped.
+        save(&mut a, &second);
+        save(&mut a, &first);
+        assert_eq!(a.prefs.saved, second.generation);
+        assert_eq!(
+            preferences::load(&second.path).prefs.theme,
+            ThemeChoice::Light
+        );
+    }
+
+    #[test]
+    fn a_failed_save_is_reported_and_keeps_the_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = remembering(dir.path());
+        a.update(Message::SortKeysToggled(true));
+        quiet(&mut a);
+        let good = expect_write(a.update(Message::PreferencesDue));
+        save(&mut a, &good);
+        a.update(Message::SortKeysToggled(false));
+        quiet(&mut a);
+        let mut bad = expect_write(a.update(Message::PreferencesDue));
+        bad.path = good.path.join("not-a-folder").join("settings.toml");
+        save(&mut a, &bad);
+        let (level, text) = status(&a);
+        assert_eq!(level, StatusLevel::Warning);
+        assert!(
+            text.contains("previous settings file is unchanged"),
+            "{text}"
+        );
+        assert!(preferences::load(&good.path).prefs.sort_keys);
+        // Still unsaved: closing saves it.
+        let id = window::Id::unique();
+        assert!(matches!(
+            a.update(Message::CloseRequested(id)),
+            Effect::SaveThenClose(_, _)
+        ));
+    }
+
+    #[test]
+    fn closing_saves_an_unsaved_change_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = remembering(dir.path());
+        let id = window::Id::unique();
+        assert_eq!(
+            a.update(Message::CloseRequested(id)),
+            Effect::CloseWindow(id)
+        );
+        a.update(Message::CsvFormulaSelected(CsvFormulaPolicy::Reject));
+        match a.update(Message::CloseRequested(id)) {
+            Effect::SaveThenClose(w, closing) => {
+                assert_eq!(closing, id);
+                assert_eq!(
+                    preferences::parse(&w.contents).0.csv_formula,
+                    CsvFormulaPolicy::Reject
+                );
+            }
+            other => panic!("expected SaveThenClose, got {other:?}"),
+        }
+        // Through the unsaved-input confirmation as well.
+        type_text(&mut a, "x");
+        a.update(Message::CloseRequested(id));
+        assert!(matches!(
+            a.update(Message::ConfirmAccepted),
+            Effect::SaveThenClose(_, _)
+        ));
+    }
+
+    #[test]
+    fn saves_continue_while_a_dialog_or_confirmation_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = remembering(dir.path());
+        a.update(Message::ShowDialog(ShellDialog::Settings));
+        a.update(Message::SortKeysToggled(true));
+        type_text(&mut a, "x");
+        a.confirm = Some(Confirm::DiscardForNew);
+        quiet(&mut a);
+        let w = expect_write(a.update(Message::PreferencesDue));
+        save(&mut a, &w);
+        assert_eq!(a.prefs.saved, w.generation);
+    }
+
+    #[test]
+    fn restoring_applies_every_preference_without_saving() {
+        let mut a = app();
+        let prefs = Preferences {
+            theme: ThemeChoice::Light,
+            indent: IndentStyle::Spaces(5),
+            sort_keys: true,
+            csv_formula: CsvFormulaPolicy::Off,
+            sidebar_expanded: false,
+            split: 0.3,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        a.restore_preferences(
+            Some(dir.path().join("settings.toml")),
+            preferences::Loaded {
+                prefs,
+                notice: Some("Some settings were invalid and use their defaults: split.".into()),
+            },
+        );
+        assert_eq!(a.preferences(), prefs);
+        assert!(
+            a.custom_indent,
+            "a non-preset width shows the custom picker"
+        );
+        assert!(!a.shell.sidebar_open());
+        assert_eq!(a.shell.split, 0.3);
+        assert_eq!(status(&a).0, StatusLevel::Warning);
+        assert_eq!(a.prefs.generation, 0, "restoring is not a change");
+        let id = window::Id::unique();
+        assert_eq!(
+            a.update(Message::CloseRequested(id)),
+            Effect::CloseWindow(id)
+        );
+    }
+
+    #[test]
+    fn reset_to_defaults_restores_and_saves_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = remembering(dir.path());
+        a.update(Message::ThemeSelected(ThemeChoice::Light));
+        a.update(Message::CustomIndentChosen);
+        a.update(Message::CustomIndentSelected(11));
+        a.update(Message::SortKeysToggled(true));
+        a.update(Message::CsvFormulaSelected(CsvFormulaPolicy::Off));
+        a.update(Message::ToggleSidebar);
+        a.update(Message::ShowDialog(ShellDialog::Settings));
+        a.update(Message::ResetPreferences);
+        assert_eq!(a.preferences(), Preferences::default());
+        assert!(!a.custom_indent);
+        assert!(a.shell.dialog.is_some(), "the dialog stays open");
+        quiet(&mut a);
+        let w = expect_write(a.update(Message::PreferencesDue));
+        assert_eq!(w.contents, Preferences::default().to_toml());
+    }
+
+    #[test]
+    fn narrow_windows_never_change_the_remembered_sidebar() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = remembering(dir.path());
+        assert!(a.shell.sidebar_expanded);
+        // The window gets narrow: the sidebar collapses on its own, and the user opens and
+        // closes it there. None of that is the wide-window preference.
+        for m in [
+            Message::WindowResized(Size::new(700.0, 500.0)),
+            Message::ToggleSidebar,
+            Message::ToggleSidebar,
+            Message::WindowResized(MIN_WINDOW),
+            Message::WindowResized(Size::new(1440.0, 900.0)),
+        ] {
+            assert_eq!(a.update(m), Effect::None);
+        }
+        assert!(a.shell.sidebar_open());
+        assert_eq!(a.prefs.generation, 0);
+        // Collapsing it in a wide window is the preference.
+        assert_eq!(
+            a.update(Message::ToggleSidebar),
+            Effect::PreferencesTimer(PREFERENCES_DEBOUNCE)
+        );
+        assert!(!a.preferences().sidebar_expanded);
+    }
+
+    #[test]
+    fn documents_queries_and_tools_are_never_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = remembering(dir.path());
+        type_text(&mut a, r#"{"secret":"value"}"#);
+        let e = a.update(Message::Run(Operation::Format));
+        complete(&mut a, e);
+        a.update(Message::QueryChanged("$.secret".into()));
+        a.update(Message::SelectTool(ToolId::ToYaml));
+        a.update(Message::QueryPathsToggled(true));
+        assert_eq!(a.prefs.generation, 0, "none of these is a preference");
+        a.update(Message::SortKeysToggled(true));
+        quiet(&mut a);
+        let w = expect_write(a.update(Message::PreferencesDue));
+        assert!(!w.contents.contains("secret"));
+        assert!(!w.contents.contains("yaml"));
+        assert_eq!(w.contents.lines().count(), 8);
+    }
+
+    #[test]
+    fn the_debounce_is_short_enough_to_feel_immediate() {
+        assert!(PREFERENCES_DEBOUNCE <= Duration::from_millis(500));
     }
 }

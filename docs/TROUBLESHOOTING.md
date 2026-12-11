@@ -105,15 +105,15 @@ whole (for example with `spctl --master-disable`).
   programs from a downloaded `.zip`. Click *More info → Run anyway* only if the checksum
   matched. Browsers may also say the file "isn't commonly downloaded"; choose *Keep* only after
   the same check.
-- **macOS blocks the desktop app** (a message such as "Apple could not verify "JSON Formatter"
+- **macOS blocks the desktop app** (a message such as "Apple could not verify "SyntaxDesk"
   is free of malware", or "cannot be opened because the developer cannot be verified" on older
   versions): since macOS 15, Control-click → *Open* no longer bypasses this check. These steps
   work on every supported version (macOS 11 and later). After verifying the checksum:
-  1. Copy *JSON Formatter* from the disk image to *Applications* and open it once; close the
+  1. Copy *SyntaxDesk* (v0.2.x: *JSON Formatter*) from the disk image to *Applications* and open it once; close the
      message when macOS blocks it (do not choose *Move to Trash*).
   2. Open *System Settings → Privacy & Security* (macOS 12 and earlier: *System Preferences →
      Security & Privacy → General*), scroll to *Security*, and click *Open Anyway* next to the
-     message about *JSON Formatter* (the button appears for about an hour after the blocked
+     message about *SyntaxDesk* (the button appears for about an hour after the blocked
      attempt).
   3. Confirm with your login password, then click *Open*. macOS remembers this exception.
 - **macOS: the CLI from the `.tar.gz` archive is blocked:** a browser marks the downloaded
@@ -136,7 +136,16 @@ whole (for example with `spctl --master-disable`).
   lists any that are missing before it installs. The `jsonfmt` CLI does not need them.
 - **`jsonfmt` not found after installing on Windows:** open a *new* terminal; already-open
   terminals keep their old PATH. Check with `Get-Command jsonfmt`. The entry is
-  `%LOCALAPPDATA%\JSON Formatter` in your *user* PATH.
+  `%LOCALAPPDATA%\SyntaxDesk` (v0.2.x: `%LOCALAPPDATA%\JSON Formatter`) in your *user* PATH.
+- **After upgrading from JSON Formatter, `jsonfmt --version` still shows 0.2.x** (Windows): the
+  installer could not remove the old installation and said so. Close JSON Formatter, uninstall
+  it in *Settings → Apps*, or delete `%LOCALAPPDATA%\JSON Formatter` and its PATH entry if it is
+  no longer listed ([packaging/nsis/README.md](../packaging/nsis/README.md#downgrade-and-recovery)).
+- **Two "JSON Formatter"/"SyntaxDesk" entries in Installed apps:** an installation in a
+  folder other than `%LOCALAPPDATA%\JSON Formatter` is not removed automatically, and installing
+  v0.2.x after SyntaxDesk installs it side by side. Uninstall the one you do not need.
+- **Taskbar pin does not start the app after the upgrade:** the pin pointed to the removed
+  JSON Formatter folder. Unpin it and pin SyntaxDesk from the Start menu.
 - **`jsonfmt` not found after the macOS `.dmg`:** the dmg does not touch PATH. Use the
   installation script (links it into `~/.local/bin`), the Homebrew formula, or link it as
   described in [CLI.md §5](CLI.md#5-install-locations-and-path).
@@ -145,8 +154,9 @@ whole (for example with `spctl --master-disable`).
   example `export PATH="$HOME/.local/bin:$PATH"` in `~/.zshrc` or `~/.bashrc`; open a new
   terminal afterwards.
 - **Uninstall:** installed with a script: `sh install.sh --uninstall` or
-  `.\install.ps1 -Uninstall` ([INSTALL.md](INSTALL.md#uninstall)). Windows: *Settings → Apps → JSON Formatter → Uninstall* (also removes the PATH
-  entry). Debian/Ubuntu: `sudo apt remove jsonfmt-gui`. macOS: delete the app (and the symlink,
+  `.\install.ps1 -Uninstall` ([INSTALL.md](INSTALL.md#uninstall)). Windows: *Settings → Apps → SyntaxDesk → Uninstall* (v0.2.x: *JSON Formatter*; also
+  removes the PATH entry). Debian/Ubuntu: `sudo apt remove json-formatter` (the package name
+  of every release, also for SyntaxDesk). macOS: delete the app (and the symlink,
   if you made one).
 
 ## Update checks

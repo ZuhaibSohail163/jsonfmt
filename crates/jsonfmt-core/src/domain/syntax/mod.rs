@@ -1,4 +1,8 @@
-//! JSON token classification for syntax highlighting (Task 1062).
+//! Token classification for syntax highlighting (Task 1062; XML, YAML and TypeScript in
+//! v0.3.0). Presentation only: nothing here parses, validates or converts, and every
+//! tokenizer accepts any text, including truncated or malformed output, without failing.
+//!
+//! The JSON tokenizer:
 //!
 //! [`tokenize_line`] classifies one line at a time. JSON strings cannot
 //! contain raw line breaks, so lines are independent: an editor can
@@ -9,6 +13,14 @@
 //! Classification is lexical only; it does not validate structure.
 
 use std::ops::Range;
+
+mod typescript;
+mod xml;
+mod yaml;
+
+pub use typescript::tokenize_typescript_line;
+pub use xml::tokenize_xml_line;
+pub use yaml::tokenize_yaml_line;
 
 /// The class of a token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -25,6 +37,15 @@ pub enum TokenKind {
     Null,
     /// `{ } [ ] , :`
     Punctuation,
+    /// A comment (YAML `#`, TypeScript `//` and `/* */`, XML `<!-- -->`); never in JSON.
+    Comment,
+    /// A reserved word (TypeScript `export`, `interface`, …), a YAML anchor, alias or tag, or
+    /// an XML entity reference; never in JSON.
+    Keyword,
+    /// An XML element or processing-instruction name; never in JSON.
+    Tag,
+    /// A TypeScript type name or built-in type; never in JSON.
+    Type,
     /// Text that cannot be JSON here (bad literal, stray character,
     /// unterminated string).
     Invalid,
@@ -116,11 +137,40 @@ pub fn tokenize_line(line: &str) -> Vec<Token> {
     tokens
 }
 
-fn next_non_blank(bytes: &[u8], from: usize) -> Option<u8> {
+pub(super) fn next_non_blank(bytes: &[u8], from: usize) -> Option<u8> {
     bytes[from.min(bytes.len())..]
         .iter()
         .copied()
         .find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+}
+
+/// Scans a string that opens with `quote` at `start`. `backslash`: `\` escapes the next byte
+/// (JSON, YAML double quotes, TypeScript); `doubled`: a doubled quote is a literal quote (YAML
+/// single quotes). Returns the end (after the closing quote, or the line end) and whether the
+/// string was closed. The end is always a char boundary: it follows an ASCII quote or is the
+/// line end.
+pub(super) fn quoted(
+    bytes: &[u8],
+    start: usize,
+    quote: u8,
+    backslash: bool,
+    doubled: bool,
+) -> (usize, bool) {
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if backslash => i += 2,
+            b if b == quote => {
+                if doubled && bytes.get(i + 1) == Some(&quote) {
+                    i += 2;
+                } else {
+                    return (i + 1, true);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    (bytes.len(), false)
 }
 
 #[cfg(test)]

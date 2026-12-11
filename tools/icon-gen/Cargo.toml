@@ -1,0 +1,19 @@
+# Development-only icon generator (ADR 0015, assets/brand/README.md). It is deliberately NOT a
+# member of the main workspace: its dependencies never reach the distributed application,
+# cargo-deny, or the release build. Run it with
+#   cargo run --release --locked --manifest-path tools/icon-gen/Cargo.toml -- --out <dir>
+[package]
+name = "icon-gen"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+publish = false
+
+# An empty workspace table makes this package its own workspace root.
+[workspace]
+
+[dependencies]
+# SVG rasterizer. `text` + `system-fonts` only for the labels of the preview sheet; no raster
+# image decoders are needed.
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts"] }

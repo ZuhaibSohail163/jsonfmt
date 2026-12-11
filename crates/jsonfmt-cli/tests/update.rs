@@ -149,7 +149,7 @@ fn up_to_date_drafts_and_prereleases() {
     let out = run(&["update", "--check"], &url, None);
     assert_eq!(out.status.code(), Some(0));
     assert!(
-        text(&out.stdout).contains(&format!("JSON Formatter {CURRENT} is up to date.")),
+        text(&out.stdout).contains(&format!("SyntaxDesk {CURRENT} is up to date.")),
         "drafts and pre-releases are not stable updates: {}",
         text(&out.stdout)
     );

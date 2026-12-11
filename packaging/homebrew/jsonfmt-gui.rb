@@ -11,16 +11,18 @@ cask "jsonfmt-gui" do
          intel: "@SHA_GUI_X86_64_APPLE_DARWIN@"
 
   url "https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v#{version}/jsonfmt-#{version}-osx-#{arch}.dmg"
-  name "JSON Formatter"
+  name "SyntaxDesk"
+  name "JSON Formatter" # the name of releases up to v0.2.x
   desc "Format, minify, validate and convert JSON (desktop app + CLI)"
   homepage "https://github.com/ZuhaibSohail163/jsonfmt"
 
   depends_on macos: ">= :big_sur"
   conflicts_with formula: "jsonfmt"
 
-  app "JSON Formatter.app"
-  binary "#{appdir}/JSON Formatter.app/Contents/MacOS/jsonfmt"
-  binary "#{appdir}/JSON Formatter.app/Contents/MacOS/jsonfmt-gui"
+  app "SyntaxDesk.app"
+  binary "#{appdir}/SyntaxDesk.app/Contents/MacOS/jsonfmt"
+  binary "#{appdir}/SyntaxDesk.app/Contents/MacOS/jsonfmt-gui"
 
-  zap trash: []
+  # Only `brew uninstall --zap` removes the preferences (docs/PRIVACY.md); a normal uninstall keeps them.
+  zap trash: "~/Library/Application Support/SyntaxDesk"
 end

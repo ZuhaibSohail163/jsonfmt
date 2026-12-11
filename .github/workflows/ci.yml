@@ -87,6 +87,169 @@ jobs:
         if: runner.os == 'macOS'
         run: bash scripts/test-install.sh
 
+  installer-windows:
+    # The Windows installer on a disposable runner (packaging/nsis/README.md, ADR 0016): a fresh
+    # install, and the upgrade from the published JSON Formatter v0.2.1 (old app removed, one
+    # PATH entry, shortcuts, preferences kept, failure cases). Builds a test installer only;
+    # nothing is published: the only upload is a review artifact with screenshots and extracted
+    # icons. Read-only token (workflow `permissions`), no secrets, no signing key.
+    name: installer (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the test installer
+        shell: bash
+        run: |
+          cargo build --workspace --release --locked
+          cargo install cargo-packager --locked --version "=0.11.8"
+          # The release generates the real notices with cargo-about; a test installer needs the file only.
+          echo '<p>Test build; see the release for third-party notices.</p>' > THIRD-PARTY-NOTICES.html
+          out="$(pwd)/target/packager-ci"
+          cargo packager --release -p jsonfmt-gui --formats nsis --out-dir "$out"
+          m=("$out"/*-setup.exe); [[ ${#m[@]} -eq 1 ]] || { echo "::error::expected one setup.exe: ${m[*]}"; exit 1; }
+          cp "${m[0]}" target/syntaxdesk-setup.exe
+      - name: Download and verify the published v0.2.1 setup
+        # The baseline is the latest published release (v0.2.1). It is checked like install.sh
+        # checks a download: SHA256SUMS must carry a valid signature by the committed release key,
+        # and the setup must match its line there. The test script also pins its SHA-256.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p target/baseline
+          gh release download v0.2.1 --repo "$GITHUB_REPOSITORY" --dir target/baseline \
+            --pattern jsonfmt-0.2.1-win-x64-setup.exe --pattern SHA256SUMS --pattern SHA256SUMS.sig
+          openssl dgst -sha256 -verify packaging/release-signing/jsonfmt-release-signing.pub.pem \
+            -signature target/baseline/SHA256SUMS.sig target/baseline/SHA256SUMS
+          (cd target/baseline && grep -E '[ *]jsonfmt-0\.2\.1-win-x64-setup\.exe$' SHA256SUMS | sha256sum -c -)
+      - name: Fresh install, reinstall, uninstall
+        shell: pwsh
+        run: scripts/smoke-installer-windows.ps1 -Installer target/syntaxdesk-setup.exe
+      - name: Upgrade from JSON Formatter v0.2.1
+        shell: pwsh
+        run: scripts/test-installer-migration-windows.ps1 -Installer target/syntaxdesk-setup.exe -Legacy target/baseline/jsonfmt-0.2.1-win-x64-setup.exe
+      - name: Branding evidence (screenshots and extracted icons, for review)
+        # The images are evidence for a person to review. The step fails only when essential
+        # evidence is missing (installer, desktop shortcut, running app, Explorer; the Start menu
+        # where the runner has one); features this Windows Server runner lacks, such as the
+        # Settings app, are reported as unsupported in README.txt and the job summary.
+        # The artifact below is uploaded either way.
+        shell: powershell
+        run: scripts/capture-installed-branding-windows.ps1 -Installer target/syntaxdesk-setup.exe -OutDir target/branding-evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: installer-windows-branding-evidence
+          path: target/branding-evidence
+          retention-days: 14
+          if-no-files-found: warn
+
+  packages:
+    # The macOS and Linux desktop packages built exactly as release.yml builds them, checked
+    # with the release verifier, then inspected for the identifiers and icons that must not
+    # change (ADR 0016): bundle id and .icns on macOS; Debian package name, desktop-file id and
+    # icons on Linux. Test builds only: nothing is signed, uploaded or published, and the
+    # release workflows are not involved. Placeholder third-party notices.
+    name: packages (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, formats: deb }
+          - { os: macos-15, target: aarch64-apple-darwin, formats: app }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, formats: app }
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev xvfb libxkbcommon-x11-0 libx11-xcb1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build and package (release.yml steps, unsigned)
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 --locked | sed -n 's/.*"name":"jsonfmt-gui","version":"\([^"]*\)".*/\1/p')"
+          [[ -n "$version" ]] || { echo "::error::no version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo '<p>Test build; see the release for third-party notices.</p>' > THIRD-PARTY-NOTICES.html
+          cargo build --workspace --release --locked --target "$TARGET"
+          bash scripts/package-cli.sh "$TARGET" "target/$TARGET/release/jsonfmt" dist
+          if [[ "$TARGET" == *linux* ]]; then bash scripts/package-portable.sh "$TARGET" "target/$TARGET/release" dist; fi
+          cargo install cargo-packager --locked --version "=0.11.8"
+          out="$(pwd)/target/packager/$TARGET"
+          cargo packager --release -p jsonfmt-gui --target "$TARGET" --formats "${{ matrix.formats }}" --out-dir "$out"
+          case "$TARGET" in
+            *linux*) m=("$out"/*.deb); [[ ${#m[@]} -eq 1 ]] || exit 1; cp "${m[0]}" "dist/jsonfmt-$version-linux-x64.deb" ;;
+            *darwin*) m=("$out"/*.app); [[ ${#m[@]} -eq 1 && -d "${m[0]}" ]] || { echo "::error::expected one .app: ${m[*]}"; exit 1; }
+                      bash scripts/package-dmg.sh "$TARGET" "${m[0]}" dist ;;
+          esac
+          ls -la dist
+      - name: Release verifier (contents, permissions, version, CLI smoke, GUI launch)
+        env:
+          GUI_LAUNCH_WRAPPER: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
+        run: bash scripts/verify-release-assets.sh dist "$VERSION" --target "$TARGET" --run --gui
+      - name: Identifiers and icons (Linux .deb)
+        if: runner.os == 'Linux'
+        run: |
+          deb="dist/jsonfmt-$VERSION-linux-x64.deb"
+          test "$(dpkg-deb -f "$deb" Package)" = json-formatter
+          dpkg-deb -c "$deb" | awk '{print $NF}' | sed 's|^\./||' | tee /tmp/deb-files
+          grep -qx 'usr/share/applications/jsonfmt-gui.desktop' /tmp/deb-files
+          grep -q '^usr/share/icons/hicolor/.*/apps/jsonfmt-gui.png$' /tmp/deb-files
+          mkdir -p /tmp/deb && dpkg-deb -x "$deb" /tmp/deb
+          cat /tmp/deb/usr/share/applications/jsonfmt-gui.desktop
+          grep -qx 'Name=SyntaxDesk' /tmp/deb/usr/share/applications/jsonfmt-gui.desktop
+          grep -qx 'Icon=jsonfmt-gui' /tmp/deb/usr/share/applications/jsonfmt-gui.desktop
+          # Evidence that the packaged icons are the generated SyntaxDesk icons (cargo-packager
+          # may re-encode them, so a differing hash is reported, not failed).
+          for f in /tmp/deb/usr/share/icons/hicolor/*/apps/jsonfmt-gui.png; do
+            h="$(sha256sum "$f" | cut -d' ' -f1)"
+            if sha256sum assets/icons/*.png | grep -q "^$h "; then echo "$f = $(sha256sum assets/icons/*.png | grep "^$h " | cut -d' ' -f2-)"
+            else echo "::warning::$f differs from every assets/icons PNG ($(file -b "$f"))"; fi
+          done
+          # The whole listing goes to a file first: under pipefail, `tar | grep -q` fails when grep
+          # stops at the first match and tar then writes to the closed pipe ("stdout: write error").
+          tar -tzf "dist/jsonfmt-$VERSION-linux-x64-portable.tar.gz" > /tmp/portable-files
+          grep -q '/jsonfmt-gui.png$' /tmp/portable-files
+          sudo apt-get install -y "./$deb"
+          test -x /usr/bin/jsonfmt && test -x /usr/bin/jsonfmt-gui
+          (xvfb-run -a jsonfmt-gui & pid=$!; sleep 8; kill -0 $pid && kill $pid)
+          sudo apt-get remove -y json-formatter
+          if command -v jsonfmt-gui; then echo "::error::jsonfmt-gui still installed"; exit 1; fi
+      - name: Identifiers and icons (macOS .app and .dmg)
+        if: runner.os == 'macOS'
+        run: |
+          dmg="$(ls dist/*.dmg)"
+          mnt="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
+          trap 'hdiutil detach "$mnt" >/dev/null || true' EXIT
+          app="$mnt/SyntaxDesk.app"
+          test -d "$app"
+          plist="$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c Print "$plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = io.github.zuhaibsohail163.jsonfmt
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$plist")" = SyntaxDesk
+          icon="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$plist")"
+          icns="$app/Contents/Resources/${icon%.icns}.icns"
+          ls -la "$icns"
+          if cmp -s "$icns" assets/icons/icon.icns; then echo "the bundle icon is assets/icons/icon.icns"; else echo "::warning::the bundle icon differs from assets/icons/icon.icns"; fi
+          diskutil info "$mnt" | grep -i 'Volume Name'
+          diskutil info "$mnt" | grep -qi 'Volume Name: *SyntaxDesk'
+          test -x "$app/Contents/MacOS/jsonfmt" && "$app/Contents/MacOS/jsonfmt" --version
+
   headless:
     # The CLI must work with no display server and without the iced runtime (Task 1091).
     name: headless CLI smoke (Linux)

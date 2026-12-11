@@ -9,6 +9,8 @@
       <sourceFolder url="file://$MODULE_DIR$/crates/jsonfmt-cli/tests" isTestSource="true" />
       <sourceFolder url="file://$MODULE_DIR$/crates/jsonfmt-core/examples" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/jsonfmt-core/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/jsonfmt-gui/examples" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/jsonfmt-gui/tests" isTestSource="true" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

@@ -81,7 +81,9 @@ Linux CLI binary.
   - `diff.rs`: structural comparison rendered as text or JSON Patch;
   - `number.rs`: exact numeric equality, used by query and diff;
   - `outline`: windowed children and previews for the tree view;
-  - `syntax`: per-line token classes for highlighting;
+  - `syntax/`: per-line token classes for highlighting: JSON (`mod.rs`), XML, YAML and
+    TypeScript output (`xml.rs`, `yaml.rs`, `typescript.rs`); lexical only, never parses,
+    and no I/O;
   - `update`: SemVer, release channels and reading the GitHub releases list.
 
 ### Application services (`application/`)
@@ -154,15 +156,26 @@ sequenceDiagram
 
 | Module | Responsibility |
 |---|---|
-| `main.rs` | iced application builder, subscriptions (keyboard, close requests) |
+| `main.rs` | iced application builder, subscriptions (keyboard, close requests, window resize, OS theme changes) |
 | `launch.rs` | `jsonfmt-gui [FILE]` / `--help` / `--version`; refuses CLI subcommands |
 | `app/mod.rs` | `App` and all transitions (`update` is pure, returns an `Effect`) |
 | `app/state.rs`, `app/message.rs` | state value types and size thresholds; `Message`, `Effect` |
+| `app/shell.rs` | shell presentation state: selected tool, search, collapsed groups, sidebar, open menu, Settings/shortcuts dialog, window size and responsive thresholds (incl. how much of the Formatter toolbar fits, `ToolbarFit`), panel split (clamped 25–75 %) |
+| `tools.rs` | tool registry: the 11 sidebar tools with group, icon, keywords, what each focuses (an operation or a target format) and which options change its result (`Tool::options`); runs nothing itself |
 | `effects.rs` | executes effects: worker threads, rfd dialogs, clipboard, file I/O; `settle` turns worker outcomes into `TaskError` results (ADR 0010) |
-| `worker.rs` | the GUI's only bridge to the core: builds a `Command`, calls `AppContext::dispatch` |
-| `view.rs`, `shortcuts.rs` | widgets only; one keyboard table for all platforms |
+| `worker.rs` | the GUI's only bridge to the core: builds a `Command`, calls `AppContext::dispatch`; a comparison asks the core for both the text report and the JSON Patch of one parse |
+| `view/`, `shortcuts.rs` | widgets only: `chrome.rs` (menu bar, menus, sidebar, rail), `workspace.rs` (header, per-tool toolbar and result panel), `status.rs`, `dialogs.rs`; one keyboard table for all platforms |
 | `tree.rs` | tree-view presentation state: expanded nodes, chunked children, viewport window (reads `domain::outline`; never mutates the document) |
-| `highlight.rs` | iced `Highlighter` over `domain::tokenize_line`; theme-dependent colors with tested WCAG AA contrast |
+| `highlight.rs` | iced `Highlighter` over the core tokenizers, chosen by the output's format (JSON, diff, XML, YAML, TypeScript; CSV plain); theme-dependent colors with tested WCAG AA contrast |
+| `preferences.rs` | the six remembered preferences (ADR 0016): file location per platform, bounded tolerant reader, writer; saving goes through `effects.rs` (debounced, temp file then replace, generation gate against stale writes) |
+| `build.rs` | Windows only: embeds the icon and version information in `jsonfmt-gui.exe` (`embed-resource`, build-time only) |
+| `theme/` | SyntaxDesk design system (ADR 0015): color tokens of Midnight Dark and Cloud Light, metrics, native fonts; `styles.rs` holds every widget style. Presentation only, no state |
+| `ui/` | shared building blocks; `icons.rs`: Lucide icon-font glyphs and `icon_button` (tooltip required); `dropdown.rs`: a controlled drop-down menu widget (the open menu is `App` state; a click outside reports a dismiss message) |
+
+The design system was added in v0.3.0 Phase 1; the SyntaxDesk shell uses it from Phase 2.
+Selecting a tool changes only shell state (and, for converters and generators, the target
+format); it never touches the input, the output or a running job. See
+[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
 
 ```mermaid
 flowchart LR
@@ -209,7 +222,7 @@ by design.
 | a conversion format | `domain/convert/<fmt>.rs`, an adapter in `infrastructure/adapters.rs`, `OutputFormat`, `composition.rs` | [DEVELOPMENT.md §12](DEVELOPMENT.md#12-extending-the-code) |
 | a use case / command | `application/commands.rs`, `use_cases.rs`, `AppContext` | same |
 | a CLI command or flag | `cli/src/args.rs`, `run.rs` | same |
-| a GUI feature | `app/` (message, state, transition, tests), `view.rs`, `effects.rs` if it needs I/O | same |
+| a GUI feature | `app/` (message, state, transition, tests), `view/`, `effects.rs` if it needs I/O; a new tool also gets a `tools.rs` entry | same |
 
 ## 9. Trade-offs
 

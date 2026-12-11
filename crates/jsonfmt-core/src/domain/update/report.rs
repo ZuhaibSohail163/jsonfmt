@@ -2,8 +2,8 @@
 
 use super::install::releases_page;
 use super::{
-    Download, Installation, Platform, Release, ReleaseChannel, UpdateStatus, Version,
-    choose_download, evaluate, instructions, newest,
+    Download, Installation, Platform, Release, ReleaseChannel, TerminalUpdate, UpdateStatus,
+    Version, choose_download, evaluate, instructions, newest, terminal_update,
 };
 use crate::domain::{JsonValue, human_bytes};
 
@@ -86,7 +86,7 @@ impl UpdateReport {
                 r.version, self.current
             ),
             UpdateStatus::UpToDate => {
-                format!("JSON Formatter {} is up to date{channel}.", self.current)
+                format!("SyntaxDesk {} is up to date{channel}.", self.current)
             }
             UpdateStatus::NoReleases => format!(
                 "No release has been published yet{channel}. See {}",
@@ -108,6 +108,16 @@ impl UpdateReport {
             Download::PackageManager { command } => format!("use the package manager: {command}"),
             Download::ReleasePage => "see the release page".to_string(),
         })
+    }
+
+    /// How to update from a terminal; only when an update is available. Not part of
+    /// [`Self::to_json`] (the CLI's output contract is unchanged).
+    pub fn terminal_update(&self) -> Option<TerminalUpdate> {
+        Some(terminal_update(
+            self.available()?,
+            &self.installation,
+            self.download.as_ref()?,
+        ))
     }
 
     /// Machine-readable form for `jsonfmt update --json` (documented in
@@ -231,7 +241,7 @@ mod tests {
             None,
         );
         assert!(!up.update_available() && up.download.is_none() && up.steps.is_empty());
-        assert_eq!(up.headline(), "JSON Formatter 0.3.0 is up to date.");
+        assert_eq!(up.headline(), "SyntaxDesk 0.3.0 is up to date.");
         assert_eq!(up.latest.as_ref().unwrap().version, v("0.3.0"));
         let json: JsonValue = serde_json::from_str(&up.to_json()).unwrap();
         assert_eq!(json["status"], "up-to-date");

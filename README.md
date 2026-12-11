@@ -1,7 +1,8 @@
-# JSON Formatter (`jsonfmt`)
+# SyntaxDesk (`jsonfmt`)
 
 Format, minify, validate and convert JSON with a **desktop app** or a **headless command-line
-tool**. Both are written in Rust and share one engine, so they always give the same results.
+tool**. The desktop app is called **SyntaxDesk** from v0.3.0; releases up to v0.2.x were
+published as *JSON Formatter*. The commands `jsonfmt` and `jsonfmt-gui` keep their names. Both are written in Rust and share one engine, so they always give the same results.
 
 | | Desktop app | Command line |
 |---|---|---|
@@ -125,9 +126,9 @@ by the release workflow, verify its signed build provenance with the
 
 | Platform | Desktop app + CLI | CLI only |
 |---|---|---|
-| Windows | Run `…-win-x64-setup.exe` (v0.2.0: `…-x86_64-pc-windows-msvc-setup.exe`): a per-user install (no administrator rights) to `%LOCALAPPDATA%\JSON Formatter` with a Start-menu entry; it adds `jsonfmt` to your user PATH (open a new terminal). Or extract `…-portable.zip` and run `jsonfmt-gui.exe`; `jsonfmt.exe` is in the same folder. | Extract `jsonfmt-cli-…-win-x64.zip` and put `jsonfmt.exe` on your PATH. |
+| Windows | Run `…-win-x64-setup.exe` (v0.2.0: `…-x86_64-pc-windows-msvc-setup.exe`): a per-user install (no administrator rights) to `%LOCALAPPDATA%\SyntaxDesk` (v0.2.x: `%LOCALAPPDATA%\JSON Formatter`, which the SyntaxDesk installer replaces) with a Start-menu entry; it adds `jsonfmt` to your user PATH (open a new terminal). Or extract `…-portable.zip` and run `jsonfmt-gui.exe`; `jsonfmt.exe` is in the same folder. | Extract `jsonfmt-cli-…-win-x64.zip` and put `jsonfmt.exe` on your PATH. |
 | Linux | `sudo apt install ./jsonfmt-<version>-linux-x64.deb` (v0.2.0: `jsonfmt-gui-0.2.0-x86_64-unknown-linux-gnu.deb`) installs `/usr/bin/jsonfmt-gui` (with a desktop entry) and `/usr/bin/jsonfmt`. Or extract `…-portable.tar.gz` and run `./jsonfmt-gui` (needs an X11 or Wayland desktop). | `tar -xzf jsonfmt-cli-<version>-linux-x64.tar.gz` and copy `jsonfmt` to e.g. `~/.local/bin`. Needs no display or GUI libraries. |
-| macOS | Open `…-osx-arm64.dmg` (Apple Silicon) or `…-osx-x64.dmg` (Intel; v0.2.0: `…-aarch64-apple-darwin.dmg` / `…-x86_64-apple-darwin.dmg`) and drag *JSON Formatter* to *Applications*. The CLI is inside the app; to use it from a terminal: `ln -s "/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt" /usr/local/bin/jsonfmt`. | `tar -xzf jsonfmt-cli-<version>-osx-arm64.tar.gz` (Intel: `osx-x64`) and copy `jsonfmt` to a directory on your PATH. |
+| macOS | Open `…-osx-arm64.dmg` (Apple Silicon) or `…-osx-x64.dmg` (Intel; v0.2.0: `…-aarch64-apple-darwin.dmg` / `…-x86_64-apple-darwin.dmg`) and drag *SyntaxDesk* to *Applications* (v0.2.x: *JSON Formatter*). The CLI is inside the app; to use it from a terminal: `ln -s "/Applications/SyntaxDesk.app/Contents/MacOS/jsonfmt" /usr/local/bin/jsonfmt`. | `tar -xzf jsonfmt-cli-<version>-osx-arm64.tar.gz` (Intel: `osx-x64`) and copy `jsonfmt` to a directory on your PATH. |
 
 **3. First launch.** The packages are not yet code-signed (Windows) or notarized (macOS), so
 Windows SmartScreen and macOS Gatekeeper warn on first launch. On macOS 15 and later,
@@ -137,13 +138,14 @@ these protections off globally. Step-by-step instructions for every platform, in
 [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#installation).
 
 **Uninstall:** installed with a script: `sh install.sh --uninstall` / `.\install.ps1 -Uninstall`
-([docs/INSTALL.md](docs/INSTALL.md#uninstall)). Windows: *Settings → Apps → JSON Formatter*. Linux: `sudo apt remove jsonfmt-gui`.
+([docs/INSTALL.md](docs/INSTALL.md#uninstall)). Windows: *Settings → Apps → SyntaxDesk* (v0.2.x: *JSON Formatter*). Linux: `sudo apt remove json-formatter` (the package name of every release).
 macOS: move the app to the Trash (and delete the symlink, if you made one). Portable and CLI
 archives: delete the extracted files.
 
 **Updates:** run `jsonfmt update --check` or choose *Help → Check for updates…* in the app. It
-asks GitHub for the newest release only when you request it and shows the download that fits
-your installation, its SHA-256 and the steps. Nothing is downloaded or installed automatically;
+asks GitHub for the newest release only when you request it. The CLI shows the download that
+fits your installation, its SHA-256 and the steps; the app shows the installed and latest
+versions, a link to the release page, and the update command or steps for your installation. Nothing is downloaded or installed automatically;
 install the new version the same way as above ([CLI.md](docs/CLI.md),
 [PRIVACY.md](docs/PRIVACY.md)).
 

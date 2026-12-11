@@ -118,7 +118,9 @@ receipt="$state_dir/receipt"
 if [ -z "$app_dir" ]; then
   if [ "$os" = macos ]; then app_dir="$HOME/Applications"; else app_dir="$data_home/jsonfmt"; fi
 fi
-app_name="JSON Formatter.app"
+# The macOS bundle is SyntaxDesk.app from v0.3.0; releases up to v0.2.x shipped
+# "JSON Formatter.app" (chosen from the disk image below).
+app_name="SyntaxDesk.app"
 desktop_file="$data_home/applications/io.github.zuhaibsohail163.jsonfmt.desktop"
 # The installed program files: the .app bundle on macOS, the folder itself on Linux.
 if [ "$os" = macos ]; then program="$app_dir/$app_name"; else program="$app_dir"; fi
@@ -156,9 +158,9 @@ claim_command() { # <path>
 }
 
 # Guards for removal and replacement: only paths that look like this script's own files.
-is_program_dir() { # <dir>: a JSON Formatter app bundle (macOS) or a folder with our marker (Linux)
+is_program_dir() { # <dir>: a SyntaxDesk or JSON Formatter app bundle (macOS) or a folder with our marker (Linux)
   case "$1" in
-    */"JSON Formatter.app") [ -x "$1/Contents/MacOS/jsonfmt-gui" ] ;;
+    */SyntaxDesk.app | */"JSON Formatter.app") [ -x "$1/Contents/MacOS/jsonfmt-gui" ] ;;
     *) [ -f "$1/.jsonfmt-install" ] ;;
   esac
 }
@@ -345,6 +347,9 @@ case "$package" in
     mounted="$work/mnt"; mkdir -p "$mounted"
     hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mounted" "$work/$package" >"$work/attach.log" 2>&1 </dev/null ||
       { mounted=""; cat "$work/attach.log" >&2; fail "could not open $package"; }
+    if [ ! -d "$mounted/$app_name" ] && [ -d "$mounted/JSON Formatter.app" ]; then # a v0.2.x release
+      app_name="JSON Formatter.app"; program="$app_dir/$app_name"
+    fi
     [ -d "$mounted/$app_name" ] || fail "$package does not contain $app_name"
     ditto "$mounted/$app_name" "$stage/$app_name"
     hdiutil detach "$mounted" -quiet 2>/dev/null || hdiutil detach "$mounted" -force -quiet || true
@@ -411,7 +416,7 @@ else
     rm -rf "$program.jsonfmt-old"
     target_bin="$program/Contents/MacOS"
   else
-    echo "JSON Formatter $base installed by install.sh; removed by install.sh --uninstall" >"$new_bin/.jsonfmt-install"
+    echo "SyntaxDesk $base installed by install.sh; removed by install.sh --uninstall" >"$new_bin/.jsonfmt-install"
     replace_dir "$new_bin" "$program"
     target_bin="$program"
   fi
@@ -422,13 +427,18 @@ else
   done
   if [ "$os" = linux ]; then
     mkdir -p "$(dirname "$desktop_file")"
+    # Archives from v0.3.0 on carry the SyntaxDesk icon; older ones fall back to a theme icon.
+    # An absolute path is a valid Icon value (freedesktop Desktop Entry spec) and keeps the
+    # icon inside the program folder, so uninstalling removes it with the program.
+    icon=accessories-text-editor
+    [ -f "$program/jsonfmt-gui.png" ] && icon="$program/jsonfmt-gui.png"
     cat >"$desktop_file" <<EOF
 [Desktop Entry]
 Type=Application
-Name=JSON Formatter
+Name=SyntaxDesk
 Comment=Format, minify, validate and convert JSON
 Exec="$program/jsonfmt-gui" %f
-Icon=accessories-text-editor
+Icon=$icon
 Terminal=false
 Categories=Development;Utility;
 MimeType=application/json;
@@ -438,7 +448,17 @@ EOF
   fi
   installed_files="$program"
 fi
+# Program folders the previous receipt lists (an upgrade from v0.2.x on macOS moves the app
+# from "JSON Formatter.app" to SyntaxDesk.app); the old one is removed once the new one is in.
+previous_dirs="$( [ -f "$receipt" ] && sed -n 's/^dir //p' "$receipt" || true)"
 mv "$new_receipt" "$receipt"
+if [ -n "$previous_dirs" ]; then
+  printf '%s\n' "$previous_dirs" | while IFS= read -r old; do
+    if [ -n "$old" ] && [ "$old" != "$program" ] && [ -d "$old" ] && [ ! -L "$old" ] && is_program_dir "$old"; then
+      rm -rf "$old" && say "Removed the previous copy $old"
+    fi
+  done
+fi
 
 # ---- macOS quarantine: only on the files just installed and verified, only with consent -----
 if [ "$os" = macos ]; then

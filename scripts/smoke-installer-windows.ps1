@@ -11,7 +11,7 @@ param([Parameter(Mandatory = $true)][string]$Installer)
 $ErrorActionPreference = "Continue"
 function Fail($msg) { [Console]::Error.WriteLine("INSTALLER SMOKE FAIL: $msg"); exit 1 }
 
-$installDir = Join-Path $env:LOCALAPPDATA "JSON Formatter"
+$installDir = Join-Path $env:LOCALAPPDATA "SyntaxDesk" # v0.3.0+; JSON Formatter before (packaging/nsis/README.md)
 $scripts = $PSScriptRoot
 . (Join-Path $scripts "installer-smoke-lib.ps1") # Invoke-InNewShell
 

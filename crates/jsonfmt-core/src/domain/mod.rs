@@ -28,7 +28,10 @@ pub use entities::{
 pub use errors::{DomainError, ErrorCategory, IoOperation, human_bytes, safe_snippet};
 pub use limits::Limits;
 pub use query::{JsonPathQuery, QueryOptions, QueryReport};
-pub use syntax::{Token, TokenKind, tokenize_line};
+pub use syntax::{
+    Token, TokenKind, tokenize_line, tokenize_typescript_line, tokenize_xml_line,
+    tokenize_yaml_line,
+};
 
 /// True when `input` contains only the four JSON whitespace characters
 /// (space, tab, LF, CR). Such input is "empty" ([`DomainError::EmptyInput`]);

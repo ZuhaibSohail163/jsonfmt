@@ -81,11 +81,13 @@ src="$tmp/releases"
 stub() { # <path> <output line>
   printf '#!/bin/sh\n[ "$1" = --version ] && echo "%s"\n' "$2" >"$1"; chmod 755 "$1"
 }
-# make_release <version> [options: report=<version the binaries print>, quarantine, only=<target>]
+# make_release <version> [options: report=<version the binaries print>, quarantine, only=<target>,
+#   bundle=<macOS app name; default SyntaxDesk.app, "JSON Formatter.app" for a v0.2.x-style release>,
+#   noicon: a Linux portable archive without jsonfmt-gui.png, like v0.2.x]
 make_release() {
   local v="$1"; shift
-  local report="$v" quarantine=0 only=""
-  for o in "$@"; do case "$o" in report=*) report="${o#report=}" ;; quarantine) quarantine=1 ;; only=*) only="${o#only=}" ;; esac; done
+  local report="$v" quarantine=0 only="" bundle="SyntaxDesk.app" icon=1
+  for o in "$@"; do case "$o" in report=*) report="${o#report=}" ;; quarantine) quarantine=1 ;; noicon) icon=0 ;; only=*) only="${o#only=}" ;; bundle=*) bundle="${o#bundle=}" ;; esac; done
   local d="$src/v$v" b="$tmp/build-$v"; rm -rf "$d" "$b"; mkdir -p "$d" "$b"
   local t
   for t in linux-x64 osx-arm64 osx-x64; do # platform names (BUILD.md "Release assets")
@@ -95,12 +97,13 @@ make_release() {
     if [[ "$t" == linux-* ]]; then
       local p="jsonfmt-$v-$t-portable"; mkdir -p "$b/$p"
       stub "$b/$p/jsonfmt" "jsonfmt $report"; stub "$b/$p/jsonfmt-gui" "jsonfmt-gui $report"
+      [[ $icon -eq 1 ]] && echo "fake icon" >"$b/$p/jsonfmt-gui.png"
       (cd "$b" && tar -czf "$d/$p.tar.gz" "$p")
     else
-      local a="$b/dmg-$t/JSON Formatter.app"; mkdir -p "$a/Contents/MacOS"
+      local a="$b/dmg-$t/$bundle"; mkdir -p "$a/Contents/MacOS"
       stub "$a/Contents/MacOS/jsonfmt" "jsonfmt $report"; stub "$a/Contents/MacOS/jsonfmt-gui" "jsonfmt-gui $report"
       [[ $quarantine -eq 1 ]] && touch "$a/.fake-quarantine"
-      (cd "$b/dmg-$t" && tar -czf "$d/jsonfmt-$v-$t.dmg" "JSON Formatter.app")
+      (cd "$b/dmg-$t" && tar -czf "$d/jsonfmt-$v-$t.dmg" "$bundle")
     fi
   done
   (cd "$d" && sha256 -- * >SHA256SUMS)
@@ -122,7 +125,7 @@ run_install() {
 }
 says() { grep -Fq -- "$1" "$tmp/out"; }
 show_out() { sed 's/^/        | /' "$tmp/out"; }
-nothing_installed() { [[ ! -e "$1/.local/bin/jsonfmt" && ! -L "$1/.local/bin/jsonfmt" && ! -e "$1/.local/state/jsonfmt-install/receipt" && ! -e "$1/.local/share/jsonfmt" && ! -e "$1/Applications/JSON Formatter.app" ]]; }
+nothing_installed() { [[ ! -e "$1/.local/bin/jsonfmt" && ! -L "$1/.local/bin/jsonfmt" && ! -e "$1/.local/state/jsonfmt-install/receipt" && ! -e "$1/.local/share/jsonfmt" && ! -e "$1/Applications/JSON Formatter.app" && ! -e "$1/Applications/SyntaxDesk.app" ]]; }
 runs() { [[ "$("$1" --version 2>/dev/null)" == "$2" ]]; }
 no_leftovers() { ! find "$1" -name '*.jsonfmt-new' -o -name '*.jsonfmt-old' | grep -q .; }
 
@@ -140,6 +143,8 @@ expect "links jsonfmt into ~/.local/bin" test -L "$h/.local/bin/jsonfmt"
 expect "the jsonfmt link runs version 1.0.0" runs "$h/.local/bin/jsonfmt" "jsonfmt 1.0.0"
 expect "links jsonfmt-gui into ~/.local/bin" runs "$h/.local/bin/jsonfmt-gui" "jsonfmt-gui 1.0.0"
 expect "writes a desktop entry" grep -q '^Exec=".*/.local/share/jsonfmt/jsonfmt-gui" %f$' "$h/.local/share/applications/io.github.zuhaibsohail163.jsonfmt.desktop"
+expect "the desktop entry shows the SyntaxDesk icon from the archive" grep -qx "Icon=$h/.local/share/jsonfmt/jsonfmt-gui.png" "$h/.local/share/applications/io.github.zuhaibsohail163.jsonfmt.desktop"
+expect "the icon is installed in the program folder" test -f "$h/.local/share/jsonfmt/jsonfmt-gui.png"
 expect "records what it installed" grep -qx "mode app" "$h/.local/state/jsonfmt-install/receipt"
 expect "marks the program folder as its own" test -f "$h/.local/share/jsonfmt/.jsonfmt-install"
 expect "reports the verified signature" says "Verified: release signature and SHA-256"
@@ -179,6 +184,13 @@ for f in .local/bin/other-tool .local/share/notes.txt .config/jsonfmt/settings D
 done
 run_install "$h" -- --uninstall || no "second uninstall"
 expect "uninstalling again is harmless" says "Nothing to uninstall"
+make_release 1.1.0 only=linux-x64 noicon
+run_install "$h" -- --version 1.1.0 || { no "install a release without an icon"; show_out; }
+expect "an archive without the icon (v0.2.x) falls back to a theme icon" grep -qx "Icon=accessories-text-editor" "$h/.local/share/applications/io.github.zuhaibsohail163.jsonfmt.desktop"
+run_install "$h" -- --version 1.0.1 || { no "upgrade to a release with an icon"; show_out; }
+expect "upgrading to an archive with the icon switches the desktop entry to it" grep -qx "Icon=$h/.local/share/jsonfmt/jsonfmt-gui.png" "$h/.local/share/applications/io.github.zuhaibsohail163.jsonfmt.desktop"
+run_install "$h" -- --uninstall || no "uninstall after icon tests"
+expect "uninstall removes the icon with the program folder" test ! -e "$h/.local/share/jsonfmt/jsonfmt-gui.png"
 
 echo "== Linux: CLI only"
 h="$tmp/home-cli"
@@ -279,7 +291,7 @@ make_release 2.0.0 quarantine
 mac() { run_install "$1" FAKE_OS=Darwin FAKE_ARCH="${ARCH:-arm64}" FAKE_GLIBC= "${@:2}"; }
 h="$tmp/home-mac"; mkdir -p "$h/Applications/Other.app"; touch "$h/Applications/Other.app/.fake-quarantine"
 ARCH=arm64 mac "$h" -- --version 2.0.0 || { no "mac install"; show_out; }
-app="$h/Applications/JSON Formatter.app"
+app="$h/Applications/SyntaxDesk.app"
 expect "installs the app in ~/Applications" runs "$app/Contents/MacOS/jsonfmt-gui" "jsonfmt-gui 2.0.0"
 expect "links jsonfmt from the app" runs "$h/.local/bin/jsonfmt" "jsonfmt 2.0.0"
 expect "unattended without a flag: quarantine is kept" test -f "$app/.fake-quarantine"
@@ -294,6 +306,23 @@ expect "the macOS upgrade leaves no staging copies" no_leftovers "$h/Application
 mac "$h" -- --uninstall || no "mac uninstall"
 expect "uninstall removes the app" test ! -e "$app"
 expect "uninstall leaves other apps alone" test -d "$h/Applications/Other.app"
+
+echo "== macOS: upgrade from a JSON Formatter.app release (v0.2.x) to SyntaxDesk.app"
+make_release 2.0.3 only=osx-arm64 "bundle=JSON Formatter.app"
+make_release 2.0.4 only=osx-arm64
+h="$tmp/home-mac-rename"; mkdir -p "$h/Applications/Other.app"
+ARCH=arm64 mac "$h" -- --version 2.0.3 || { no "mac install of the old bundle"; show_out; }
+expect "an older release still installs as JSON Formatter.app" runs "$h/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt-gui" "jsonfmt-gui 2.0.3"
+ARCH=arm64 mac "$h" -- --version 2.0.4 || { no "mac upgrade to SyntaxDesk.app"; show_out; }
+expect "the upgrade installs SyntaxDesk.app" runs "$h/Applications/SyntaxDesk.app/Contents/MacOS/jsonfmt-gui" "jsonfmt-gui 2.0.4"
+expect "and removes the JSON Formatter.app this script installed" test ! -e "$h/Applications/JSON Formatter.app"
+expect "the commands point to the new app" runs "$h/.local/bin/jsonfmt" "jsonfmt 2.0.4"
+expect "other apps are left alone" test -d "$h/Applications/Other.app"
+mkdir -p "$h/Applications/JSON Formatter.app/Contents/MacOS"; echo mine >"$h/Applications/JSON Formatter.app/notes"
+ARCH=arm64 mac "$h" -- --version 2.0.4 || { no "mac reinstall"; show_out; }
+expect "a JSON Formatter.app this script did not install is kept" grep -qx mine "$h/Applications/JSON Formatter.app/notes"
+mac "$h" -- --uninstall || no "mac uninstall after the rename"
+expect "uninstall removes SyntaxDesk.app" test ! -e "$h/Applications/SyntaxDesk.app"
 
 make_release 2.0.1 only=osx-arm64
 h="$tmp/home-rosetta"

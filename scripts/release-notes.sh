@@ -41,7 +41,7 @@ powershell -ExecutionPolicy Bypass -File .\\install.ps1      # -CliOnly for just
 \`\`\`
 
 On macOS the script asks before removing the download quarantine mark from the installed
-JSON Formatter app only (or use \`--remove-quarantine\`); Gatekeeper stays on. Upgrade by running
+SyntaxDesk app only (or use \`--remove-quarantine\`); Gatekeeper stays on. Upgrade by running
 the script again; remove with \`--uninstall\` / \`-Uninstall\`. Details, one-step forms and manual
 installation: [docs/INSTALL.md]($repo_url/blob/main/docs/INSTALL.md).
 

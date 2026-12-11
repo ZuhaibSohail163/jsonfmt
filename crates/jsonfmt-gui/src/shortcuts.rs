@@ -8,7 +8,7 @@ use crate::app::Message;
 use crate::worker::Operation;
 
 /// (shortcut description, action) pairs shown in the help text.
-pub const TABLE: [(&str, &str); 10] = [
+pub const TABLE: [(&str, &str); 12] = [
     ("Cmd/Ctrl+Shift+F", "Format"),
     ("Cmd/Ctrl+Shift+M", "Minify"),
     ("Cmd/Ctrl+Shift+L", "Validate"),
@@ -17,6 +17,8 @@ pub const TABLE: [(&str, &str); 10] = [
     ("Cmd/Ctrl+S", "Save output as…"),
     ("Cmd/Ctrl+Shift+C", "Copy output"),
     ("Cmd/Ctrl+N", "New (clear input)"),
+    ("Cmd/Ctrl+K", "Search tools"),
+    ("Cmd/Ctrl+B", "Collapse or expand the sidebar"),
     ("Esc", "Cancel running operation / close dialog"),
     ("Enter", "Confirm dialog"),
 ];
@@ -44,6 +46,8 @@ pub fn map(key: &Key, modifiers: Modifiers) -> Option<Message> {
         ("o", false) => Some(Message::OpenRequested),
         ("s", false) => Some(Message::SaveRequested),
         ("n", false) => Some(Message::NewRequested),
+        ("k", false) => Some(Message::FocusSearch),
+        ("b", false) => Some(Message::ToggleSidebar),
         _ => None,
     }
 }
@@ -121,6 +125,49 @@ mod tests {
             Modifiers::LOGO
         };
         assert_eq!(map(&ch("o"), other), None);
+    }
+
+    #[test]
+    fn navigation_shortcuts() {
+        assert_eq!(
+            map(&ch("k"), Modifiers::COMMAND),
+            Some(Message::FocusSearch)
+        );
+        assert_eq!(
+            map(&ch("K"), Modifiers::COMMAND),
+            Some(Message::FocusSearch)
+        );
+        assert_eq!(
+            map(&ch("b"), Modifiers::COMMAND),
+            Some(Message::ToggleSidebar)
+        );
+        // Only with the command key alone.
+        assert_eq!(map(&ch("k"), Modifiers::COMMAND | Modifiers::SHIFT), None);
+        assert_eq!(map(&ch("b"), Modifiers::COMMAND | Modifiers::SHIFT), None);
+        assert_eq!(map(&ch("k"), Modifiers::empty()), None);
+    }
+
+    /// Every documented shortcut is distinct, and each key combination maps to exactly one
+    /// action: the navigation keys do not take over an existing shortcut.
+    #[test]
+    fn shortcuts_do_not_conflict() {
+        let keys: std::collections::HashSet<_> = TABLE.iter().map(|(k, _)| *k).collect();
+        assert_eq!(keys.len(), TABLE.len());
+        let mut seen = Vec::new();
+        for c in 'a'..='z' {
+            for mods in [Modifiers::COMMAND, Modifiers::COMMAND | Modifiers::SHIFT] {
+                if let Some(m) = map(&ch(&c.to_string()), mods) {
+                    assert!(!seen.contains(&m), "{m:?} on two keys");
+                    seen.push(m);
+                }
+            }
+        }
+        // Esc and Enter are the two entries without the command key.
+        assert_eq!(
+            seen.len(),
+            TABLE.len() - 2,
+            "every command shortcut is in TABLE"
+        );
     }
 
     #[test]

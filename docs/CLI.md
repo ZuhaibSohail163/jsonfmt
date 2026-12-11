@@ -1,6 +1,6 @@
 # `jsonfmt` command-line interface
 
-`jsonfmt` is the headless half of JSON Formatter. It never opens a window and needs no display
+`jsonfmt` is the headless half of SyntaxDesk. It never opens a window and needs no display
 server, so it works in terminals, scripts, SSH sessions, containers and CI runners. It uses
 exactly the same engine as the desktop app, so the same input and options give the same bytes.
 
@@ -233,11 +233,11 @@ for servers and CI.
 
 | Install method | GUI launcher | CLI `jsonfmt` location | On PATH? |
 |---|---|---|---|
-| Windows installer (`…-setup.exe`, per-user) | Start menu "JSON Formatter" → `%LOCALAPPDATA%\JSON Formatter\jsonfmt-gui.exe` | `%LOCALAPPDATA%\JSON Formatter\jsonfmt.exe` | yes: the installer adds the folder to the **user** PATH; new terminals pick it up without sign-out. The uninstaller removes it. |
+| Windows installer (`…-setup.exe`, per-user) | Start menu "SyntaxDesk" → `%LOCALAPPDATA%\SyntaxDesk\jsonfmt-gui.exe` (v0.2.x: "JSON Formatter", `%LOCALAPPDATA%\JSON Formatter`) | `%LOCALAPPDATA%\SyntaxDesk\jsonfmt.exe` | yes: the installer adds the folder to the **user** PATH; new terminals pick it up without sign-out. The uninstaller removes it. |
 | WinGet (planned, Task 1051) | same as installer | same | yes |
-| macOS `.dmg` | drag *JSON Formatter.app* to Applications | `/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt` | no: add a symlink, e.g. `ln -s "/Applications/JSON Formatter.app/Contents/MacOS/jsonfmt" /usr/local/bin/jsonfmt` |
+| macOS `.dmg` | drag *SyntaxDesk.app* (v0.2.x: *JSON Formatter.app*) to Applications | `/Applications/SyntaxDesk.app/Contents/MacOS/jsonfmt` | no: add a symlink, e.g. `ln -s "/Applications/SyntaxDesk.app/Contents/MacOS/jsonfmt" /usr/local/bin/jsonfmt` |
 | Homebrew (planned, Task 1049) | cask `jsonfmt-gui` | formula `jsonfmt` → `$(brew --prefix)/bin/jsonfmt` | yes |
-| Linux `.deb` | desktop entry "JSON Formatter" → `/usr/bin/jsonfmt-gui` | `/usr/bin/jsonfmt` | yes |
+| Linux `.deb` | desktop entry "SyntaxDesk" (v0.2.x: "JSON Formatter"; package `json-formatter`) → `/usr/bin/jsonfmt-gui` | `/usr/bin/jsonfmt` | yes |
 | Portable archive (`jsonfmt-<ver>-<platform>-portable.zip` / `.tar.gz`, Windows and Linux; v0.2.0: `jsonfmt-gui-<ver>-<target>-portable…`) | run `jsonfmt-gui` from the extracted folder | `jsonfmt` in the same folder | add the folder yourself |
 | CLI archive (`jsonfmt-cli-<ver>-<platform>.tar.gz` / `.zip`; v0.2.0: `<target>` instead of `<platform>`) | – | wherever you extract it | add it yourself (e.g. `~/.local/bin`) |
 

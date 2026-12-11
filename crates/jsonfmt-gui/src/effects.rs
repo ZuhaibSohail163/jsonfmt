@@ -4,10 +4,10 @@
 
 use std::sync::Arc;
 
-use crate::app::{App, Effect, Loaded, Message, TaskError, UpdateFailure};
+use crate::app::{App, Effect, Loaded, Message, PreferenceWrite, TaskError, UpdateFailure};
 use crate::worker;
 use iced::{Task, window};
-use jsonfmt_core::domain::update::RELEASE_PAGE_PREFIX;
+use jsonfmt_core::domain::update::{RELEASE_PAGE_PREFIX, UPDATE_GUIDE};
 use jsonfmt_core::infrastructure::fs::{read_input_file, write_output_file};
 use jsonfmt_core::infrastructure::update::{current_platform, detect_installation};
 
@@ -76,10 +76,13 @@ pub(crate) fn run_effect(app: &App, effect: Effect) -> Task<Message> {
             left,
             right,
             right_name,
+            indent,
         } => {
             let ctx = app.ctx.clone();
             Task::perform(
-                worker::off_thread(move || worker::compare(&ctx, &left, &right, &right_name)),
+                worker::off_thread(move || {
+                    worker::compare(&ctx, &left, &right, &right_name, indent)
+                }),
                 move |result| Message::CompareFinished {
                     id,
                     result: settle(result, "comparison").map(Arc::new),
@@ -177,6 +180,33 @@ pub(crate) fn run_effect(app: &App, effect: Effect) -> Task<Message> {
         Effect::CopyToClipboard(text) => iced::clipboard::write(text.as_ref().clone()),
         Effect::ReadClipboard => iced::clipboard::read().map(Message::Pasted),
         Effect::CloseWindow(id) => window::close(id).chain(iced::exit()),
+        // The last preference change is written before the window closes; a failed save
+        // cannot be reported any more and leaves the previous file (atomic replacement).
+        Effect::SaveThenClose(write, id) => {
+            Task::perform(worker::off_thread(move || save_preferences(&write)), |_| ())
+                .discard()
+                .chain(window::close(id))
+                .chain(iced::exit())
+        }
+        Effect::PreferencesTimer(delay) => Task::perform(
+            worker::off_thread(move || std::thread::sleep(delay)),
+            |_| Message::PreferencesDue,
+        ),
+        Effect::SavePreferences(write) => {
+            let generation = write.generation;
+            Task::perform(
+                worker::off_thread(move || save_preferences(&write)),
+                move |outcome| Message::PreferencesSaved {
+                    generation,
+                    result: settle(outcome, "save settings"),
+                },
+            )
+        }
+        Effect::Batch(effects) => Task::batch(effects.into_iter().map(|e| run_effect(app, e))),
+        Effect::FocusSearch => iced::widget::operation::focus(crate::app::SEARCH_INPUT),
+        Effect::RequestClose => {
+            window::latest().and_then(|id| Task::done(Message::CloseRequested(id)))
+        }
     }
 }
 
@@ -185,7 +215,7 @@ fn checked_link(url: &str) -> Result<&str, String> {
     let plain = url
         .chars()
         .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '<' | '>' | '`' | '\\'));
-    if url.starts_with(RELEASE_PAGE_PREFIX) && url.len() < 512 && plain {
+    if (url.starts_with(RELEASE_PAGE_PREFIX) || url == UPDATE_GUIDE) && url.len() < 512 && plain {
         Ok(url)
     } else {
         Err("refusing to open an unexpected address".into())
@@ -226,6 +256,13 @@ fn open_in_browser(url: &str) -> Result<(), String> {
         .map_err(|e| format!("could not start the web browser ({e})"))
 }
 
+/// Writes the preferences through the save gate (never over a newer save).
+fn save_preferences(write: &PreferenceWrite) -> Result<bool, jsonfmt_core::DomainError> {
+    write
+        .gate
+        .save(&write.path, write.generation, &write.contents)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,6 +271,9 @@ mod tests {
     fn only_release_links_are_opened() {
         let ok = "https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.3.0/jsonfmt-cli-0.3.0-linux-x64.tar.gz";
         assert_eq!(checked_link(ok), Ok(ok));
+        // The installation guide is the one address outside the releases that may be opened.
+        assert_eq!(checked_link(UPDATE_GUIDE), Ok(UPDATE_GUIDE));
+        let near_guide = format!("{UPDATE_GUIDE}x");
         for bad in [
             "https://evil.example/jsonfmt/releases/",
             "http://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v1.0.0",
@@ -241,6 +281,8 @@ mod tests {
             "https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/\"x\"",
             "https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/a\\b",
             "file:///etc/passwd",
+            "https://github.com/ZuhaibSohail163/jsonfmt/blob/main/README.md",
+            near_guide.as_str(),
             "",
         ] {
             assert!(checked_link(bad).is_err(), "{bad}");

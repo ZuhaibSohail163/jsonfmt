@@ -143,6 +143,69 @@ RESULTS="$(launch_gui "$work/stays" gui)"
 expect "no display and no wrapper: reported as SKIP, not as a pass" '^SKIP gui: GUI launch \(no display' '^PASS'
 unset GUI_LAUNCH_MODE GUI_LAUNCH_SECONDS
 
+echo "disk image creation (scripts/package-dmg.sh, fake codesign, ditto and hdiutil)"
+dmgbin="$work/dmgbin"; mkdir -p "$dmgbin"
+cat >"$dmgbin/hdiutil" <<'FAKE'
+#!/usr/bin/env bash
+# Fake hdiutil for package-dmg.sh. `create` fails while $DMG_FAILS_LEFT (a counter file) holds
+# a number above 0, after writing a partial image as a real failure might; then it succeeds.
+echo "hdiutil $*" >>"$DMG_LOG"
+out="${*: -1}"
+case "$1" in
+  create)
+    left="$(cat "$DMG_FAILS_LEFT")"
+    if [[ "$left" == always || "$left" -gt 0 ]]; then
+      [[ "$left" == always ]] || echo $((left - 1)) >"$DMG_FAILS_LEFT"
+      echo partial >"$out"
+      echo "hdiutil: create failed - Fake failure for the test" >&2
+      exit 1
+    fi
+    [[ ! -e "$out" ]] || { echo "hdiutil: create: $out already exists (partial file kept)" >&2; exit 1; }
+    echo complete >"$out" ;;
+  verify) [[ "$(cat "$out")" == complete ]] || { echo "hdiutil: verify failed - corrupt image" >&2; exit 1; } ;;
+esac
+FAKE
+cat >"$dmgbin/codesign" <<'FAKE'
+#!/usr/bin/env bash
+[[ "$1" == --display ]] && echo "Identifier=io.github.zuhaibsohail163.jsonfmt"
+exit 0
+FAKE
+cat >"$dmgbin/ditto" <<'FAKE'
+#!/usr/bin/env bash
+cp -R "${@: -2:1}" "${@: -1}"
+FAKE
+# Git Bash on Windows cannot link to the missing /Applications; there a stand-in records it.
+if ! ln -s /nonexistent-link-target "$work/ln-probe" 2>/dev/null; then
+  printf '#!/usr/bin/env bash\necho "link to $2" >"${@: -1}"\n' >"$dmgbin/ln"
+fi
+chmod +x "$dmgbin"/*
+app="$work/SyntaxDesk.app"; mkdir -p "$app/Contents/MacOS"
+printf '#!/bin/sh\n' >"$app/Contents/MacOS/jsonfmt-gui"; printf '#!/bin/sh\n' >"$app/Contents/MacOS/jsonfmt"
+dmg_out="$work/dmg-out"; mkdir -p "$dmg_out"; echo keep >"$dmg_out/unrelated.txt"
+dmg_file="$dmg_out/jsonfmt-$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p;}' Cargo.toml)-osx-arm64.dmg"
+# package_dmg <failures before success, or "always"> [extra environment...]: sets OUT, CODE, CREATES.
+package_dmg() {
+  echo "$1" >"$work/fails-left"; : >"$work/dmg.calls"; rm -f "$dmg_file"; shift
+  OUT="$(env PATH="$dmgbin:$PATH" DMG_LOG="$work/dmg.calls" DMG_FAILS_LEFT="$work/fails-left" \
+    DMG_CREATE_RETRY_SECONDS=0 "$@" bash scripts/package-dmg.sh aarch64-apple-darwin "$app" "$dmg_out" 2>&1)"; CODE=$?
+  CREATES="$(grep -c '^hdiutil create' "$work/dmg.calls")"
+}
+package_dmg 0
+[[ $CODE -eq 0 && $CREATES -eq 1 && "$(cat "$dmg_file")" == complete ]] && ok "first attempt succeeds: one hdiutil create, release file name kept" || nok "first attempt" "$OUT"
+grep -q '::warning::' <<<"$OUT" && nok "no warning without a retry" "$OUT" || ok "no warning without a retry"
+grep -q '^hdiutil verify' "$work/dmg.calls" && ok "…and the image is verified" || nok "verify called" "$(cat "$work/dmg.calls")"
+package_dmg 2
+[[ $CODE -eq 0 && $CREATES -eq 3 && "$(cat "$dmg_file")" == complete ]] && ok "two failures, then success on the third attempt (partial image removed before retrying)" || nok "retry then success" "$OUT"
+[[ "$(grep -c 'hdiutil: create failed - Fake failure' <<<"$OUT")" -eq 2 && "$(grep -c '::warning::hdiutil create failed' <<<"$OUT")" -eq 2 ]] \
+  && ok "…every failure shows hdiutil's own message and a warning" || nok "retry diagnostics" "$OUT"
+package_dmg always
+[[ $CODE -ne 0 && $CREATES -eq 3 ]] && ok "a permanent failure still fails, after exactly 3 attempts" || nok "permanent failure" "code $CODE, creates $CREATES: $OUT"
+grep -q '::error::hdiutil create failed 3 times' <<<"$OUT" && ok "…with an error naming the attempts" || nok "final error" "$OUT"
+[[ ! -e "$dmg_file" ]] && ok "…and leaves no partial image behind" || nok "partial image left" "$(ls -la "$dmg_out")"
+package_dmg 1 DMG_CREATE_ATTEMPTS=1
+[[ $CODE -ne 0 && $CREATES -eq 1 ]] && ok "DMG_CREATE_ATTEMPTS bounds the attempts" || nok "attempt bound" "code $CODE, creates $CREATES"
+[[ "$(cat "$dmg_out/unrelated.txt")" == keep ]] && ok "other files in the output folder are untouched" || nok "unrelated file changed"
+
 echo "commands"
 RESULTS="$(run_check "succeeds" true)"; expect "run_check: success passes" '^PASS succeeds'
 OUT="$(run_check "smoke" bash -c 'echo "SMOKE FAIL: csv conversion"; exit 1')"; RESULTS="$OUT"

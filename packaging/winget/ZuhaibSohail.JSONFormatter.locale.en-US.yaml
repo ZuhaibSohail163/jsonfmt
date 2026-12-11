@@ -4,13 +4,13 @@ PackageVersion: "@VERSION@"
 PackageLocale: en-US
 Publisher: Zuhaib Sohail
 PublisherUrl: https://github.com/ZuhaibSohail163
-PackageName: JSON Formatter
+PackageName: SyntaxDesk
 PackageUrl: https://github.com/ZuhaibSohail163/jsonfmt
 License: MIT
 LicenseUrl: https://github.com/ZuhaibSohail163/jsonfmt/blob/main/LICENSE
 ShortDescription: Format, minify, validate and convert JSON. Desktop app plus the headless jsonfmt CLI.
 Description: |-
-  JSON Formatter pretty-prints, minifies and validates JSON and converts it to XML, CSV or YAML.
+  SyntaxDesk (formerly JSON Formatter) pretty-prints, minifies and validates JSON and converts it to XML, CSV or YAML.
   It installs a desktop app (jsonfmt-gui) and a headless command-line tool (jsonfmt) that share
   one engine. Works fully offline; no telemetry.
 Moniker: jsonfmt

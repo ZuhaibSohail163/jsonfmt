@@ -496,6 +496,11 @@ Automatic installation is not part of v0.2.0 (Task 1117, v0.3.0).
   The result also lists numbered manual steps: download, compare the SHA-256, optionally
   `gh attestation verify`, then install the way the copy was installed. Nothing is
   downloaded, replaced, installed or executed by jsonfmt.
+- **Desktop presentation (v0.3.0).** The desktop app shows the result without the release
+  notes: the installed and latest versions, a link to the release page, and on request the
+  update instructions for the detected platform and installation (the install script for the
+  locations it installs to, the package manager's command, the `.deb` command, or the manual
+  steps). The CLI output, `--json` fields and release notes in the CLI are unchanged.
 - **Machine-readable output.** `jsonfmt update --json` prints one JSON object with the fields
   `current`, `channel`, `status` (`update-available` | `up-to-date` | `no-releases`),
   `update_available`, `latest` (`version`, `prerelease`, `published`, `url`, `notes`), and
