@@ -204,9 +204,9 @@ jobs:
         run: |
           deb="dist/jsonfmt-$VERSION-linux-x64.deb"
           test "$(dpkg-deb -f "$deb" Package)" = json-formatter
-          dpkg-deb -c "$deb" | awk '{print $NF}' | tee /tmp/deb-files
-          grep -qx './usr/share/applications/jsonfmt-gui.desktop' /tmp/deb-files
-          grep -q '^./usr/share/icons/hicolor/.*/apps/jsonfmt-gui.png$' /tmp/deb-files
+          dpkg-deb -c "$deb" | awk '{print $NF}' | sed 's|^\./||' | tee /tmp/deb-files
+          grep -qx 'usr/share/applications/jsonfmt-gui.desktop' /tmp/deb-files
+          grep -q '^usr/share/icons/hicolor/.*/apps/jsonfmt-gui.png$' /tmp/deb-files
           mkdir -p /tmp/deb && dpkg-deb -x "$deb" /tmp/deb
           cat /tmp/deb/usr/share/applications/jsonfmt-gui.desktop
           grep -qx 'Name=SyntaxDesk' /tmp/deb/usr/share/applications/jsonfmt-gui.desktop

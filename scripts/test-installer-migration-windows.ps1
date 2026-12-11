@@ -55,9 +55,13 @@ function Run-Uninstaller($dir) {
     Remove-Item -LiteralPath $dir -ErrorAction SilentlyContinue # empty folders only
     $p.ExitCode
 }
-function Install-Legacy([string[]]$arguments = @("/S")) {
-    Run-Setup $Legacy $arguments
+# The folder is always given: without /D the v0.2.1 installer reuses the folder of its last
+# installation (kept in $legacyLocationKey, which its uninstaller does not remove), so a test
+# after the custom-folder scenario would otherwise install into that folder again.
+function Install-Legacy([string]$dir = $legacyDir) {
+    Run-Setup $Legacy @("/S", "/D=$dir")
     Check (Test-Path $legacyKey) "the v0.2.1 installer did not register itself"
+    Check (Test-Path (Join-Path $dir "jsonfmt-gui.exe")) "the v0.2.1 installer did not install into $dir"
 }
 function Reset-Machine {
     if (Test-Path (Join-Path $newDir "uninstall.exe")) { [void](Run-Uninstaller $newDir) }
@@ -162,7 +166,7 @@ Check ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsBefore.Hash) "uni
 
 "== old installation in another folder is left alone"
 $custom = Join-Path $env:TEMP "JSON Formatter custom"
-Install-Legacy @("/S", "/D=$custom")
+Install-Legacy $custom
 Run-Setup $Installer
 Check (Test-Path (Join-Path $custom "jsonfmt-gui.exe")) "an installation in an unexpected folder was removed"
 Check (Test-Path $legacyKey) "the Installed apps entry of an unexpected installation was removed"

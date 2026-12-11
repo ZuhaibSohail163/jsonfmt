@@ -15,6 +15,7 @@ fn workspace_file(relative: &str) -> std::path::PathBuf {
         .join(relative)
 }
 
+#[cfg(windows)] // the helpers below serve only the Windows resource test
 /// The image payloads of an ICO file (each one becomes an `RT_ICON` resource unchanged).
 fn ico_images(ico: &[u8]) -> Vec<&[u8]> {
     assert_eq!(&ico[..4], &[0, 0, 1, 0], "not an ICO file");
@@ -29,10 +30,12 @@ fn ico_images(ico: &[u8]) -> Vec<&[u8]> {
         .collect()
 }
 
+#[cfg(windows)]
 fn utf16(text: &str) -> Vec<u8> {
     text.encode_utf16().flat_map(u16::to_le_bytes).collect()
 }
 
+#[cfg(windows)]
 /// Which of `needles` (each at least 2 bytes) occur in `haystack`, in one pass: the debug
 /// executable is large, and a separate scan per needle is slow without optimizations.
 fn found_in(haystack: &[u8], needles: &[&[u8]]) -> Vec<bool> {
