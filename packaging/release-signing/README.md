@@ -6,6 +6,11 @@ From version 0.2.1, every release's `SHA256SUMS` is signed with the private key
 (`SHA256SUMS.sig`). `install.sh` and `install.ps1` contain a copy of this public key and
 install only releases whose signature it verifies.
 
+The rename to SyntaxDesk (v0.3.0, ADR 0016) does not change this key. Its label stays
+"JSON Formatter release key" on purpose: install scripts already in use, and anyone who wrote
+down the fingerprint below, verify SyntaxDesk releases with the same key. Changing the key
+itself requires a rotation (below), never a rename.
+
 Fingerprint (SHA-256 of the DER-encoded public key; key created 2026-12-06):
 
 ```text

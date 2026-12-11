@@ -61,7 +61,7 @@ function Invoke-Install([string[]] $Arguments) {
     if ($code -ne 0) { Write-Host $script:out }
     return $code
 }
-$appDir = Join-Path $env:LOCALAPPDATA 'JSON Formatter'
+$appDir = Join-Path $env:LOCALAPPDATA 'SyntaxDesk' # the build under test installs as SyntaxDesk
 $cliDir = Join-Path $env:LOCALAPPDATA 'Programs\jsonfmt'
 function Get-Count([string] $Dir) { @(Get-UserPathEntries | Where-Object { (Get-NormalizedPath $_) -eq (Get-NormalizedPath $Dir) }).Count }
 function Get-Version([string] $Exe) { (& $Exe --version | Out-String).Trim() }

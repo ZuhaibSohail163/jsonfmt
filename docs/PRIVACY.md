@@ -1,6 +1,7 @@
 # Privacy and network behavior (Task 1077)
 
-JSON Formatter (`jsonfmt` and `jsonfmt-gui`) processes your data **locally only**.
+SyntaxDesk (the desktop app `jsonfmt-gui`, published as JSON Formatter up to v0.2.x) and the
+`jsonfmt` command process your data **locally only**.
 
 - **No network access, except an update check you start yourself.** Formatting, conversion,
   type generation, queries, comparison, the tree view and highlighting all run locally. No
@@ -32,9 +33,21 @@ JSON Formatter (`jsonfmt` and `jsonfmt-gui`) processes your data **locally only*
 - **No uploads.** Documents are read from files you choose, standard input or the clipboard,
   and written only to stdout, the output pane, the clipboard (when you press *Copy output*) or
   files you choose.
-- **No logs or history.** Nothing is written to disk except the output files you request. The
-  atomic-save temporary file lives next to the destination and is renamed or removed at once.
-  There are no settings files (also in v0.2.0).
+- **No logs or history.** Nothing is written to disk except the output files you request and
+  the desktop app's preferences file (next item). The atomic-save temporary file lives next to
+  the destination and is renamed or removed at once. The `jsonfmt` command writes no settings.
+- **Preferences (desktop app, v0.3.0).** SyntaxDesk stores six preferences in one small file
+  in your per-user configuration folder: theme, default indentation, sort keys, CSV formula
+  safety, whether the sidebar is collapsed, and the divider position
+  ([GUI.md](GUI.md#preferences-v030) has the locations and the format).
+  - **Never stored:** document content, output, file names or paths, recent files, JSONPath
+    queries, comparison inputs, clipboard contents, window titles or identifiers.
+  - The file stays on your computer and is never sent anywhere, including by the update check.
+  - Uninstalling and upgrading leave it in place. Delete the `SyntaxDesk` (Linux: `syntaxdesk`)
+    folder to remove it, or use *Settings → Reset to defaults* to return to the defaults.
+    Without a per-user configuration folder, nothing is written and the preferences last for
+    the session only.
+  - Up to v0.2.x the app kept no settings files.
 - **Diagnostics are content-free.** Error messages include file names, line/column numbers and
   JSON paths, but not document values. The one exception is duplicate-key errors, which show
   the key name, escaped and truncated to 64 characters.
@@ -45,7 +58,9 @@ JSON Formatter (`jsonfmt` and `jsonfmt-gui`) processes your data **locally only*
 
 ## Licenses
 
-- JSON Formatter is MIT licensed ([LICENSE](../LICENSE)).
+- SyntaxDesk and `jsonfmt` are MIT licensed ([LICENSE](../LICENSE)). The Windows installer
+  template is adapted from cargo-packager (MIT,
+  [packaging/nsis/LICENSE-cargo-packager-MIT](../packaging/nsis/LICENSE-cargo-packager-MIT)).
 - Third-party components and their license texts are listed in `THIRD-PARTY-NOTICES.html`,
   generated from `Cargo.lock` with `cargo about` (configuration: `about.toml`, `about.hbs`) and
   shipped in every installer and CLI archive.

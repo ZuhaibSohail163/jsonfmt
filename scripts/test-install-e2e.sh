@@ -41,7 +41,7 @@ inst() { env -u XDG_DATA_HOME -u XDG_STATE_HOME HOME="$home" JSONFMT_INSTALL_SOU
   JSONFMT_INSTALL_PUBLIC_KEY_FILE="$tmp/key.pub" sh "$repo/install.sh" --yes "$@" >"$tmp/out" 2>&1; }
 show() { sed 's/^/        | /' "$tmp/out"; }
 bin="$home/.local/bin"
-if [[ $os == mac ]]; then app="$home/Applications/JSON Formatter.app"; else app="$home/.local/share/jsonfmt"; fi
+if [[ $os == mac ]]; then app="$home/Applications/SyntaxDesk.app"; else app="$home/.local/share/jsonfmt"; fi
 
 echo "== desktop app + CLI ($target)"
 inst --version "$version" || { no "install"; show; }

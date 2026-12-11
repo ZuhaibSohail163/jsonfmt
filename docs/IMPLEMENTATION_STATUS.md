@@ -230,6 +230,198 @@ units): 1118 = 2, 1119 = 3, 1120 = 2; v0.2.1 total 3 tasks / 7 units.
 | 1119 | Installation scripts (`install.sh`, `install.ps1`) | per-user app + CLI (default) or `--cli-only` on all 4 targets, signature → SHA-256 → archive entry check → `--version` before any change, fixed repository, latest stable release only (`/releases/latest`), receipt-based upgrade/uninstall that removes only managed files, failed upgrade keeps the old install, no duplicate PATH entries, interactive/unattended, macOS quarantine removal only for the installed app, only with consent and never implied by `--yes`; Linux: GUI library check with `apt`/`dnf` instructions, no `sudo`; Windows: body in a child scope, so `irm \| iex` leaves the caller's session unchanged and never closes it; docs/INSTALL.md | NEEDS REVIEW | not yet run natively on macOS or Linux, nor against real packages (release.yml end-to-end steps); the one-step `irm \| iex` form in a real interactive window (TESTING.md I7) | `test-install.sh` 87/87 (Git Bash with fake platform tools; also with dash as `sh`); `test-install.ps1` 53/53 in PowerShell 5.1 and 7, incl. 10 session-isolation checks (PATH-writing cycle runs on CI only); a deliberately broken isolation was caught by the tests; never run as a real installation on the maintainer's machine |
 | 1120 | macOS ad-hoc signed app and `.dmg` without licence prompt; Linux `.deb` run-time dependencies | `scripts/package-dmg.sh` (inside-out `codesign --sign -`, `hdiutil create` UDZO); `release.yml` builds `--formats app` then this script; verifier checks `codesign --verify --deep --strict`. `.deb` Depends (`crates/jsonfmt-gui/Cargo.toml`): libc6 (>= 2.35), libgcc-s1, the X11/xkbcommon/Wayland libraries loaded with `dlopen` (incl. libxkbcommon-x11-0, libx11-xcb1); `scripts/test-deb-clean.sh` in a clean `ubuntu:22.04` container | NEEDS REVIEW | needs a macOS run (release.yml) and a browser-downloaded copy on a real Mac (TESTING.md I7) to confirm "Open Anyway" instead of "damaged"; not notarized (accepted by the v0.2.1 Gate 4 waiver, approved 2026-12-06); the `.deb` Depends need the container test and a Wayland session | script syntax only (`bash -n`); no macOS or Linux available here; library list derived from the vendored winit/x11-dl/xkbcommon-dl sources and kept equal to `install.sh` by `test-install.sh` |
 
+### v0.3.0: SyntaxDesk modernization, Phase 1 (design system and brand assets)
+
+Maintainer-approved plan of 2026-12-10: rename the desktop app to **SyntaxDesk** with a new
+shell following the reference design UI2, in five phases; internal identifiers, the CLI,
+package identifiers and release asset names stay. Branch `feature/syntaxdesk-ui-modernization`,
+**uncommitted**. Phase 1 only; Phases 2–5 (shell, tool migration, packaging and branding,
+release validation) await approval. IDs `SD1.x` are not yet in the plan workbook.
+
+| ID | Task | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| SD1.1 | Design tokens and shared styles | `jsonfmt-gui/src/theme/` (ADR 0015, docs/DESIGN_SYSTEM.md): Midnight Dark / Cloud Light tokens with the approved values, `*_text` contrast shades, darker primary hover fill, light warning color; `styles.rs` for every widget kind; metrics and native fonts. Light syntax color for numbers `#098658` → `#00704A` (contrast) | NEEDS REVIEW | used by the whole shell since Phase 2 (the `dead_code` allowances are removed); System theme follows the OS (SD2.6) | 8 token tests (approved values, WCAG text ≥ 4.5:1 on 3 surfaces, labels on accent fills, non-text ≥ 3:1, syntax colors on both editor backgrounds) and 3 style tests; rendered in both themes on Windows with `examples/design_preview.rs --screenshot` (2026-12-10); not rendered on macOS or Linux |
+| SD1.2 | Interface icons | Lucide icon font, lucide-static 1.89.0 unmodified (`assets/fonts/lucide/`, npm integrity and SHA-256 recorded), `ui/icons.rs` (43 icons since Phase 2, `glyph`, `icon_button` with required tooltip); `about.hbs` reproduces the license | NEEDS REVIEW | full 1.07 MB font approved 2026-12-11 (no subsetting); loaded once at start-up through the application builder | 5 icon tests (family name, every codepoint has a non-empty glyph, unique, pinned file hash, notices contain the exact license); every glyph seen in the preview next to its name |
+| SD1.3 | Logo and platform icon assets | `assets/brand/syntaxdesk.svg` (approved master), pixel-aligned `syntaxdesk-16.svg` / `-24.svg`; `tools/icon-gen` (separate workspace, `resvg` 0.51, dev only): PNG set, ICO (16–256), ICNS (16–1024 incl. @2x), window RGBA, preview sheet | NEEDS REVIEW | `assets/icons/` **not replaced** until the maintainer approves the 16/24 px previews; executable/installer embedding is Phase 4 | 5 generator tests (ICO sizes and 32-bit entries, ICNS structure, small variants pixel-exact, deterministic output, variants only at their size); two runs byte-identical; preview reviewed |
+| SD1.4 | Editor line numbers: feasibility | iced 0.14 `text_editor` exposes `line_count` and `cursor` (byte column) but no scroll offset or wrapped lines; only wheel scrolling is reported | NEEDS REVIEW | gutter deferred (ADR 0015 §6); line/column and line count are in the status bar since Phase 2 (SD2.8) | API read in the vendored iced 0.14 sources (`iced_widget` 0.14.2, `iced_graphics` 0.14.0) |
+
+### v0.3.0: SyntaxDesk modernization, Phase 2 (application shell)
+
+Approved 2026-12-11. **Uncommitted**, branch `feature/syntaxdesk-ui-modernization`. This phase
+does not make v0.3.0 releasable: versions, changelog, packaging names and icons are unchanged.
+Evidence common to all rows: full local gate `scripts/check.ps1` on Windows 11, 2026-12-11:
+**423 passed, 0 failed, 2 ignored** (Phase 1 baseline 391/0/2; the GUI crate 144 unit tests,
+of them 20 new shell transitions, 4 view, 2 shortcut, 4 registry, 2 menu-placement); `git diff
+--check` clean; screenshots of the running shell in [assets/design/screenshots/](../assets/design/README.md#screenshots).
+Nothing was run on macOS or Linux.
+
+| ID | Task | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| SD2.1 | Tool registry and sidebar | `tools.rs` (11 tools in JSON, Converters, Generators; only tools the engine supports), `view/chrome.rs` sidebar: search (Cmd/Ctrl+K, Enter opens the first match), collapsible groups, active/hover states, footer with Settings, Check for Updates, About SyntaxDesk and the version | NEEDS REVIEW | dedicated per-tool workspaces followed in Phase 3 (SD3.1) | registry tests (engine targets match, unique, search); shell tests for search, Enter, groups; screenshots 01–03 |
+| SD2.2 | Switching tools keeps data | `App::update_shell`: `SelectTool` changes only shell state and, for converters/generators, the target format | NEEDS REVIEW | – | tests: input, unsaved state, output and running job survive switching; stale results are still rejected; cancel still works |
+| SD2.3 | In-window menu bar | `view/chrome.rs` File, Edit, View, Tools, Help; `ui/dropdown.rs` controlled overlay (placement inside the window, click-outside dismiss); native OS title bar kept | NEEDS REVIEW | keyboard navigation inside menus is not available (iced 0.14 has no focus for buttons) | tests: menu entries follow state, Esc and shortcuts close menus, dialogs from menus; placement unit tests; screenshot 07 shows an open menu (click interaction checked only through state tests) |
+| SD2.4 | Workspace header, toolbar, panels | `view/workspace.rs`: header tile, toolbar (Format, Minify, Validate, Convert ▾, Generate ▾, Compare ▾, Indentation, Sort keys; per-tool since SD3.1), `pane_grid` panels with a divider clamped to 25–75 %, output header names the producing operation ("Previous operation: …" from another tool) | NEEDS REVIEW | dragging the divider not exercised by hand | split-limit and header tests; screenshots 01, 05 |
+| SD2.5 | Responsive layout | `app/shell.rs`: auto-collapse below 960 px (it can still be opened, taking width from the workspace), stacked panels below 760 px, compact header below 600 px, minimum window 640×420 (was 480×360), wrapping toolbar | NEEDS REVIEW | live resizing only seen in the capture harness, not dragged by hand | shell tests for every threshold; view builds in every shell state; screenshot 04 at 640×420 |
+| SD2.6 | Themes | Midnight Dark, Cloud Light, System (follows the OS at start and on change through `system::theme_changes`; no preference → Midnight Dark); menu-bar toggle; theme objects cached | NEEDS REVIEW | OS theme change seen only in tests, not by switching Windows' setting | theme tests; screenshots in both themes |
+| SD2.7 | Shortcuts | Cmd/Ctrl+K (search) and Cmd/Ctrl+B (sidebar) added; every previous shortcut kept | NEEDS REVIEW | – | `shortcuts.rs` tests incl. no duplicate bindings; shell tests |
+| SD2.8 | Status bar | `view/status.rs`: status or running job with Cancel; input facts: Ln/Col (character column from the editor's byte column), lines, size, UTF-8, indentation setting, content type; large previews report full-document size and lines with "Preview: first 1 MiB"; statistics cached on input change (`InputStats`), never computed while drawing; no cursor for the read-only output | NEEDS REVIEW | the indentation shown is the setting, not detected from the input | tests: UTF-8 column, statistics, facts text |
+| SD2.9 | Settings and shortcuts dialogs | `view/dialogs.rs`: Settings (theme, indentation, sort keys, CSV formula safety; session only in Phase 2; remembered since Phase 4, SD4.3) and the shortcut list; modal | NEEDS REVIEW | persistence is Phase 4 | tests: modal, Esc closes, opened from menu and sidebar |
+
+**Size and performance (Windows 11, 2026-12-11).** Release `jsonfmt-gui.exe`: 14,556,160 bytes
+(13.88 MiB), compared with the 13.2 MB baseline the maintainer recorded for v0.2.x before the
+modernization. Most of the difference is the bundled Lucide font (1.07 MB). Installer size,
+start-up time and processing time were **not measured** in this phase. The shell adds no work
+proportional to document size while drawing: statistics are computed once per input change.
+
+**Release-notes draft (UI changes, not final):** SyntaxDesk shell with an in-window menu bar,
+a searchable sidebar of tools grouped as JSON, Converters and Generators, a workspace header and
+shared toolbar (Convert, Generate and Compare menus), resizable input/output panels, and a
+status bar with cursor position, line count, size and encoding. New Midnight Dark and Cloud
+Light themes; System follows the OS, also while running. New shortcuts Cmd/Ctrl+K (search
+tools) and Cmd/Ctrl+B (sidebar). The window adapts down to 640×420. All operations and
+shortcuts of v0.2.x are unchanged.
+
+### v0.3.0: SyntaxDesk modernization, Phase 3 (tool workspaces)
+
+Approved 2026-12-11. **Uncommitted**, branch `feature/syntaxdesk-ui-modernization`; not a
+release (no version, changelog, tag or packaging change). Evidence common to all rows: full
+local gate `scripts/check.ps1` on Windows 11, 2026-12-11: **444 passed, 0 failed, 2 ignored**
+(Phase 2: 423/0/2; the GUI crate now has 165 unit tests, 21 new: 17 workspace transitions, 3
+view, 1 registry); `git diff --check` clean; screenshots in
+[assets/design/screenshots/phase3/](../assets/design/README.md#screenshots). Nothing was run on
+macOS or Linux. Interactive checks by hand (mouse, keyboard, live resizing, OS theme change)
+were **not** done: they need desktop interaction that was not approved; see the rows.
+
+| ID | Task | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| SD3.1 | Per-tool workspaces | `view/workspace.rs`: a toolbar and result panel per tool; `tools.rs` `Tool::options()` lists the options that change each tool's result (e.g. CSV formulas only for CSV, no indentation for CSV, nothing for Validator) | NEEDS REVIEW | – | registry test for the options; view tests build every tool's workspace, toolbar and panel; screenshots 01–13 |
+| SD3.2 | Contextual toolbar and overflow | one primary action per workspace; Formatter: full UI2 toolbar from a 900 px workspace, **More ▾** (Convert, Generate, Compare) below, Minify and Validate also in More below 720 px (`app/shell.rs` `ToolbarFit`); the CSV picker left the Formatter, fixing the wrap at 1280 px | NEEDS REVIEW | – | tests: fit at 1440/1280/1100/640 px and with a collapsed sidebar; More holds exactly what the toolbar hides; every workspace action is reachable from the Tools menu; screenshots 14–16 |
+| SD3.3 | Validator | verdict card from the finished job only (`Validation`, revision-tagged): valid with the top-level type, invalid with line/column (`DomainError::location`) and message; stale note after an edit | NEEDS REVIEW | – | tests: no verdict before completion, line/column, cancelled/superseded/crashed leave none, kept across tool switches; screenshots 03, 04 |
+| SD3.4 | Tree Viewer | dedicated tree panel reusing the v0.2.0 tree (lazy rows, chunks, virtual scrolling, collapse all); Build/Refresh tree only on request; *Tree view* from other workspaces opens it | NEEDS REVIEW | – | tests: rebuild only on request, routing from Minify; existing tree tests unchanged; screenshot 05 |
+| SD3.5 | JSONPath workspace | query field, Run Query, Show paths in the toolbar; Enter runs; results panel; Tools ▸ JSONPath query… opens it | NEEDS REVIEW | – | existing query tests; new menu test; screenshot 06 |
+| SD3.6 | Diff with JSON Patch | `worker::compare` parses both documents once and asks the core for the text report and the JSON Patch (`DiffFormat::JsonPatch`); *Differences* / *JSON Patch* tabs; copy and save use the shown view (`.diff.txt` / `.patch.json`); *Patch indentation* | NEEDS REVIEW | the second rendering is always produced (measured below) | tests: patch equals the core's patch, copy/save/write use the shown view, indent setting, another operation ends the comparison, stale after edit, failed comparison keeps the output; screenshots 07, 08 |
+| SD3.7 | Converters and generators | "Convert to XML/CSV/YAML", "Generate TypeScript/JSON Schema" as the primary action with that tool's options; engine semantics unchanged | NEEDS REVIEW | – | tests: actions name their output; CSV formula `Reject` unchanged; screenshots 09–13 |
+| SD3.8 | Previous-operation labels and shared state | one input and one output; switching tools keeps input, unsaved state, output, running job, verdict, comparison and view | NEEDS REVIEW | – | tests for each; architecture tests unchanged |
+| SD3.9 | Indentation range | investigated: core and CLI accept 1–16 spaces or Tab; the GUI has offered 2, 4, 8 and Tab since v0.1.0 (`a39d2e0`), so nothing was removed | NEEDS REVIEW | a full 1–16 picker was proposed here; approved and implemented in Phase 4 (SD4.1) | code and history read |
+| SD3.10 | Highlighting of non-JSON outputs | investigated: JSON Schema and JSON Patch are JSON-highlighted; XML, YAML and TypeScript are plain text, because the only tokenizer (`jsonfmt_core::domain::tokenize_line`) is JSON | NEEDS REVIEW | adding XML/YAML/TypeScript highlighting needs new tokenizers (new core API, no new crates); approved and implemented in Phase 4 (SD4.2) | – |
+
+**Size and performance (Windows 11, 2026-12-11).** Release `jsonfmt-gui.exe`: 14,575,104 bytes,
++18,944 bytes (+0.13 %) against Phase 2 (14,556,160). The Diff workspace now renders the JSON
+Patch as well as the text report. Measured with the CLI release build on two 5.8 MiB documents
+(100,000 records, 10,000 changed values), three runs each: `diff --format text` 617–662 ms,
+`--format json-patch` 614–629 ms, parsing both alone (`validate`) 464–505 ms. The GUI parses once
+and renders both, so the extra cost is one rendering, roughly 110–160 ms for that input,
+estimated from these numbers (the GUI path itself was not timed). Start-up time and installer
+size were not measured.
+
+**Release-notes draft additions (UI, not final):** every tool has its own workspace with one
+primary action and only its options; the JSON Validator shows a clear verdict with line and
+column; JSON Diff shows the differences or the equivalent JSON Patch, and copies or saves the
+one shown; the Tree Viewer builds the tree on request; the toolbar fits narrow windows with a
+More menu.
+
+### v0.3.0: SyntaxDesk modernization, Phase 4 (preferences, highlighting, installed branding)
+
+Approved 2026-12-11 (ADR 0016). Not committed; no version bump, tag or release.
+
+| ID | Item | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| SD4.1 | Indentation 1–16 and Tab | presets 2/4/8/Tab plus *Custom…* with a 1–16 drop-down (`view/workspace.rs` `indent_control`), in every toolbar that indents and in Settings; core `IndentStyle::spaces` validates; applies to Format, conversions, query results and the JSON Patch view | COMPLETE | – | `app/tests.rs` `indentation` (6: every width 1–16 and Tab formats correctly, out-of-range ignored, custom/preset transitions, reaches conversion, query and patch, works in Settings); view test |
+| SD4.2 | XML, YAML, TypeScript highlighting | line tokenizers in `jsonfmt-core` `domain/syntax/{xml,yaml,typescript}.rs` (lexical, no parser, no new crate); `highlight::Language::of(OutputFormat)`; the language comes from the job's own target, so previous-operation output keeps its colors (bug fixed: it came from the currently selected target); 4 new colors per theme | COMPLETE | multi-line comments/CDATA/block scalars are colored line by line (documented) | core: 15 unit + 3 integration (`tests/syntax.rs`: golden token streams, every prefix of every line); GUI: contrast test over all 14 colors, truncated lines in every language, `highlighting` (3) |
+| SD4.3 | Preferences | `preferences.rs` (6 values, hand-written `key = value` subset, 16 KiB bound, tolerant reader, per-platform location); debounced (400 ms) off-thread saves with a generation gate; save before close; Reset to defaults; responsive collapse not persisted; Warning status level | COMPLETE | – | `preferences` unit tests (9) and `app/tests.rs` `persistence` (11); see TESTING.md |
+| SD4.4 | Production icons | `assets/icons/` regenerated from `assets/brand/` with `tools/icon-gen` (preview byte-identical to the approved one) | COMPLETE | – | file sizes and preview compared |
+| SD4.5 | Windows executable resources | `build.rs` + build-only `embed-resource` 3.0.12: icon, VERSIONINFO (ProductName/FileDescription SyntaxDesk, OriginalFilename `jsonfmt-gui.exe`, version from Cargo.toml) | COMPLETE | – | `tests/resources.rs` (every `icon.ico` image and the version strings are in the exe); `(Get-Item).VersionInfo` and the extracted icon checked by hand on Windows 11 |
+| SD4.6 | Packaging metadata | `product-name = "SyntaxDesk"`; Debian `package-name = "json-formatter"` pinned (the published v0.2.1 control file says `Package: json-formatter`; docs said `jsonfmt-gui`, corrected); desktop file stays `jsonfmt-gui.desktop`; installer icon; Homebrew cask `SyntaxDesk.app` (token unchanged, zap removes the preferences); WinGet PackageName SyntaxDesk + AppsAndFeaturesEntries (identifier unchanged); DMG volume SyntaxDesk | NEEDS REVIEW | macOS `.app`/DMG and Linux `.deb` not built here (Windows only) | `tests/resources.rs`; Windows installer built locally |
+| SD4.7 | Installer migration | NSIS template copied from cargo-packager 0.11.8 (`packaging/nsis/`, MIT) with 4 marked changes: remove a validated JSON Formatter v0.2.x install only after the new one is complete (every file and registry value written; Phase 5 gate), shortcuts without explicit AppUserModelID, uninstaller icon | NEEDS REVIEW | **not run on any machine yet**: needs the CI job `installer-windows` (added, not triggered) or a disposable VM | `makensis` compiles it; `scripts/test-installer-migration-windows.ps1` (upgrade, unexpected folder/publisher, failing old uninstaller, reinstall, uninstall keeps preferences) |
+| SD4.8 | Scripts and updater | `install.ps1` knows both folders and finds the installed version's folder; `install.sh` installs `SyntaxDesk.app`, falls back to `JSON Formatter.app` for v0.2.x images, removes the old bundle it installed; updater steps say SyntaxDesk; smoke and e2e scripts use the new folder | COMPLETE | e2e scripts run only in the release workflow | `test-install.ps1` 54/54 in PowerShell 7 and 5.1; `test-install.sh` 94/94 (new rename tests); core update tests |
+| SD4.9 | Branding texts | `jsonfmt-gui --help` header, update-dialog refusal, docs, README, INSTALL, TROUBLESHOOTING, CLI.md, PRIVACY | COMPLETE | `jsonfmt-gui --version`, `jsonfmt --version`, the update headline "JSON Formatter X is up to date" and the release title are unchanged (compatibility / release decision) | launch test pins `--version` and the help header |
+| SD4.10 | Screenshots and verification | `assets/design/screenshots/phase4/` (01–09 rendered by `shell_screenshots --phase4`; 10 the dev build's own window with its title-bar icon) | NEEDS REVIEW | installed-application branding (Start menu, taskbar, pinning, Alt+Tab, Explorer, Installed apps, installer and uninstaller UI, macOS, Linux) **not observed**: no disposable machine; manual click-through of the new controls **not performed** (no desktop-automation tool in this session), so those behaviours rest on state and view tests only | images reviewed |
+
+**Phase 4 measurements (2026-12-11, Windows 11 x64, release builds, this machine):**
+
+- Full gate `pwsh scripts/check.ps1`: 495 passed, 0 failed, 2 ignored (Phase 3: 444/0/2).
+- `jsonfmt-gui.exe` 14,773,760 bytes (Phase 3: 14,575,104; +198,656, of which ~108 KB is the
+  embedded icon); `jsonfmt.exe` 3,220,480 bytes; local NSIS installer 6,695,690 bytes
+  (published v0.2.1 installer: 6,225,642).
+- Start-up: ~~the main window exists 30–36 ms after process start~~ **withdrawn in Phase 5**:
+  `MainWindowHandle` is a hidden window iced creates first, not the visible one. Corrected
+  figures are in the Phase 5 measurements below.
+- GUI engine path, measured through the GUI's own `worker` functions in a throw-away release
+  example (not the CLI), 2,345,561-byte input of 20,000 objects, best of 5: Format 99 ms, to XML
+  106 ms, to YAML 99 ms, to TypeScript 98 ms; JSON Diff + JSON Patch (`worker::compare`, two
+  2.3 MB documents, 200 changes) 247 ms.
+- Highlighting, all lines of those outputs (an upper bound: iced highlights only lines it lays
+  out): JSON 300,002 lines 25 ms (0.08 µs/line), XML 300,003 lines 46 ms (0.15 µs/line), YAML
+  220,000 lines 23 ms (0.10 µs/line); plain-text baseline 2–3 ms. The TypeScript output of that
+  sample is 20 lines (one interface); its per-line cost was 0.14 µs.
+- Not measured: frame times while scrolling and typing in the live window.
+
+**Release-notes draft additions (Phase 4, not final):** JSON Formatter is now SyntaxDesk, with
+a new icon in the app, installer, Start menu and shortcuts; the `jsonfmt` command, package names
+and update channel are unchanged. Upgrading on Windows replaces a JSON Formatter v0.2.x
+installation in place: the new version is installed first and the old one is removed only if it
+is the expected unmodified per-user installation. Indentation can be any width from 1 to 16
+spaces or a tab. XML, YAML and TypeScript output are syntax-highlighted. Theme, indentation,
+sort keys, CSV formula safety, the sidebar and the panel split are remembered between sessions
+(documents never are), with *Reset to defaults* in Settings.
+
+**Phase 4 requirements as recorded before approval:** integrate the
+approved Structured logo (`assets/brand/`, master SVG and size variants are the source of truth,
+not regenerated) in the installed application: Windows executable icon resources and version
+metadata (build-only resource embedding), window and title bar, Start menu, desktop shortcut,
+taskbar and pinned taskbar (investigate grouping), Alt+Tab, Explorer, Installed apps and
+Programs and Features, installer executable and UI, uninstaller, About dialog; macOS `.app`,
+Finder, Dock, bundle metadata and DMG with the bundle id unchanged; Linux desktop entry,
+launcher, icons and window icon with the Debian package name and desktop-file id unchanged. No
+new runtime dependency without approval, no icon-cache or system-setting changes, no unrelated
+registry edits. Verify with real packaged builds and screenshots; report platforms that could
+not be verified. The production icon replacement still needs visual approval. Review
+`--help`, `--version`, installer and update texts together with scripts that parse them; keep
+every identifier (crate and executable names, bundle id, WinGet id, Debian name, Homebrew cask
+token, release asset names, repository and update URLs). Never modify or uninstall the
+maintainer's installed application.
+
+### v0.3.0: SyntaxDesk modernization, Phase 5 (validation and refinement)
+
+Approved 2026-12-11. Not committed; no version bump, tag or release. **Milestone status:
+implementation complete with validation pending** (the pending items need GitHub CI runs of
+this branch or a disposable machine; see SD5.3, SD5.5–SD5.8).
+
+| ID | Item | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| SD5.1 | Dependency advisories | serde_json 1.0.154 → 1.0.157 (RUSTSEC-2026-0649, -0650, -0659; the affected `raw_value` feature and `bool`-keyed maps are not used); serde/serde_core/serde_derive 1.0.229 (yanked) → 1.0.230; ttf-parser (unmaintained, RUSTSEC-2026-0192) replaced by `skrifa` 0.42 in the GUI's icon-font tests (dev-only; already in the lock file through iced); jsonschema 0.64.1 → 0.65.0 (dev-only; 0.64.1 no longer compiled against serde_json 1.0.157's `arbitrary_precision`) | COMPLETE | ttf-parser remains a transitive dependency of iced (outside the `unmaintained = "workspace"` scope); narrow `cargo update -p … --precise` only | `cargo deny --locked check`: advisories, bans, licenses, sources ok; full gate |
+| SD5.2 | Branding texts | update headline "SyntaxDesk X is up to date", release title "SyntaxDesk vX", CLI.md intro, release-notes macOS line; the release key label, `--version` outputs, identifiers and historical texts unchanged on purpose | COMPLETE | – | core, CLI unit and `tests/update.rs` pin the headline |
+| SD5.3 | Installer migration hardening | the old installation is removed only when every file and registry value of the new one was written (NSIS silently "ignores" an unwritable file); otherwise a warning and the old one is kept. Migration test script: fresh install, `/NS`, unrelated installs kept, missing old uninstaller, incomplete install and recovery. CI job `installer-windows` uses the **signed published v0.2.1 setup** (verified against `SHA256SUMS.sig` with the repository key) | NEEDS REVIEW | **not yet run on GitHub** | NSIS error-flag behaviour reproduced locally with a minimal installer; installer compiles; script parses in PowerShell 5.1 |
+| SD5.4 | Linux portable icon | the Linux portable archive ships `jsonfmt-gui.png` (256 px); `install.sh` points the desktop entry at it, falls back to `accessories-text-editor` for older archives; verifier expects it | COMPLETE (scripts) | not observed on a Linux desktop; desktop environments may cache icons until the next login | `test-install.sh` 99/99, `test-release-verify.sh` 39/39, archive built with stand-in binaries |
+| SD5.5 | Installed branding evidence | `scripts/capture-installed-branding-windows.ps1` (CI or `-DisposableMachine` only): installer page, saved icons, desktop, title bar and taskbar, Alt+Tab, Start menu, Explorer, Installed apps, Programs and Features, uninstaller page; artifact uploaded by `installer-windows` | NEEDS REVIEW | **no installed-application screenshot exists yet**; pinning, grouping (AUMID) and macOS/Linux need [MANUAL_QA.md](MANUAL_QA.md) section B/C | – |
+| SD5.6 | Cross-platform packages | CI job `packages` (Linux `.deb`, macOS arm64 and x64 `.app`/`.dmg`): release scripts, release verifier with GUI launch, identifier and icon checks, `.deb` install/remove | NEEDS REVIEW | **not yet run**; macOS and Linux results are unverified | – |
+| SD5.7 | UI review against UI2 | fixed: Ctrl+K hint in the empty search field; thin scrollbar on the collapsed rail (the default covered icons at 640×420). Line-number gutter and native title bar remain documented deviations | COMPLETE | – | `assets/design/screenshots/phase5/`; full gate |
+| SD5.8 | Manual QA | [MANUAL_QA.md](MANUAL_QA.md): A1–A41 (development build, isolated settings), B1–B19 (disposable Windows VM), C1–C4 (macOS, Linux) | NOT STARTED | needs a person at a desktop; OS theme change left to the maintainer | – |
+| SD5.9 | Settings review | `preferences.rs` and PRIVACY.md reviewed; only the 6 display preferences are stored; release builds read `%APPDATA%\SyntaxDesk\settings.toml` and launches without changes wrote nothing | COMPLETE | – | `preferences` and `persistence` tests; observed on this machine |
+| SD5.11 | Simplified update notification | the update dialog no longer renders release notes: *A new update is available* (installed and latest versions, Later / Update instructions / Open GitHub Releases), *You're up to date* (version, OK), titled failure states, *Checking…*; *Update instructions* per platform and installation from core `terminal_update` (install scripts only for their default locations and stable releases, package-manager commands, the `.deb` command, otherwise the existing download steps or the installation guide) with Copy command. Checking, comparison, eligibility, link checks, CLI output and `--json` unchanged; `UPDATE_GUIDE` is the one new address the app may open | COMPLETE (Windows-rendered) | the commands are documented mechanisms but were not executed in this review; macOS/Linux rendering not observed | core `terminal_update_names_only_documented_mechanisms`; GUI `view/tests.rs` `update_dialog` (7: versions and official link, release description never shown, up to date, instructions per method, failures and checking, About, both themes); `app/tests.rs` (instructions state, guide link); `effects.rs` link guard; `assets/design/screenshots/update-dialog/` |
+| SD5.10 | Ignored tests | `generation` TypeScript compile (needs Deno): **passed** 2026-12-11; `jsonpath_cts` against the current official suite (`cts.json` downloaded 2026-12-11, SHA-256 `9041d15d…eede858`): **681 passed, 2 failed, 70 skipped**. Both failures are upstream cases added since 2026-12-02: whitespace inside a singular-query segment in a filter (`$[?@[ 0 ] == 1]`, `$[?@['a' ] == 1]`) must be rejected; jsonfmt accepts it. Existing parser gap (JSONPath code unchanged in this milestone), not a regression | NEEDS REVIEW | fix in the JSONPath parser as a separate task (out of the UI milestone's scope) | `JSONFMT_CTS=… cargo test -p jsonfmt-core --test jsonpath_cts -- --ignored` | `cargo test -p jsonfmt-core --test generation -- --ignored` |
+
+**Phase 5 measurements (2026-12-11, Windows 11 x64, release builds, this machine; the visible
+window found by title, the first frame by `PrintWindow` showing more than a few colours):**
+
+| Build | Visible window after start | First rendered frame | Idle working set / private | With a 2.3 MB file |
+|---|---|---|---|---|
+| Phase 5 | ~1.15–1.2 s warm (2.0 s cold) | ~60 ms after the window | 222 MB / 235 MB | 596 MB / 650 MB |
+| published v0.2.1 (portable) | ~1.16–1.21 s (2.46 s cold) | ~1.21–1.27 s after start | 211 MB / 225 MB | 601 MB / 656 MB |
+
+No start-up or large-file regression; idle memory ~11 MB higher (bundled fonts and icons). The
+Phase 4 worker and highlighting timings stand. Not measured: frame times while typing or
+scrolling. Sizes: `jsonfmt-gui.exe` 14,772,736 bytes (Phase 4: 14,773,760), `jsonfmt.exe`
+3,220,480 (unchanged), local NSIS installer 6,696,594 (Phase 4: 6,695,690); measured before the
+update-dialog change. Gate: 505 passed, 0 failed, 2 ignored (after the update dialog; 495 before).
+
+**Release-notes draft additions (Phase 5, not final):** security updates of serde_json; on
+Windows, an upgrade that cannot replace every file (for example while the app is running) now
+keeps the earlier JSON Formatter installation and says so; the Linux portable download includes
+the app icon for its desktop entry. The update dialog is simpler: it shows the installed and latest versions, links to
+the GitHub release page and gives the update command or steps for your installation; the full
+release notes stay on GitHub.
+
 ### v0.3.0 backlog
 
 | ID | Task | Implementation | Status | Missing / concerns | Verification |

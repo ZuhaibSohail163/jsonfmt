@@ -13,6 +13,11 @@ Commands:
   - jsonfmt
   - jsonfmt-gui
 ReleaseDate: "@RELEASE_DATE@"
+# The Installed apps entry the installer writes (v0.2.x: "JSON Formatter"), so WinGet matches
+# the installed app to this package after the rename (ADR 0016).
+AppsAndFeaturesEntries:
+  - DisplayName: SyntaxDesk
+    Publisher: Zuhaib Sohail
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v@VERSION@/jsonfmt-@VERSION@-win-x64-setup.exe

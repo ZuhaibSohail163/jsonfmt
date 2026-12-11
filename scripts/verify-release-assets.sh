@@ -141,6 +141,8 @@ check_archive() { # asset target kind(cli|portable)
   local label="$a"
   local expected=("$(exe "$t" jsonfmt)" LICENSE README.md CLI.md THIRD-PARTY-NOTICES.html)
   [[ "$kind" == portable ]] && expected+=("$(exe "$t" jsonfmt-gui)" GUI.md)
+  # Linux portable archives also carry the desktop-entry icon (package-portable.sh).
+  [[ "$kind" == portable && "$t" == *linux* ]] && expected+=(jsonfmt-gui.png)
   # The archive is extracted only if its listing passes every check below (listing_ok): an
   # unexpected entry, an unsafe name, a link or another non-regular member is never written.
   local want got listing_ok=1

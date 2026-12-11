@@ -24,7 +24,7 @@ csv = "1.3"
 serde_yaml_ng = "0.10"
 # Independent JSON Schema validator for the generated schemas (tests only;
 # network/file resolution disabled).
-jsonschema = { version = "0.64", default-features = false, features = ["arbitrary-precision"] }
+jsonschema = { version = "0.65", default-features = false, features = ["arbitrary-precision"] }
 
 [lints]
 workspace = true

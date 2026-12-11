@@ -12,7 +12,7 @@
 # The image has no licence agreement (cargo-packager's create-dmg adds LICENSE as one), so it
 # mounts without a prompt; LICENSE stays inside the app (Contents/Resources).
 #
-# Usage: bash scripts/package-dmg.sh <target> <path/to/JSON Formatter.app> <out-dir>
+# Usage: bash scripts/package-dmg.sh <target> <path/to/SyntaxDesk.app> <out-dir>
 set -euo pipefail
 [[ $# -eq 3 ]] || { echo "usage: package-dmg.sh <target> <app-bundle> <out-dir>" >&2; exit 2; }
 target="$1"; app="${2%/}"; mkdir -p "$3"; out="$(cd "$3" && pwd)"
@@ -25,7 +25,7 @@ version="$(workspace_version)"
 dmg="$out/jsonfmt-${version}-$(platform_id "$target").dmg"
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-stage="$tmp/JSON Formatter"
+stage="$tmp/SyntaxDesk"
 mkdir -p "$stage"
 ditto --norsrc --noextattr "$app" "$stage/$(basename "$app")"
 bundle="$stage/$(basename "$app")"
@@ -42,6 +42,6 @@ codesign --display --verbose=2 "$bundle" 2>&1 | grep -E '^(Identifier|Signature|
 
 ln -s /Applications "$stage/Applications"
 rm -f "$dmg"
-hdiutil create -quiet -volname "JSON Formatter" -srcfolder "$stage" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$dmg"
+hdiutil create -quiet -volname "SyntaxDesk" -srcfolder "$stage" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$dmg"
 hdiutil verify -quiet "$dmg"
 ls -la "$dmg"

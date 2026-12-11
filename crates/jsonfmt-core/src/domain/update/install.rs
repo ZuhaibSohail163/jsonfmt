@@ -84,7 +84,8 @@ impl Platform {
 /// How the running copy of jsonfmt was installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallMethod {
-    /// Per-user NSIS installer (`%LOCALAPPDATA%\JSON Formatter`, with `uninstall.exe`).
+    /// Per-user NSIS installer (`%LOCALAPPDATA%\SyntaxDesk`; `%LOCALAPPDATA%\JSON Formatter` up to
+    /// v0.2.x), with `uninstall.exe` next to the executables.
     WindowsInstaller,
     /// Extracted Windows portable archive (GUI + CLI, no installer).
     WindowsPortable,
@@ -92,7 +93,7 @@ pub enum InstallMethod {
     LinuxDeb,
     /// Extracted Linux portable archive (GUI + CLI).
     LinuxPortable,
-    /// `JSON Formatter.app` from the macOS disk image.
+    /// `SyntaxDesk.app` (`JSON Formatter.app` up to v0.2.x) from the macOS disk image.
     MacApp,
     /// Extracted CLI-only archive (only the `jsonfmt` command).
     CliArchive,
@@ -410,7 +411,7 @@ pub fn instructions(
     match installation.method {
         InstallMethod::WindowsInstaller => {
             steps.push(format!(
-                "Close JSON Formatter, then run {name}. It updates the existing installation in place and keeps the PATH entry."
+                "Close SyntaxDesk, then run {name}. It updates the existing installation in place and keeps the PATH entry."
             ));
             steps.push(
                 "Windows may warn that the installer is not signed; continue only if the SHA-256 matches."
@@ -419,7 +420,7 @@ pub fn instructions(
         }
         InstallMethod::WindowsPortable | InstallMethod::LinuxPortable => {
             steps.push(format!(
-                "Extract it to a new folder, close JSON Formatter, then replace the files in {folder} with the extracted ones."
+                "Extract it to a new folder, close SyntaxDesk, then replace the files in {folder} with the extracted ones."
             ));
         }
         InstallMethod::LinuxDeb => {
@@ -427,7 +428,7 @@ pub fn instructions(
         }
         InstallMethod::MacApp => {
             steps.push(format!(
-                "Quit JSON Formatter, open {name} and drag JSON Formatter to Applications, replacing the old copy."
+                "Quit SyntaxDesk, open {name} and drag SyntaxDesk to Applications, replacing the old copy."
             ));
             steps.push(
                 "macOS may block the first launch because the app is not notarized; see TROUBLESHOOTING.md."
@@ -441,6 +442,131 @@ pub fn instructions(
         }
     }
     steps
+}
+
+/// One-step install script command for Windows, as documented in docs/INSTALL.md. Running the
+/// script again updates an installation it can manage: it verifies the signed `SHA256SUMS`
+/// before it changes anything.
+pub const INSTALL_SCRIPT_WINDOWS: &str =
+    "irm https://raw.githubusercontent.com/ZuhaibSohail163/jsonfmt/main/install.ps1 | iex";
+/// One-step install script command for macOS and Linux, as documented in docs/INSTALL.md.
+pub const INSTALL_SCRIPT_UNIX: &str =
+    "curl -fsSL https://raw.githubusercontent.com/ZuhaibSohail163/jsonfmt/main/install.sh | sh";
+/// The upgrade section of the installation guide, for installations whose update method is not
+/// known reliably.
+pub const UPDATE_GUIDE: &str =
+    "https://github.com/ZuhaibSohail163/jsonfmt/blob/main/docs/INSTALL.md#upgrade";
+
+/// The shell a terminal command is meant for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shell {
+    /// Windows PowerShell 5.1 or PowerShell 7.
+    PowerShell,
+    /// `sh` in a macOS or Linux terminal.
+    Posix,
+}
+
+/// How to update the running installation from a terminal, for the desktop app's update
+/// dialog. Only existing, documented mechanisms are named; nothing here runs a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalUpdate {
+    /// The install script updates this installation (default location, stable release).
+    Script {
+        /// [`INSTALL_SCRIPT_WINDOWS`] or [`INSTALL_SCRIPT_UNIX`].
+        command: &'static str,
+        /// Where to run it.
+        shell: Shell,
+    },
+    /// The package manager that owns the installation updates it.
+    PackageManager {
+        /// The package manager's upgrade command.
+        command: String,
+    },
+    /// Download `file` from the release, then install it with `command`.
+    AfterDownload {
+        /// The release asset to download.
+        file: String,
+        /// The command that installs it.
+        command: String,
+    },
+    /// No terminal command applies; download the update from the release page.
+    Download,
+    /// A development build: update the source and rebuild.
+    Rebuild,
+    /// The installation method is not known reliably: see [`UPDATE_GUIDE`].
+    SeeGuide,
+}
+
+/// Chooses the terminal update for `installation`. The install scripts are named only for the
+/// locations they install to by default, and never for a pre-release (they install the latest
+/// stable release); anything else falls back to the release page or the guide.
+pub fn terminal_update(
+    release: &Release,
+    installation: &Installation,
+    download: &Download,
+) -> TerminalUpdate {
+    if let Download::PackageManager { command } = download {
+        return TerminalUpdate::PackageManager {
+            command: command.clone(),
+        };
+    }
+    let path = installation.exe.replace('\\', "/");
+    let stable = !release.prerelease;
+    match installation.method {
+        InstallMethod::WindowsInstaller
+            if stable
+                && path
+                    .to_ascii_lowercase()
+                    .contains("/appdata/local/syntaxdesk/") =>
+        {
+            TerminalUpdate::Script {
+                command: INSTALL_SCRIPT_WINDOWS,
+                shell: Shell::PowerShell,
+            }
+        }
+        InstallMethod::MacApp if stable && in_user_applications(&path) => TerminalUpdate::Script {
+            command: INSTALL_SCRIPT_UNIX,
+            shell: Shell::Posix,
+        },
+        InstallMethod::LinuxPortable if stable && path.contains("/.local/share/jsonfmt/") => {
+            TerminalUpdate::Script {
+                command: INSTALL_SCRIPT_UNIX,
+                shell: Shell::Posix,
+            }
+        }
+        InstallMethod::LinuxDeb => match download {
+            Download::Asset(asset) => TerminalUpdate::AfterDownload {
+                file: asset.name.clone(),
+                command: format!("sudo apt install ./{}", asset.name),
+            },
+            _ => TerminalUpdate::Download,
+        },
+        InstallMethod::WindowsInstaller
+        | InstallMethod::WindowsPortable
+        | InstallMethod::MacApp
+        | InstallMethod::LinuxPortable => TerminalUpdate::Download,
+        InstallMethod::Development => TerminalUpdate::Rebuild,
+        _ => TerminalUpdate::SeeGuide,
+    }
+}
+
+/// `~/Applications/<name>.app`, where `install.sh` puts the app (not `/Applications`, where a
+/// disk image is usually dragged to).
+fn in_user_applications(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/Users/") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let (Some(user), Some(apps), Some(bundle), Some("Contents"), Some("MacOS")) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    !user.is_empty() && apps == "Applications" && bundle.ends_with(".app")
 }
 
 fn folder_of(exe: &str) -> String {
@@ -492,6 +618,21 @@ mod tests {
                     ..facts(win)
                 },
                 WindowsInstaller,
+            ),
+            // v0.3.0 installs into the SyntaxDesk folder; the layout decides, not the name.
+            (
+                Os::Windows,
+                InstallFacts {
+                    is_gui: true,
+                    has_uninstaller: true,
+                    ..facts(r"C:\Users\a\AppData\Local\SyntaxDesk\jsonfmt-gui.exe")
+                },
+                WindowsInstaller,
+            ),
+            (
+                Os::MacOs,
+                facts("/Applications/SyntaxDesk.app/Contents/MacOS/jsonfmt"),
+                MacApp,
             ),
             (
                 Os::Windows,
@@ -737,7 +878,7 @@ mod tests {
         );
         assert!(steps[1].contains(&"ab".repeat(32)));
         assert!(steps[2].contains("gh attestation verify"));
-        assert!(steps.iter().any(|s| s.contains("Close JSON Formatter")));
+        assert!(steps.iter().any(|s| s.contains("Close SyntaxDesk")));
 
         let cli = Installation {
             method: InstallMethod::CliArchive,
@@ -795,5 +936,154 @@ mod tests {
             steps.last().unwrap(),
             "Install it with: sudo apt install ./jsonfmt-0.3.0-linux-x64.deb"
         );
+    }
+
+    #[test]
+    fn terminal_update_names_only_documented_mechanisms() {
+        let at = |method, exe: &str| Installation {
+            method,
+            exe: exe.into(),
+        };
+        let r = release_with(&[
+            "jsonfmt-0.3.0-win-x64-setup.exe",
+            "jsonfmt-0.3.0-win-x64-portable.zip",
+            "jsonfmt-0.3.0-linux-x64.deb",
+            "jsonfmt-0.3.0-linux-x64-portable.tar.gz",
+            "jsonfmt-0.3.0-osx-arm64.dmg",
+        ]);
+        let tu = |i: &Installation, os, arch| {
+            let d = choose_download(&r, Platform::from_consts(os, arch), i.method);
+            terminal_update(&r, i, &d)
+        };
+        let windows_script = TerminalUpdate::Script {
+            command: INSTALL_SCRIPT_WINDOWS,
+            shell: Shell::PowerShell,
+        };
+        let unix_script = TerminalUpdate::Script {
+            command: INSTALL_SCRIPT_UNIX,
+            shell: Shell::Posix,
+        };
+        let cases = [
+            // The per-user installer's default folder: the install script updates it.
+            (
+                at(
+                    InstallMethod::WindowsInstaller,
+                    r"C:\Users\a\AppData\Local\SyntaxDesk\jsonfmt-gui.exe",
+                ),
+                "windows",
+                windows_script.clone(),
+            ),
+            // Installed elsewhere: the script would install a second copy.
+            (
+                at(
+                    InstallMethod::WindowsInstaller,
+                    r"D:\Tools\SyntaxDesk\jsonfmt-gui.exe",
+                ),
+                "windows",
+                TerminalUpdate::Download,
+            ),
+            (
+                at(InstallMethod::WindowsPortable, r"D:\sd\jsonfmt-gui.exe"),
+                "windows",
+                TerminalUpdate::Download,
+            ),
+            (
+                at(
+                    InstallMethod::MacApp,
+                    "/Users/a/Applications/SyntaxDesk.app/Contents/MacOS/jsonfmt-gui",
+                ),
+                "macos",
+                unix_script.clone(),
+            ),
+            // Dragged from the disk image to /Applications.
+            (
+                at(
+                    InstallMethod::MacApp,
+                    "/Applications/SyntaxDesk.app/Contents/MacOS/jsonfmt-gui",
+                ),
+                "macos",
+                TerminalUpdate::Download,
+            ),
+            (
+                at(
+                    InstallMethod::LinuxPortable,
+                    "/home/a/.local/share/jsonfmt/jsonfmt-gui",
+                ),
+                "linux",
+                unix_script,
+            ),
+            (
+                at(InstallMethod::LinuxPortable, "/opt/sd/jsonfmt-gui"),
+                "linux",
+                TerminalUpdate::Download,
+            ),
+            (
+                at(InstallMethod::LinuxDeb, "/usr/bin/jsonfmt-gui"),
+                "linux",
+                TerminalUpdate::AfterDownload {
+                    file: "jsonfmt-0.3.0-linux-x64.deb".into(),
+                    command: "sudo apt install ./jsonfmt-0.3.0-linux-x64.deb".into(),
+                },
+            ),
+            (
+                at(
+                    InstallMethod::HomebrewCask,
+                    "/opt/homebrew/Caskroom/jsonfmt-gui/0.2.1/SyntaxDesk.app/Contents/MacOS/jsonfmt-gui",
+                ),
+                "macos",
+                TerminalUpdate::PackageManager {
+                    command: "brew upgrade --cask jsonfmt-gui".into(),
+                },
+            ),
+            (
+                at(
+                    InstallMethod::WinGet,
+                    r"C:\Users\a\AppData\Local\Microsoft\WinGet\Packages\x\jsonfmt-gui.exe",
+                ),
+                "windows",
+                TerminalUpdate::PackageManager {
+                    command: "winget upgrade --id ZuhaibSohail.JSONFormatter".into(),
+                },
+            ),
+            (
+                at(
+                    InstallMethod::Development,
+                    "/src/target/release/jsonfmt-gui",
+                ),
+                "linux",
+                TerminalUpdate::Rebuild,
+            ),
+            (
+                at(InstallMethod::Unknown, "/somewhere/jsonfmt-gui"),
+                "linux",
+                TerminalUpdate::SeeGuide,
+            ),
+        ];
+        for (installation, os, expected) in cases {
+            assert_eq!(
+                tu(&installation, os, "x86_64"),
+                expected,
+                "{installation:?}"
+            );
+        }
+        // The scripts install the latest stable release, so a pre-release is downloaded.
+        let mut pre = r.clone();
+        pre.prerelease = true;
+        let i = at(
+            InstallMethod::WindowsInstaller,
+            r"C:\Users\a\AppData\Local\SyntaxDesk\jsonfmt-gui.exe",
+        );
+        let d = choose_download(&pre, Platform::from_consts("windows", "x86_64"), i.method);
+        assert_eq!(terminal_update(&pre, &i, &d), TerminalUpdate::Download);
+        // The commands are the documented ones, on the official repository.
+        for c in [INSTALL_SCRIPT_WINDOWS, INSTALL_SCRIPT_UNIX, UPDATE_GUIDE] {
+            assert!(c.contains("ZuhaibSohail163/jsonfmt/"), "{c}");
+        }
+        assert!(!in_user_applications(
+            "/Users//Applications/x.app/Contents/MacOS/y"
+        ));
+        assert!(!in_user_applications(
+            "/Users/a/Desktop/x.app/Contents/MacOS/y"
+        ));
     }
 }

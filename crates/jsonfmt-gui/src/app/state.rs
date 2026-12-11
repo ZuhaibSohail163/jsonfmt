@@ -3,13 +3,15 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use iced::window;
 use jsonfmt_core::domain::update::{ReleaseChannel, UpdateCheckError, UpdateReport};
-use jsonfmt_core::{DomainError, human_bytes};
+use jsonfmt_core::{DomainError, IndentStyle, OutputFormat, human_bytes};
 
 use crate::highlight::Language;
+use crate::preferences::{Preferences, SaveGate};
+use crate::theme::{CLOUD, MIDNIGHT, Tokens};
 use crate::worker::Operation;
 
 /// Files larger than this open in read-only "large file" mode: the editor
@@ -34,13 +36,14 @@ pub enum ThemeChoice {
 impl ThemeChoice {
     pub const ALL: [ThemeChoice; 3] = [Self::System, Self::Light, Self::Dark];
 
-    /// `None` lets iced follow the OS color scheme; iced falls back to a
-    /// readable default theme when the OS preference cannot be detected.
-    pub fn theme(self) -> Option<iced::Theme> {
+    /// The design-system theme to use. "System" follows the operating system's light or dark
+    /// preference (`os`); while that is unknown it uses Midnight Dark, the primary theme.
+    pub fn tokens(self, os: iced::theme::Mode) -> &'static Tokens {
         match self {
-            Self::System => None,
-            Self::Light => Some(iced::Theme::Light),
-            Self::Dark => Some(iced::Theme::Dark),
+            Self::Light => &CLOUD,
+            Self::Dark => &MIDNIGHT,
+            Self::System if os == iced::theme::Mode::Light => &CLOUD,
+            Self::System => &MIDNIGHT,
         }
     }
 }
@@ -48,9 +51,9 @@ impl ThemeChoice {
 impl std::fmt::Display for ThemeChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::System => "System theme",
-            Self::Light => "Light",
-            Self::Dark => "Dark",
+            Self::System => "System",
+            Self::Light => "Cloud Light",
+            Self::Dark => "Midnight Dark",
         })
     }
 }
@@ -59,6 +62,8 @@ impl std::fmt::Display for ThemeChoice {
 pub enum StatusLevel {
     Info,
     Success,
+    /// Something did not work as intended, but nothing was lost (e.g. settings not saved).
+    Warning,
     Error,
 }
 
@@ -146,12 +151,17 @@ pub struct Running {
     pub op: Activity,
     /// Input revision the job was started from.
     pub revision: u64,
+    /// The conversion target when the job started: its output is labeled, saved and
+    /// highlighted as this format even if another target is selected meanwhile.
+    pub target: OutputFormat,
     pub started: Instant,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
     pub full: Arc<String>,
+    /// The operation that produced it; shown when another tool is selected.
+    pub producer: Activity,
     pub label: String,
     pub extension: &'static str,
     /// How the output pane highlights the text (Task 1062).
@@ -159,6 +169,37 @@ pub struct Output {
     /// Input revision this output was produced from.
     pub revision: u64,
     pub truncated: bool,
+}
+
+/// Size of the whole input, kept up to date on every change so the status bar never has to
+/// scan or copy the document while drawing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputStats {
+    pub bytes: usize,
+    pub lines: usize,
+    /// Empty or only whitespace.
+    pub blank: bool,
+}
+
+impl Default for InputStats {
+    fn default() -> Self {
+        Self {
+            bytes: 0,
+            lines: 1,
+            blank: true,
+        }
+    }
+}
+
+impl InputStats {
+    /// Statistics of a complete text (large inputs; counted once when loaded).
+    pub fn of_text(text: &str) -> Self {
+        Self {
+            bytes: text.len(),
+            lines: text.bytes().filter(|b| *b == b'\n').count() + 1,
+            blank: text.trim().is_empty(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +215,47 @@ pub enum RightPane {
     Output,
     /// The tree view of the input (Task 1061).
     Tree,
+}
+
+/// How the JSON Diff tool shows a comparison. Both renderings come from the same core
+/// comparison; the output (and so Copy and Save) is always the one shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiffView {
+    /// One line per difference plus a summary (`jsonfmt diff`).
+    #[default]
+    Differences,
+    /// RFC 6902 JSON Patch (`jsonfmt diff --format json-patch`).
+    Patch,
+}
+
+/// The last comparison, kept while the output shows one of its renderings so the JSON Diff
+/// tool can switch between them without comparing again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompareResult {
+    pub reports: Arc<crate::worker::Comparison>,
+    /// "clipboard text" or the file name.
+    pub with: String,
+    /// Input revision the comparison was made from.
+    pub revision: u64,
+}
+
+/// The result of the last Validate, shown by the JSON Validator workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Validation {
+    /// Input revision that was validated.
+    pub revision: u64,
+    pub outcome: ValidationOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ValidationOutcome {
+    /// Valid; the top-level kind ("object", "array", …).
+    Valid { kind: String },
+    /// Invalid: the engine's message and, for syntax errors, where.
+    Invalid {
+        message: String,
+        location: Option<(usize, usize)>,
+    },
 }
 
 /// Why a background task produced no result (ADR 0010, Task 1100). This is a
@@ -237,7 +319,7 @@ impl std::fmt::Display for HelpItem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::CheckForUpdates => "Check for updates…",
-            Self::About => "About JSON Formatter",
+            Self::About => "About SyntaxDesk",
         })
     }
 }
@@ -280,6 +362,8 @@ pub struct UpdateDialog {
     pub check: UpdateCheck,
     /// Id of the current check; results with another id are stale.
     pub check_id: u64,
+    /// The update instructions are shown instead of the summary (an available update only).
+    pub instructions: bool,
     /// Feedback for the last link or copy action, and whether it is an error.
     pub notice: Option<(String, bool)>,
 }
@@ -290,6 +374,7 @@ impl Default for UpdateDialog {
             include_prereleases: false,
             check: UpdateCheck::NotChecked,
             check_id: 0,
+            instructions: false,
             notice: None,
         }
     }
@@ -352,7 +437,51 @@ mod tests {
     #[test]
     fn theme_choices_have_labels() {
         let labels: Vec<String> = ThemeChoice::ALL.iter().map(ToString::to_string).collect();
-        assert_eq!(labels, ["System theme", "Light", "Dark"]);
+        assert_eq!(labels, ["System", "Cloud Light", "Midnight Dark"]);
         assert_eq!(ThemeChoice::default(), ThemeChoice::System);
     }
+}
+
+/// The indentation presets offered first; any other supported width is "Custom".
+pub const INDENTS: [IndentStyle; 4] = [
+    IndentStyle::Spaces(2),
+    IndentStyle::Spaces(4),
+    IndentStyle::Spaces(8),
+    IndentStyle::Tab,
+];
+
+/// Whether `indent` is one of the [`INDENTS`] presets.
+pub fn is_preset(indent: IndentStyle) -> bool {
+    INDENTS.contains(&indent)
+}
+
+/// How long preferences must stay unchanged before they are saved (a divider drag or a burst
+/// of clicks becomes one write).
+pub const PREFERENCES_DEBOUNCE: Duration = Duration::from_millis(400);
+
+/// Bookkeeping for saving preferences (ADR 0016). Each change gets a new generation; a save
+/// carries the generation it wrote, and the [`SaveGate`] skips any save older than the newest
+/// written one, so the file always ends with the latest preferences.
+#[derive(Debug, Clone, Default)]
+pub struct PreferenceSync {
+    /// The settings file, or `None` when nothing is remembered (no per-user folder, tests).
+    pub path: Option<PathBuf>,
+    pub gate: SaveGate,
+    /// The preferences as of the last change seen.
+    pub latest: Preferences,
+    pub generation: u64,
+    /// The newest generation confirmed written.
+    pub saved: u64,
+    /// A debounce timer is running.
+    pub timer: bool,
+    pub last_change: Option<Instant>,
+}
+
+/// A save of the preferences, executed off the UI thread.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreferenceWrite {
+    pub path: PathBuf,
+    pub generation: u64,
+    pub contents: String,
+    pub gate: SaveGate,
 }

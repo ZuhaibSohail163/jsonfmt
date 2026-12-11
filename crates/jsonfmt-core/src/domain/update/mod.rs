@@ -17,8 +17,9 @@ mod install;
 mod report;
 
 pub use install::{
-    Arch, AssetKind, Download, InstallFacts, InstallMethod, Installation, Os, Platform, asset_name,
-    choose_download, classify_installation, instructions,
+    Arch, AssetKind, Download, INSTALL_SCRIPT_UNIX, INSTALL_SCRIPT_WINDOWS, InstallFacts,
+    InstallMethod, Installation, Os, Platform, Shell, TerminalUpdate, UPDATE_GUIDE, asset_name,
+    choose_download, classify_installation, instructions, terminal_update,
 };
 pub use report::UpdateReport;
 

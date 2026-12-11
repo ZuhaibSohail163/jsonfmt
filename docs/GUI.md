@@ -1,4 +1,4 @@
-# JSON Formatter desktop app (`jsonfmt-gui`)
+# SyntaxDesk desktop app (`jsonfmt-gui`)
 
 The desktop app is built with [iced](https://iced.rs) 0.14 and uses the same engine as the
 `jsonfmt` CLI (see [SPEC.md §9](SPEC.md#9-intended-presentation-differences-between-gui-and-cli-task-1089)
@@ -6,7 +6,8 @@ for the few intentional presentation differences).
 
 ## Launching
 
-- From the Start menu / Applications / desktop entry: **JSON Formatter**.
+- From the Start menu / Applications / desktop entry: **SyntaxDesk** (releases up to v0.2.x:
+  *JSON Formatter*). The program is still called `jsonfmt-gui`.
 - From a terminal: `jsonfmt-gui` or `jsonfmt-gui data.json` (opens the file).
   `jsonfmt-gui --help` lists the keyboard shortcuts.
 - Each launch opens its own window. *Decision (Task 1042):* there is no single-instance
@@ -15,28 +16,110 @@ for the few intentional presentation differences).
 
 ## Layout
 
+*v0.3.0 (in development):* the window is titled **SyntaxDesk** and uses the SyntaxDesk shell
+(reference design UI2, [assets/design/](../assets/design/README.md); screenshots in
+[assets/design/screenshots/](../assets/design/screenshots/)). Installed names (Start menu,
+Installed apps, `SyntaxDesk.app`, the Linux launcher) say SyntaxDesk. `jsonfmt-gui --help`
+starts with "SyntaxDesk <version> (desktop app)", while `jsonfmt-gui --version` still prints
+`jsonfmt-gui <version>` because scripts compare it. The formatter tool keeps the name
+*JSON Formatter*.
+
 ```
-┌───────────────────────────────────────────────────────────────────────────────────┐
-│ [Format] [Minify] [Validate] [Convert] [to XML ▾] [Indent: 2 ▾] [☐ Sort keys]       │
-│ [Open…] [Paste (replace)] [New] [Save output…] [Copy output] [Help ▾] [System theme ▾] │
-│ JSONPath [$.items[*].name] ☐ Show paths [Run query] [Compare with file…] [Compare with clipboard] [Tree view] │
-│ ✓ Format done in 7 ms.                                                [Dismiss]   │
-├──────────────────────────────────────┬────────────────────────────────────────────┤
-│ Input · people.json (unsaved edits)  │ Output · JSON · 342 bytes      [Text][Tree] │
-│ editable, syntax-highlighted text    │ read-only text, or the read-only tree       │
-└──────────────────────────────────────┴────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│ { } SyntaxDesk │ File  Edit  View  Tools  Help                              [☀/☾]    │
+├──────────────────┬───────────────────────────────────────────────────────────────────┤
+│ [🔍 Search tools]«│ [{}] JSON Formatter                                               │
+│ JSON           ˄ │      Format, indent and organize JSON data.                       │
+│  {} Formatter    │ [Format] [Minify] [Validate] [Convert ▾] [Generate ▾] [Compare ▾] │
+│  ⇲  Minify       │ │ Indentation: [2 spaces ▾] [☐ Sort keys]                            │
+│  …               ├────────────────────────────────┬──────────────────────────────────┤
+│ CONVERTERS     ˄ │ Input · Untitled • unsaved 📂📋+│ Output · Format · JSON · 202 B ⧉💾│
+│ GENERATORS     ˄ │ editable, highlighted text     │ [Text][Tree] read-only text/tree │
+│                  ├────────────────────────────────┴──────────────────────────────────┤
+│ ⚙ Settings       │ 🔍 JSONPath [$.items[*].name]              [▷ Run Query] ☐ paths  │
+│ ↻ Check for Upd. │ ✓ Format done in 7 ms.  ✕   Ln 1, Col 1 | 14 lines | 202 bytes | … │
+│ ⓘ About  v0.2.1  │                                                                   │
+└──────────────────┴───────────────────────────────────────────────────────────────────┘
 ```
 
-- Below 760 px of width the panes stack vertically. The minimum window size is 480×360.
-- The "CSV formulas" picker appears only when CSV is the selected target.
-- Nothing is cut off at the right edge. The toolbar and tools rows wrap onto further lines in
-  narrow windows; the JSONPath box has a fixed width so the row can wrap. Status messages wrap,
-  including long file paths. The input and output text wraps inside its pane, also compact
-  (minified) JSON without spaces, which wraps inside long tokens when needed; the panes scroll
-  vertically, so there is no horizontal scrolling.
+- **Menu bar** (in the window, below the native OS title bar): File (New, Open…, Save output
+  as…, Exit), Edit (Paste (replace input), Copy output, Select all input), View (Search tools,
+  Collapse/Expand sidebar, Output as text, Input as tree, Theme: System / Cloud Light /
+  Midnight Dark), Tools (Format, Minify, Validate, Convert, JSONPath query… (opens that
+  workspace), Tree view of the input, Compare with file/clipboard, Cancel), Help (Keyboard
+  shortcuts and the existing Help items, About SyntaxDesk). The sun/moon button at the right
+  toggles light and dark. Menus close on Esc, on a click outside and on any shortcut.
+  Disabled entries follow the same rules as the toolbar.
+- **Sidebar**: tools grouped as JSON (Formatter, Minify, Validator, Tree Viewer, JSONPath Query,
+  Diff), Converters (to XML, CSV, YAML) and Generators (to TypeScript, JSON Schema); each group
+  collapses. The search box (Cmd/Ctrl+K, shown in the empty field as in UI2) filters by name, group and keywords; Enter opens the
+  first match. The footer holds Settings, Check for Updates and About SyntaxDesk with the
+  version. Cmd/Ctrl+B or the « button collapses it to an icon rail with tooltips.
+- **Selecting a tool never changes your data**: the input, its unsaved state, the output, a
+  running operation, the last validation verdict and a comparison all stay. Each tool has its
+  own workspace (below); the output panel names the operation that produced it, and output
+  from another tool's operation is labeled "Previous operation: …". Only an explicit action
+  (a primary button, a menu entry or a shortcut) runs anything.
+- **Toolbar**: one primary (blue) action per workspace and only the options that change its
+  result. Secondary buttons are neutral. In the Formatter, when the workspace is narrower than
+  900 px, Convert, Generate and Compare move into a **More ▾** menu; below 720 px Minify and
+  Validate move there too, so the toolbar fits on one row from 1280 px down (also at 1100 px
+  with the sidebar expanded). Every entry hidden from the toolbar is in More and in the Tools
+  menu.
+- **Panels**: Input and a result panel side by side with a draggable divider (25–75 %; the
+  position is remembered). In the Formatter the JSONPath bar sits below them.
+- **Status bar**: the last status message (dismissable) or the running operation with Cancel;
+  on the right, facts about the **input**: cursor line and column (columns count characters,
+  not bytes), line count, size, UTF-8, indentation setting and content type. A large file
+  shown as a preview reports its full size and line count, labeled "Preview: first 1 MiB"; the
+  read-only output has no cursor position. Counts are updated when the input changes, never
+  while drawing.
+- **Responsive**: the sidebar collapses to the rail automatically below 960 px of width (it can
+  still be opened; it then takes its width from the workspace until collapsed again); below 760 px the panels stack vertically; below 600 px
+  of height the header is compact. The minimum window size is 640×420.
+- **Settings** (sidebar footer): theme, indentation, sort keys and CSV formula safety, plus
+  *Reset to defaults*. They are remembered between launches, together with the sidebar state
+  and the divider position ([Preferences](#preferences-v030)).
+- Nothing is cut off at the right edge. The toolbar wraps onto further lines in narrow windows.
+  Status messages wrap, including long file paths. The input and output text wraps inside its
+  pane, also compact (minified) JSON without spaces, which wraps inside long tokens when
+  needed; the panes scroll vertically, so there is no horizontal scrolling.
 - Unavailable actions are disabled, and their tooltip says why (e.g. "Type, paste or open JSON
   to enable", "Run an operation to produce output first").
 - The output header shows "out of date (input changed)" after you edit the input.
+
+## Workspaces (v0.3.0)
+
+Every tool in the sidebar opens its own workspace over the same input and output. Screenshots:
+[assets/design/screenshots/phase3/](../assets/design/README.md#screenshots).
+
+| Workspace | Primary action | Options | Result panel |
+|---|---|---|---|
+| JSON Formatter | Format | Minify, Validate, Convert ▾, Generate ▾, Compare ▾ (or More ▾), Indentation, Sort keys; JSONPath bar below the panels (query field, Run Query, Show paths) | Output with *Text* / *Tree* |
+| JSON Minify | Minify | Sort keys | Output |
+| JSON Validator | Validate | – | Verdict card: "Valid JSON" with the top-level type, or "Invalid JSON" with line, column and the message. Nothing is shown as valid before validation has finished; a cancelled, superseded or crashed run leaves no verdict, and an edit marks the verdict out of date |
+| JSON Tree Viewer | Build tree / Refresh tree | Collapse all | Tree (lazy rows, 500-child chunks, virtual scrolling as below). The tree is rebuilt only when you ask; switching to the workspace or editing the input never rebuilds it |
+| JSONPath Query | Run Query (Enter also runs) | query field, Show paths | Results |
+| JSON Diff | Compare with file… | Compare with clipboard, Patch indentation | *Differences* / *JSON Patch* |
+| JSON to XML / CSV / YAML | Convert to XML / CSV / YAML | Indentation (not for CSV), Sort keys, CSV formulas (CSV only) | Output |
+| JSON to TypeScript / JSON Schema | Generate TypeScript / JSON Schema | Indentation, Sort keys | Output |
+
+The options are the same settings as in the Formatter and in Settings, and they are
+remembered between launches. They mean the same as in the CLI. YAML always indents with
+spaces: Tab is written as 2 spaces (the tooltip says so).
+
+**Indentation** offers 2, 4 and 8 spaces, Tab and *Custom…*. Custom shows a second drop-down
+with every width from 1 to 16 spaces, the same range as the CLI's `--indent`. The setting
+applies to every operation that indents: Format, the XML, YAML, TypeScript and JSON Schema
+conversions, query results and the JSON Patch view. The default is 2 spaces.
+
+**JSONPath** is available in two places, with the same engine and options:
+
+- the bar under the Formatter's panels;
+- the JSONPath Query workspace (sidebar, or Tools → JSONPath query…), whose toolbar has the
+  query field, Run Query and Show paths.
+
+Both run the query on the input and show the matches in the result panel.
 
 ## Type generation and JSONPath queries (Tasks 1058, 1059)
 
@@ -67,10 +150,21 @@ status bar names it, for example `clipboard text: invalid JSON at line 1, column
 comparison runs on a background thread, and an edit to the input while it runs discards the
 result, as for every operation.
 
+In the JSON Diff workspace the result panel has two views of the same comparison:
+*Differences* (the list above) and *JSON Patch* (an RFC 6902 patch from the input to the second
+document, produced by the core exactly as `jsonfmt diff --format json-patch`, with the
+informational `"old"` values of [SPEC.md §4.8](SPEC.md#48-structural-comparison-task-1060),
+indented with the *Patch indentation* setting). Both are computed in one background run, so switching views is
+instant and runs nothing. *Copy output* and *Save output…* use the view that is shown; the
+save dialog suggests `name.diff.txt` or `name.patch.json`. The output header names the view,
+the second document and the counts. Running another operation ends the comparison, and an edit
+to the input marks it out of date.
+
 ## Tree view (Task 1061)
 
-*Tree view*, or the *Tree* switch above the right pane, parses the input on a background
-thread and shows it as an expandable tree. Each row shows the member name or `[index]`, the
+*Tree view* (from the Formatter or the Tree Viewer; from any other workspace it opens the
+Tree Viewer), the *Build tree* button, or the *Tree* switch above the Formatter's output,
+parses the input on a background thread and shows it as an expandable tree. Each row shows the member name or `[index]`, the
 value (scalars) or a count (`{3 members}`, `[120 items]`), and the JSON type. Click ▸ or ▾ to
 expand or collapse a node; *Collapse all* folds everything except the root. The tree is
 read-only: expanding and collapsing never changes the input.
@@ -86,47 +180,78 @@ read-only: expanding and collapsing never changes the input.
 
 ## Syntax highlighting (Task 1062)
 
-The input editor and JSON outputs (Format, Minify, JSON Schema, query results) are
+The input editor and JSON outputs (Format, Minify, JSON Schema, query results, JSON Patch) are
 highlighted: member names, strings, numbers, booleans, `null`, punctuation and invalid text
 each have their own color. Invalid text is also bold. Comparison output uses the `+`/`-`/`~`
-colors above; XML, CSV, YAML and TypeScript output is not highlighted. The colors have
+colors above.
+
+Since v0.3.0, XML, YAML and TypeScript output has its own lexical highlighting:
+
+- **XML:** tags, attribute names and values, comments, CDATA and entity references.
+- **YAML:** keys, strings, numbers, booleans, null, comments, anchors, tags and indicators.
+- **TypeScript:** keywords, type names, member names, strings, numbers and comments.
+
+CSV output stays plain text. The language follows the format of the output itself, not the
+selected tool, so output from a previous operation keeps its colors. The colors have
 separate light and dark sets, each checked by a test to reach at least 4.5:1 contrast (WCAG AA)
 on the theme's editor background. Highlighting uses iced's built-in editor highlighter
 interface. It is incremental (only changed lines are re-colored) and does not change editing,
 selection, cursor movement, copy or paste.
 
-**Limits:** highlighting is lexical, line by line. A member name whose `:` is on the next line
-is colored as a string. Structural errors such as a missing comma are not marked; Validate
-reports them with a location.
+**Limits:** highlighting is lexical, line by line, and never parses the document.
+
+- A member name whose `:` is on the next line is colored as a string.
+- An XML comment, a CDATA section or a YAML block scalar that spans several lines is colored
+  line by line.
+- Structural errors such as a missing comma are not marked; Validate reports them with a
+  location.
+
+The tokenizers live in `jsonfmt-core` (`domain/syntax/`). Tests run them on every prefix of
+every line, so truncated or malformed text never makes them fail.
 
 ## Help menu and update checks (Task 1063)
 
-The *Help* menu (toolbar, next to the theme picker) has **Check for updates…** and **About JSON
-Formatter**. Both open the same dialog, which shows the installed version. *Check for updates*
+The *Help* menu (and the sidebar footer) has **Check for updates…** and **About
+SyntaxDesk**. Both open the same dialog, which shows the installed version. *Check for updates*
 starts a check at once, and *About* waits until you press *Check for updates*.
 
 - **Only when you ask.** The app never checks at startup or in the background, stores no
   setting, and sends nothing from your documents. The check reads the public release list from
   GitHub over HTTPS on a background thread; the window stays responsive
   ([SPEC.md §10](SPEC.md#10-update-checking-task-1063), [PRIVACY.md](PRIVACY.md)).
-- **Result:** whether you are up to date, the newest version and its date, how this copy was
-  installed (and where), and for an update:
-  - the release notes, the file that fits your installation and its size;
-  - numbered steps: download, compare the SHA-256, install as before.
-- **Buttons:**
-  - *Download* opens the file's link in your web browser (installer, portable archive, `.deb`
-    or `.dmg`, never the CLI-only archive for the desktop app);
-  - *Copy command* for Homebrew or WinGet installations;
-  - *Release page*, *Copy link*, *Later*.
+- **Result** (v0.3.0: a compact software-update dialog; the release description is **not**
+  shown in the app, it stays on the GitHub release page):
+  - *A new update is available*: the installed and latest versions side by side (with how this
+    copy was installed and the release date), one line of guidance, and **Later**, **Update
+    instructions** and **Open GitHub Releases** (the release's page in your web browser);
+  - *You're up to date*: the installed version and **OK**;
+  - *Update instructions* shows only what fits this platform and installation, with **Copy
+    command** where there is a command. Nothing is run, and opening the instructions changes
+    nothing:
 
-  The app itself never downloads, installs or runs an update. Links are opened only if they
-  point to this project's GitHub releases.
+    | Installation | Instructions |
+    |---|---|
+    | Windows installer in `%LOCALAPPDATA%\SyntaxDesk` | `irm https://raw.githubusercontent.com/ZuhaibSohail163/jsonfmt/main/install.ps1 \| iex` in PowerShell |
+    | macOS app in `~/Applications`, Linux portable copy in `~/.local/share/jsonfmt` (where `install.sh` installs) | `curl -fsSL https://raw.githubusercontent.com/ZuhaibSohail163/jsonfmt/main/install.sh \| sh` |
+    | Debian package | download the `.deb`, then `sudo apt install ./jsonfmt-<version>-linux-x64.deb` |
+    | Homebrew cask / WinGet | `brew upgrade --cask jsonfmt-gui` / `winget upgrade --id ZuhaibSohail.JSONFormatter` |
+    | Windows portable copy, an app or installation in another folder, any pre-release | no command: the numbered download steps (file, SHA-256 check, install as before) |
+    | development build | update the source and rebuild |
+    | not detected | **Installation guide** ([INSTALL.md](INSTALL.md#upgrade)) and GitHub Releases |
+
+    The install scripts verify the signed `SHA256SUMS` before changing anything
+    ([INSTALL.md](INSTALL.md#what-the-scripts-check)); they install the latest stable release,
+    so pre-releases are always downloaded by hand.
+- **Links** open only this project's GitHub release pages and the installation guide. The app
+  itself never downloads, installs or runs an update.
 - **Include pre-releases** (checkbox) also offers release candidates. It applies to this
   dialog only and is not remembered.
 - **Cancel / Later / Esc** close the dialog; a check still running is abandoned and its result
   ignored. While the dialog is open, the toolbar and shortcuts are inactive.
-- **Errors** (offline, timeout, rate limit, unreadable answer, missing file for your system)
-  appear in the dialog with *Try again*; see
+- **Errors** appear in the dialog with *Try again* and a title for the kind of problem: no
+  connection or timeout (*Couldn't connect to GitHub*), rate limit or another HTTP failure
+  (*GitHub couldn't answer the update check*), an unreadable answer (*The release information
+  couldn't be read*), or a crashed check (a bug); see
   [TROUBLESHOOTING.md](TROUBLESHOOTING.md#update-checks). Nothing else in the app is affected.
 
 ## Keyboard shortcuts (Task 1037)
@@ -143,7 +268,9 @@ starts a check at once, and *About* waits until you press *Check for updates*.
 | Cmd/Ctrl+S | Save output as… |
 | Cmd/Ctrl+Shift+C | Copy output |
 | Cmd/Ctrl+N | New (clear input and output) |
-| Esc | Cancel the running operation / close the dialog (also the update dialog) |
+| Cmd/Ctrl+K | Search tools (focuses the sidebar search; opens the sidebar if needed) |
+| Cmd/Ctrl+B | Collapse or expand the sidebar |
+| Esc | In order: close the confirmation, update or Settings/shortcuts dialog, then an open menu; otherwise cancel the running operation |
 | Enter | Confirm the dialog |
 | Cmd/Ctrl+C, X, V, A | Standard editor copy, cut, paste, select all |
 
@@ -180,7 +307,7 @@ are pending manual checks (see [TESTING.md](TESTING.md#manual-gui-smoke-test)).
 - **Open** reads UTF-8 (a BOM is accepted). UTF-16 or invalid UTF-8 shows an explanatory error
   and leaves the current input untouched. Cancelling the file dialog changes nothing.
 - **Unsaved edits** (typed or pasted text) are tracked. A "•" appears in the window title and
-  "(unsaved edits)" in the input header. **Open**, **New** and **closing the window** ask
+  "• unsaved" after the file name in the input header. **Open**, **New** and **closing the window** ask
   "Discard them?" first. Answering *Cancel* keeps everything as it was.
 - **Save output** writes the full output plus a trailing newline, byte-identical to
   `jsonfmt … -o FILE`. The suggested name is never the input file (`data.formatted.json`,
@@ -217,13 +344,61 @@ empty, non-text or unreadable clipboard is reported in the status bar and leaves
 unchanged. Any operation still running when the input is replaced is discarded, so its result
 never overwrites the new content.
 
+## Preferences (v0.3.0)
+
+SyntaxDesk remembers six preferences between launches:
+
+- theme;
+- default indentation, including a custom width;
+- sort keys;
+- CSV formula safety;
+- whether the sidebar is collapsed;
+- the divider position.
+
+Nothing else is stored: no documents, results, file paths, recent files, queries, comparison
+inputs or clipboard contents. Settings shows where the file is. *Reset to defaults* restores
+the defaults and rewrites the file with them.
+
+| System | File |
+|---|---|
+| Windows | `%APPDATA%\SyntaxDesk\settings.toml` |
+| macOS | `~/Library/Application Support/SyntaxDesk/settings.toml` |
+| Linux | `$XDG_CONFIG_HOME/syntaxdesk/settings.toml`, or `~/.config/syntaxdesk/settings.toml` |
+
+- **Reading.** The file is read once before the window opens, so the window starts in the
+  remembered theme. A file over 16 KiB, or one that cannot be read, is ignored, and the status
+  bar says so. An invalid value (for example `indent = 40`) falls back to its default while
+  the other values still apply. Unknown keys are ignored. A file that was ignored is left as
+  it is until you change a setting; that change replaces it with a complete, valid file.
+- **Saving.** Changes are saved 400 ms after the last change, on a background thread. The app
+  writes a temporary file in the same folder and then replaces the old file, so a failed save
+  keeps the previous file; the status bar reports the failure. Closing the window saves any
+  pending change first. An older save never overwrites a newer one.
+- **Narrow windows.** When the window is too narrow and the sidebar collapses automatically,
+  that is not saved as your choice.
+- **Upgrades and uninstalls** keep the file. On macOS, `brew uninstall --zap` removes it.
+
+The app writes the file in this format, with a comment line at the top:
+
+```toml
+version = 1
+theme = "light"        # "system", "light" or "dark"
+indent = 4             # 1-16, or "tab"
+sort_keys = false
+csv_formulas = "escape" # "escape", "reject" or "off"
+sidebar = "expanded"   # or "collapsed"
+split = 0.5            # 0.25-0.75
+```
+
 ## Themes (Task 1038)
 
-"System theme" (the default) follows the OS light/dark setting via iced's built-in detection
-on Windows, macOS and Linux (XDG portal). If detection fails, iced falls back to its default
-light theme, which is fully readable. Light and Dark can be forced from the picker. Status
-colors come from the theme's semantic palette (success, danger), with text colors chosen by
-the theme for contrast.
+Two SyntaxDesk themes, **Midnight Dark** and **Cloud Light** ([DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)),
+plus **System** (the default), which follows the OS light/dark setting through iced's
+detection on Windows, macOS and Linux (XDG portal) and switches while the app runs when the OS
+setting changes. If the OS reports no preference or detection fails, System uses Midnight
+Dark. Choose a theme in View → Theme, in Settings, or toggle light/dark with the sun/moon
+button in the menu bar. Every text and status color has tested WCAG AA contrast on both
+themes.
 
 ## Accessibility (Task 1075): current state
 

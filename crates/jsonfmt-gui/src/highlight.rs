@@ -15,7 +15,10 @@ use std::ops::Range;
 use iced::advanced::text::highlighter::{self, Format};
 use iced::font::Weight;
 use iced::{Color, Font, Theme};
-use jsonfmt_core::domain::{TokenKind, tokenize_line};
+use jsonfmt_core::OutputFormat;
+use jsonfmt_core::domain::{
+    TokenKind, tokenize_line, tokenize_typescript_line, tokenize_xml_line, tokenize_yaml_line,
+};
 
 /// What the text in an editor is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,8 +27,28 @@ pub enum Language {
     Json,
     /// `jsonfmt diff` text: `+`, `-` and `~` lines.
     Diff,
-    /// No highlighting (XML, CSV, YAML, TypeScript).
+    /// XML: tags, attributes, values, entity references, comments.
+    Xml,
+    /// YAML: keys, scalars by type, indicators, anchors and tags, comments.
+    Yaml,
+    /// TypeScript declarations: keywords, types, member names, literals, comments.
+    TypeScript,
+    /// No highlighting (CSV, plain text).
     Plain,
+}
+
+impl Language {
+    /// The highlighting for an output in `format`, decided by the format that was actually
+    /// produced (never by the selected tool). JSON Schema is JSON.
+    pub fn of(format: OutputFormat) -> Self {
+        match format {
+            OutputFormat::Xml => Self::Xml,
+            OutputFormat::Yaml => Self::Yaml,
+            OutputFormat::TypeScript => Self::TypeScript,
+            OutputFormat::JsonSchema => Self::Json,
+            OutputFormat::Csv => Self::Plain,
+        }
+    }
 }
 
 /// A highlighted range's class.
@@ -79,10 +102,10 @@ impl highlighter::Highlighter for Highlighter {
 /// The highlighted ranges of one line.
 pub fn highlight_line(language: Language, line: &str) -> Vec<(Range<usize>, Highlight)> {
     match language {
-        Language::Json => tokenize_line(line)
-            .into_iter()
-            .map(|t| (t.range, Highlight::Token(t.kind)))
-            .collect(),
+        Language::Json => tokens(tokenize_line(line)),
+        Language::Xml => tokens(tokenize_xml_line(line)),
+        Language::Yaml => tokens(tokenize_yaml_line(line)),
+        Language::TypeScript => tokens(tokenize_typescript_line(line)),
         Language::Diff => {
             let class = if line.starts_with("+ ") {
                 Some(Highlight::Added)
@@ -97,6 +120,13 @@ pub fn highlight_line(language: Language, line: &str) -> Vec<(Range<usize>, High
         }
         Language::Plain => Vec::new(),
     }
+}
+
+fn tokens(tokens: Vec<jsonfmt_core::domain::Token>) -> Vec<(Range<usize>, Highlight)> {
+    tokens
+        .into_iter()
+        .map(|t| (t.range, Highlight::Token(t.kind)))
+        .collect()
 }
 
 /// `to_format` for `text_editor::highlight_with`: theme-dependent color; bold
@@ -122,17 +152,40 @@ pub fn color(highlight: Highlight, dark: bool) -> Color {
     let (light, dark_color) = match highlight {
         Token(T::Key) => (0x0451A5, 0x9CDCFE),
         Token(T::String) => (0xA31515, 0xCE9178),
-        Token(T::Number) => (0x098658, 0xB5CEA8),
+        Token(T::Number) => (0x00704A, 0xB5CEA8),
         Token(T::Boolean) => (0x0000FF, 0x6FB0E6),
         Token(T::Null) => (0x795E26, 0xD7A8D4),
         Token(T::Punctuation) => (0x555555, 0xA8A8A8),
         Token(T::Invalid) => (0xC62828, 0xF48771),
+        Token(T::Comment) => (0x3B7A2E, 0x8FBF7A),
+        Token(T::Keyword) => (0xAF00DB, 0xD19FE8),
+        Token(T::Tag) => (0x800000, 0x569CD6),
+        Token(T::Type) => (0x1F6F8B, 0x4EC9B0),
         Added => (0x116329, 0x7EE787),
         Removed => (0x82071E, 0xFFA198),
         Changed => (0x7D4E00, 0xE3B341),
     };
     rgb(if dark { dark_color } else { light })
 }
+
+/// Every highlight class, for the contrast and distinctness tests here and in `theme`.
+#[cfg(test)]
+pub(crate) const ALL: [Highlight; 14] = [
+    Highlight::Token(TokenKind::Key),
+    Highlight::Token(TokenKind::String),
+    Highlight::Token(TokenKind::Number),
+    Highlight::Token(TokenKind::Boolean),
+    Highlight::Token(TokenKind::Null),
+    Highlight::Token(TokenKind::Punctuation),
+    Highlight::Token(TokenKind::Invalid),
+    Highlight::Token(TokenKind::Comment),
+    Highlight::Token(TokenKind::Keyword),
+    Highlight::Token(TokenKind::Tag),
+    Highlight::Token(TokenKind::Type),
+    Highlight::Added,
+    Highlight::Removed,
+    Highlight::Changed,
+];
 
 #[cfg(test)]
 mod tests {
@@ -156,18 +209,7 @@ mod tests {
         (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
     }
 
-    const ALL: [Highlight; 10] = [
-        Highlight::Token(TokenKind::Key),
-        Highlight::Token(TokenKind::String),
-        Highlight::Token(TokenKind::Number),
-        Highlight::Token(TokenKind::Boolean),
-        Highlight::Token(TokenKind::Null),
-        Highlight::Token(TokenKind::Punctuation),
-        Highlight::Token(TokenKind::Invalid),
-        Highlight::Added,
-        Highlight::Removed,
-        Highlight::Changed,
-    ];
+    use super::ALL;
 
     /// Every color meets WCAG AA (4.5:1) on the editor background of the
     /// built-in light and dark themes.
@@ -259,5 +301,77 @@ mod tests {
         h.update(&Language::Plain);
         assert_eq!(h.current_line(), 0);
         assert_eq!(h.highlight_line("{\"a\":1}").count(), 0);
+    }
+
+    #[test]
+    fn xml_yaml_and_typescript_lines() {
+        let classes = |language, line| -> Vec<Highlight> {
+            highlight_line(language, line)
+                .into_iter()
+                .map(|(_, h)| h)
+                .collect()
+        };
+        use TokenKind as T;
+        let tok = Highlight::Token;
+        assert_eq!(
+            classes(Language::Xml, "  <a>x</a>"),
+            [
+                tok(T::Punctuation),
+                tok(T::Tag),
+                tok(T::Punctuation),
+                tok(T::Punctuation),
+                tok(T::Tag),
+                tok(T::Punctuation)
+            ]
+        );
+        assert_eq!(
+            classes(Language::Yaml, r#"  - "k": true"#),
+            [
+                tok(T::Punctuation),
+                tok(T::Key),
+                tok(T::Punctuation),
+                tok(T::Boolean)
+            ]
+        );
+        assert_eq!(
+            classes(Language::TypeScript, "export interface Root {"),
+            [
+                tok(T::Keyword),
+                tok(T::Keyword),
+                tok(T::Type),
+                tok(T::Punctuation)
+            ]
+        );
+        assert!(classes(Language::Plain, "a,b,\"=1\"").is_empty());
+    }
+
+    /// Truncated output (a preview ends anywhere, even inside a character's line) is
+    /// highlighted without panicking, and every range stays inside the line.
+    #[test]
+    fn truncated_lines_are_safe_in_every_language() {
+        let samples = [
+            r#"<?xml version="1.0" encoding="UTF-8"?><a b="é">&amp;😀</a><!-- c -->"#,
+            r#"  - "ключ": "значение" # 注释 &a *b !c [1, {x: ~}]"#,
+            r#"  "名前"?: string | null; /* c */ // d `t`"#,
+        ];
+        for language in [
+            Language::Json,
+            Language::Diff,
+            Language::Xml,
+            Language::Yaml,
+            Language::TypeScript,
+            Language::Plain,
+        ] {
+            for sample in samples {
+                for (cut, _) in sample.char_indices() {
+                    let line = &sample[..cut];
+                    for (range, _) in highlight_line(language, line) {
+                        assert!(range.start < range.end && range.end <= line.len());
+                        assert!(line.is_char_boundary(range.start));
+                        assert!(line.is_char_boundary(range.end));
+                    }
+                }
+            }
+        }
     }
 }

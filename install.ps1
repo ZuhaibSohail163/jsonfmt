@@ -20,7 +20,8 @@
 #                  menu entry, one user PATH entry); uninstall it in Settings -> Apps or with -Uninstall
 #   -CliOnly:      %LOCALAPPDATA%\Programs\jsonfmt\jsonfmt.exe plus one user PATH entry
 # It never adds a PATH entry twice, never changes other PATH entries, documents or security
-# settings, and does not use administrator rights. JSON Formatter keeps no settings files.
+# settings, and does not use administrator rights. SyntaxDesk keeps its few preferences in
+# %APPDATA%\SyntaxDesk\settings.toml, which uninstalling leaves in place (docs/PRIVACY.md).
 #
 # Your PowerShell session is left as it was: everything below runs in its own scope, so
 # `irm | iex` does not change your error or strict-mode settings or leave functions behind,
@@ -213,7 +214,12 @@ if ($env:JSONFMT_INSTALL_PUBLIC_KEY_FILE -and -not $env:JSONFMT_INSTALL_SOURCE) 
     Fail 'JSONFMT_INSTALL_PUBLIC_KEY_FILE is only for tests with JSONFMT_INSTALL_SOURCE; remove it'
 }
 $mode = if ($CliOnly) { 'cli' } else { 'app' }
-$appDir = Join-Path $env:LOCALAPPDATA 'JSON Formatter'   # fixed by the per-user installer
+# Folders of the per-user installer (fixed by it): SyntaxDesk from v0.3.0; releases up to v0.2.x
+# used "JSON Formatter". The SyntaxDesk installer removes that one when it upgrades
+# (packaging/nsis/README.md); both can exist only after a downgrade.
+$appDirs = @((Join-Path $env:LOCALAPPDATA 'SyntaxDesk'), (Join-Path $env:LOCALAPPDATA 'JSON Formatter'))
+$installedAppDirs = @($appDirs | Where-Object { Test-Path (Join-Path $_ 'uninstall.exe') })
+$appDir = if ($installedAppDirs.Count) { $installedAppDirs[0] } else { $appDirs[0] }
 $marker = Join-Path $InstallDir '.jsonfmt-install'
 
 $interactive = (-not $Yes) -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
@@ -231,7 +237,7 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
     Write-Warning 'This PowerShell runs as administrator. That is not needed: JSON Formatter installs for your own user account.'
 }
 
-$appInstalled = Test-Path (Join-Path $appDir 'uninstall.exe')
+$appInstalled = $installedAppDirs.Count -gt 0
 $cliInstalled = Test-Path $marker
 
 # ---- uninstall ---------------------------------------------------------------------------------
@@ -240,16 +246,16 @@ if ($Uninstall) {
         Write-Host 'Nothing to uninstall: JSON Formatter is not installed for this user (by this script or the installer).'
         return
     }
-    if ($appInstalled) { Write-Host "Removes the desktop app and its jsonfmt command: $appDir" }
+    foreach ($dir in $installedAppDirs) { Write-Host "Removes the desktop app and its jsonfmt command: $dir" }
     if ($cliInstalled) { Write-Host "Removes the jsonfmt command from $InstallDir (and its PATH entry)" }
     Write-Host 'Your documents and other files are not touched.'
     if (-not (Confirm-Step 'Remove JSON Formatter?' $true)) { Fail 'cancelled; nothing was removed' }
-    if ($appInstalled) {
-        $p = Start-Process -FilePath (Join-Path $appDir 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
-        if ($p.ExitCode -ne 0) { Fail "the uninstaller failed with exit code $($p.ExitCode)" }
+    foreach ($dir in $installedAppDirs) {
+        $p = Start-Process -FilePath (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+        if ($p.ExitCode -ne 0) { Fail "the uninstaller in $dir failed with exit code $($p.ExitCode)" }
         # The NSIS uninstaller copies itself to %TEMP% and returns early; wait for the files to go.
-        for ($i = 0; $i -lt 60 -and (Test-Path (Join-Path $appDir 'jsonfmt.exe')); $i++) { Start-Sleep -Seconds 1 }
-        if (Test-Path (Join-Path $appDir 'jsonfmt.exe')) { Fail "the uninstaller did not remove $appDir" }
+        for ($i = 0; $i -lt 60 -and (Test-Path (Join-Path $dir 'jsonfmt.exe')); $i++) { Start-Sleep -Seconds 1 }
+        if (Test-Path (Join-Path $dir 'jsonfmt.exe')) { Fail "the uninstaller did not remove $dir" }
     }
     if ($cliInstalled) {
         [void](Remove-UserPathEntry $InstallDir)
@@ -353,8 +359,14 @@ try {
         # exactly one user PATH entry (checked by the release workflow's installer test).
         $p = Start-Process -FilePath (Join-Path $work $package) -ArgumentList '/S' -Wait -PassThru
         if ($p.ExitCode -ne 0) { Fail "the installer failed with exit code $($p.ExitCode)" }
-        Test-Version (Join-Path $appDir 'jsonfmt.exe') 'jsonfmt'
-        $where = $appDir
+        # The folder depends on the release (see $appDirs): use the one that now has this version.
+        $where = @($appDirs | Where-Object {
+                $exe = Join-Path $_ 'jsonfmt.exe'
+                (Test-Path $exe) -and ((& $exe --version 2>$null | Out-String).Trim() -eq "jsonfmt $base")
+            } | Select-Object -First 1)
+        if (-not $where) { Fail "the installer finished, but no jsonfmt $base was found in $($appDirs -join ' or ')" }
+        $where = [string]$where[0]
+        Test-Version (Join-Path $where 'jsonfmt.exe') 'jsonfmt'
     }
     else {
         $zipPath = Join-Path $work $package

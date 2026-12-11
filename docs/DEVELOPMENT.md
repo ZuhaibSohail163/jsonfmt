@@ -282,7 +282,7 @@ output. `tests/architecture.rs` fails if a change crosses a boundary.
 2. `app/mod.rs`: the transition in `App::update`. It must stay pure and must not call the core
    directly; work goes through `Effect::Process` → `worker`.
 3. `effects.rs`: execute any new `Effect` (blocking work in `worker::off_thread`).
-4. `view.rs` (widgets), `shortcuts.rs` (+ `shortcuts::TABLE` and [GUI.md](GUI.md)).
+4. `view/` (widgets; a new tool also needs an entry in `tools.rs`), `shortcuts.rs` (+ `shortcuts::TABLE` and [GUI.md](GUI.md)).
 5. State-transition tests in `app/tests.rs`; extend `view::tests::view_builds_in_every_ui_state`
    if the view gains a new state.
 

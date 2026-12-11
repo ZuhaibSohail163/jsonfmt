@@ -1,4 +1,4 @@
-//! `jsonfmt-gui`: the JSON Formatter desktop application (iced).
+//! `jsonfmt-gui`: the SyntaxDesk desktop application (iced).
 //!
 //! Usage: `jsonfmt-gui [FILE]`. The optional FILE is opened in the window
 //! (Task 1041). This binary always opens a window; it never runs headless
@@ -15,14 +15,19 @@ mod app;
 mod effects;
 mod highlight;
 mod launch;
+mod preferences;
 mod shortcuts;
+// SyntaxDesk design system, icons and shell (ADR 0015).
+mod theme;
+mod tools;
 mod tree;
+mod ui;
 mod view;
 mod worker;
 
 use std::path::PathBuf;
 
-use iced::{Size, Subscription, Task, keyboard, window};
+use iced::{Subscription, Task, keyboard, window};
 use jsonfmt_core::AppContext;
 
 use app::{App, Message};
@@ -47,12 +52,14 @@ fn main() -> iced::Result {
 
     iced::application(move || boot(file.clone()), update, view::view)
         .title(App::title)
-        .theme(|app: &App| app.theme.theme())
+        .theme(|app: &App| Some(app.iced_theme()))
+        .font(ui::icons::FONT_BYTES)
+        .default_font(theme::fonts::UI)
         .subscription(subscription)
         .exit_on_close_request(false)
         .window(window::Settings {
-            size: Size::new(1100.0, 720.0),
-            min_size: Some(Size::new(480.0, 360.0)),
+            size: app::DEFAULT_WINDOW,
+            min_size: Some(app::MIN_WINDOW),
             icon: window_icon(),
             ..window::Settings::default()
         })
@@ -71,6 +78,16 @@ fn window_icon() -> Option<window::Icon> {
 
 fn boot(file: Option<PathBuf>) -> (App, Task<Message>) {
     let mut app = App::new(AppContext::new());
+    // A bounded read (at most 16 KiB) before the first frame: the window opens in the
+    // remembered theme instead of flashing the default one (ADR 0016).
+    let settings = preferences::location();
+    let loaded = settings
+        .as_deref()
+        .map(preferences::load)
+        .unwrap_or_default();
+    app.restore_preferences(settings, loaded);
+    // The OS light/dark preference, for the System theme.
+    let theme = iced::system::theme().map(Message::SystemThemeChanged);
     let task = match file {
         Some(path) => {
             let effect = app.update(Message::OpenPicked(Some(path)));
@@ -78,7 +95,7 @@ fn boot(file: Option<PathBuf>) -> (App, Task<Message>) {
         }
         None => Task::none(),
     };
-    (app, task)
+    (app, Task::batch([theme, task]))
 }
 
 fn update(app: &mut App, message: Message) -> Task<Message> {
@@ -95,5 +112,7 @@ fn subscription(_app: &App) -> Subscription<Message> {
             _ => None,
         }),
         window::close_requests().map(Message::CloseRequested),
+        window::resize_events().map(|(_, size)| Message::WindowResized(size)),
+        iced::system::theme_changes().map(Message::SystemThemeChanged),
     ])
 }

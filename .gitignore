@@ -1,6 +1,8 @@
 # --- Rust build output -------------------------------------------------------
 /target
 /crates/*/target
+# Development-only icon generator (separate workspace; its Cargo.lock is committed)
+/tools/icon-gen/target
 **/*.rs.bk
 # Coverage / profiling output
 *.profraw

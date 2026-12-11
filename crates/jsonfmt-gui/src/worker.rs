@@ -3,9 +3,9 @@
 //! `AppContext`, exactly as the CLI does.
 
 use jsonfmt_core::{
-    AppContext, Command, CommandOutput, ConvertJson, ConvertOptions, CsvFormulaPolicy, DiffOptions,
-    DiffReport, DomainError, FormatJson, FormatOptions, IndentStyle, JsonDocument, JsonPathQuery,
-    MinifyJson, OutputFormat, QueryJson, QueryOptions, ValidateJson,
+    AppContext, Command, CommandOutput, ConvertJson, ConvertOptions, CsvFormulaPolicy, DiffFormat,
+    DiffOptions, DiffReport, DomainError, FormatJson, FormatOptions, IndentStyle, JsonDocument,
+    JsonPathQuery, MinifyJson, OutputFormat, QueryJson, QueryOptions, ValidateJson,
 };
 
 use crate::app::TaskError;
@@ -106,22 +106,48 @@ pub fn parse(ctx: &AppContext, input: &str) -> Result<JsonDocument, DomainError>
     ctx.parse(input)
 }
 
-/// Parses both documents and compares them through the shared core
-/// (Task 1060), exactly as `jsonfmt diff` does with its text format. A
-/// failure names the document it belongs to.
+/// Both renderings of one comparison: the readable difference list and the RFC 6902 JSON
+/// Patch. Both come from the shared core (`AppContext::compare`), exactly as `jsonfmt diff`
+/// with `--format text` and `--format json-patch`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comparison {
+    pub diff: DiffReport,
+    pub patch: DiffReport,
+}
+
+/// Parses both documents once and compares them through the shared core (Task 1060). A
+/// failure names the document it belongs to. `indent` shapes the JSON Patch.
 pub fn compare(
     ctx: &AppContext,
     left: &str,
     right: &str,
     right_name: &str,
-) -> Result<DiffReport, TaskError> {
+    indent: IndentStyle,
+) -> Result<Comparison, TaskError> {
     let fail = |document: &str| {
         let name = document.to_string();
         move |error| TaskError::Document { name, error }
     };
     let l = ctx.parse(left).map_err(fail("input"))?;
     let r = ctx.parse(right).map_err(fail(right_name))?;
-    Ok(ctx.compare(&l, &r, &DiffOptions::default()))
+    Ok(Comparison {
+        diff: ctx.compare(
+            &l,
+            &r,
+            &DiffOptions {
+                format: DiffFormat::Text,
+                indent,
+            },
+        ),
+        patch: ctx.compare(
+            &l,
+            &r,
+            &DiffOptions {
+                format: DiffFormat::JsonPatch,
+                indent,
+            },
+        ),
+    })
 }
 
 /// Runs blocking work on a dedicated OS thread so the UI thread never stalls

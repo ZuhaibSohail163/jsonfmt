@@ -3,19 +3,24 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use iced::widget::text_editor::Action;
 use iced::window;
 use jsonfmt_core::{
-    CommandOutput, CsvFormulaPolicy, DiffReport, IndentStyle, JsonDocument, JsonPathQuery,
-    OutputFormat, QueryOptions,
+    CommandOutput, CsvFormulaPolicy, IndentStyle, JsonDocument, JsonPathQuery, OutputFormat,
+    QueryOptions,
 };
 
 use jsonfmt_core::domain::update::{ReleaseChannel, UpdateReport};
 
-use super::state::{HelpItem, Loaded, RightPane, TaskError, ThemeChoice, UpdateFailure};
+use super::shell::{MenuId, ShellDialog};
+use super::state::{
+    DiffView, HelpItem, Loaded, PreferenceWrite, RightPane, TaskError, ThemeChoice, UpdateFailure,
+};
+use crate::tools::{Category, ToolId};
 use crate::tree::NodeId;
-use crate::worker::{Operation, Settings};
+use crate::worker::{Comparison, Operation, Settings};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
@@ -42,6 +47,8 @@ pub enum Message {
         height: f32,
     },
     ShowPane(RightPane),
+    /// Show the comparison as the difference list or as a JSON Patch (JSON Diff tool).
+    DiffViewSelected(DiffView),
     /// Compare the input with a second document (Task 1060).
     CompareFileRequested,
     ComparePicked(Option<PathBuf>),
@@ -50,14 +57,28 @@ pub enum Message {
     CompareClipboard(Option<String>),
     CompareFinished {
         id: u64,
-        result: Result<Arc<DiffReport>, TaskError>,
+        result: Result<Arc<Comparison>, TaskError>,
     },
     JobFinished {
         id: u64,
         result: Result<Arc<CommandOutput>, TaskError>,
     },
     Cancel,
+    /// A preset (2, 4, 8 spaces or Tab) from the indentation picker.
     IndentSelected(IndentStyle),
+    /// "Custom…" in the indentation picker: reveals the 1–16 spaces picker.
+    CustomIndentChosen,
+    /// A width from the custom picker; values outside the core's range are ignored.
+    CustomIndentSelected(u8),
+    /// Settings > Reset to defaults: every remembered preference back to its default.
+    ResetPreferences,
+    /// The debounce delay after a preference change has passed.
+    PreferencesDue,
+    /// A preferences save finished: `Ok(false)` when a newer save had already been written.
+    PreferencesSaved {
+        generation: u64,
+        result: Result<bool, TaskError>,
+    },
     SortKeysToggled(bool),
     TargetSelected(OutputFormat),
     CsvFormulaSelected(CsvFormulaPolicy),
@@ -87,6 +108,8 @@ pub enum Message {
     /// "Check for updates" / "Check again" in the update dialog.
     UpdateCheckRequested,
     UpdatePrereleasesToggled(bool),
+    /// Show (true) or leave (false) the update instructions of an available update.
+    UpdateInstructions(bool),
     UpdateChecked {
         id: u64,
         result: Result<Arc<UpdateReport>, UpdateFailure>,
@@ -99,6 +122,37 @@ pub enum Message {
     UpdateCopy(String),
     /// Close / Later / Cancel: closes the dialog and abandons a running check.
     UpdateDialogClosed,
+
+    // --- SyntaxDesk shell (ADR 0015) ---
+    /// A tool chosen in the sidebar or the search results.
+    SelectTool(ToolId),
+    SearchChanged(String),
+    /// Enter in the search box: choose the first match.
+    SearchSubmitted,
+    /// Cmd/Ctrl+K: show the sidebar and focus the search box.
+    FocusSearch,
+    /// Cmd/Ctrl+B: collapse or expand the sidebar.
+    ToggleSidebar,
+    ToggleCategory(Category),
+    /// Open a menu, or close it when it is open.
+    ToggleMenu(MenuId),
+    CloseMenus,
+    /// A menu entry: closes the menu, then performs the message.
+    MenuAction(Box<Message>),
+    /// Convert or generate to this format (sets the target, then runs Convert).
+    ConvertTo(OutputFormat),
+    /// The divider between input and output was dragged.
+    PaneResized(iced::widget::pane_grid::Split, f32),
+    WindowResized(iced::Size),
+    /// The operating system switched between light and dark.
+    SystemThemeChanged(iced::theme::Mode),
+    /// The theme button of the menu bar: switch between the dark and light theme.
+    ToggleTheme,
+    ShowDialog(ShellDialog),
+    CloseDialog,
+    /// File > Exit: like closing the window (asks about unsaved edits).
+    ExitRequested,
+    SelectAllInput,
 }
 
 /// A side effect requested by `update`, executed by `effects::run_effect`.
@@ -133,6 +187,8 @@ pub enum Effect {
         left: String,
         right: String,
         right_name: String,
+        /// Indentation of the JSON Patch view.
+        indent: IndentStyle,
     },
     OpenDialog,
     ReadFile(PathBuf),
@@ -155,4 +211,30 @@ pub enum Effect {
     CopyToClipboard(Arc<String>),
     ReadClipboard,
     CloseWindow(window::Id),
+    /// Save the latest preferences, then close: changes made just before closing are kept.
+    SaveThenClose(PreferenceWrite, window::Id),
+    /// Send [`Message::PreferencesDue`] after the delay (debounced saving).
+    PreferencesTimer(Duration),
+    /// Save the preferences on a worker thread.
+    SavePreferences(PreferenceWrite),
+    /// Several effects at once.
+    Batch(Vec<Effect>),
+    /// Focus the tool search box.
+    FocusSearch,
+    /// Ask to close the window (File > Exit), going through the close-request checks.
+    RequestClose,
+}
+
+impl Effect {
+    /// Both effects (`None` adds nothing).
+    pub fn and(self, other: Effect) -> Effect {
+        match (self, other) {
+            (Effect::None, e) | (e, Effect::None) => e,
+            (Effect::Batch(mut a), b) => {
+                a.push(b);
+                Effect::Batch(a)
+            }
+            (a, b) => Effect::Batch(vec![a, b]),
+        }
+    }
 }

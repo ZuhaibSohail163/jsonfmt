@@ -161,10 +161,7 @@ mod tests {
     #[test]
     fn up_to_date_is_short() {
         let text = render(&report("0.3.0", &["0.3.0"]), false);
-        assert!(
-            text.ends_with("JSON Formatter 0.3.0 is up to date."),
-            "{text}"
-        );
+        assert!(text.ends_with("SyntaxDesk 0.3.0 is up to date."), "{text}");
         assert!(!text.contains("How to update"));
     }
 }

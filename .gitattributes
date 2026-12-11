@@ -50,6 +50,7 @@ fixtures/** -text -whitespace
 *.ico      binary
 *.icns     binary
 *.rgba     binary
+*.ttf      binary
 *.pdf      binary
 *.xlsx     binary
 *.zip      binary

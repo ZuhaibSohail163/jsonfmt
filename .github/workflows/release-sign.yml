@@ -275,7 +275,7 @@ jobs:
         run: |
           bash scripts/release-tag.sh release-absent "$GITHUB_REPOSITORY" "$TAG"
           bash scripts/release-tag.sh check "$GITHUB_REPOSITORY" "$TAG" "$SHA" --require
-          flags=(--draft --verify-tag --target "$SHA" --title "JSON Formatter $TAG" --notes-file release-inputs/release-notes.md)
+          flags=(--draft --verify-tag --target "$SHA" --title "SyntaxDesk $TAG" --notes-file release-inputs/release-notes.md)
           [[ "$PRERELEASE" == "true" ]] && flags+=(--prerelease)
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" dist/*
       - name: Confirm it is a draft with all 14 files

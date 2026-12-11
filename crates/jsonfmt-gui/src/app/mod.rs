@@ -8,9 +8,11 @@
 //! * this module: [`App`] and all transitions.
 
 mod message;
+mod shell;
 mod state;
 
 pub use message::{Effect, Message};
+pub use shell::*;
 pub use state::*;
 
 use std::path::{Path, PathBuf};
@@ -19,17 +21,28 @@ use std::time::{Duration, Instant};
 
 use iced::widget::text_editor;
 use jsonfmt_core::domain::outline;
-use jsonfmt_core::domain::update::RELEASE_PAGE_PREFIX;
+use jsonfmt_core::domain::update::{RELEASE_PAGE_PREFIX, UPDATE_GUIDE};
 use jsonfmt_core::{
-    AppContext, CommandOutput, DiffReport, DomainError, JsonDocument, JsonPathQuery, OutputFormat,
+    AppContext, CommandOutput, DomainError, IndentStyle, JsonDocument, JsonPathQuery, OutputFormat,
     QueryOptions, human_bytes, with_trailing_newline,
 };
 
 use crate::highlight::Language;
+use crate::preferences::{self, Preferences};
+use crate::theme::Tokens;
+use crate::tools::{self, ToolId};
 use crate::tree::TreeView;
-use crate::worker::{Operation, Settings};
+use crate::worker::{Comparison, Operation, Settings};
+use iced::window;
 
 pub struct App {
+    /// Selected tool, sidebar, menus and layout (SyntaxDesk shell).
+    pub shell: Shell,
+    /// Size of the whole input, updated on every change.
+    pub input_stats: InputStats,
+    /// Cursor of the input editor as 1-based line and character column; `None` for the
+    /// read-only preview of a large input, where it would not describe the document.
+    pub cursor: Option<(usize, usize)>,
     pub ctx: AppContext,
     pub input: text_editor::Content,
     pub large_input: Option<LargeInput>,
@@ -42,6 +55,8 @@ pub struct App {
     pub running: Option<Running>,
     pub next_job_id: u64,
     pub settings: Settings,
+    /// The indentation picker shows "Custom…" and the 1–16 spaces picker.
+    pub custom_indent: bool,
     pub theme: ThemeChoice,
     pub confirm: Option<Confirm>,
     pub targets: Vec<OutputFormat>,
@@ -56,8 +71,16 @@ pub struct App {
     pub right_pane: RightPane,
     /// Name of the second document of the running comparison (Task 1060).
     pub compare_with: Option<String>,
+    /// The last comparison, while the output shows one of its renderings.
+    pub comparison: Option<CompareResult>,
+    /// Which rendering of a comparison the output shows (JSON Diff tool).
+    pub diff_view: DiffView,
+    /// The result of the last Validate (JSON Validator tool).
+    pub validation: Option<Validation>,
     /// The About / update dialog, while open (Task 1063).
     pub update_dialog: Option<UpdateDialog>,
+    /// Saving the remembered preferences (ADR 0016).
+    pub prefs: PreferenceSync,
 }
 
 impl std::fmt::Debug for App {
@@ -80,6 +103,9 @@ impl App {
             ..Settings::default()
         };
         Self {
+            shell: Shell::default(),
+            input_stats: InputStats::default(),
+            cursor: Some((1, 1)),
             ctx,
             input: text_editor::Content::new(),
             large_input: None,
@@ -92,6 +118,7 @@ impl App {
             running: None,
             next_job_id: 1,
             settings,
+            custom_indent: false,
             theme: ThemeChoice::default(),
             confirm: None,
             targets,
@@ -101,7 +128,11 @@ impl App {
             tree: None,
             right_pane: RightPane::Output,
             compare_with: None,
+            comparison: None,
+            diff_view: DiffView::default(),
+            validation: None,
             update_dialog: None,
+            prefs: PreferenceSync::default(),
         }
     }
 
@@ -113,7 +144,81 @@ impl App {
     }
 
     pub fn input_is_empty(&self) -> bool {
-        self.large_input.is_none() && self.input.text().trim().is_empty()
+        self.input_stats.blank
+    }
+
+    /// Recounts the input after a change. The editor holds at most `EDITOR_MAX_BYTES`, so
+    /// this stays cheap; a large input is counted once when it is loaded.
+    fn refresh_input_stats(&mut self) {
+        self.input_stats = match &self.large_input {
+            Some(large) => InputStats::of_text(&large.text),
+            None => {
+                let mut stats = InputStats {
+                    bytes: 0,
+                    lines: self.input.line_count().max(1),
+                    blank: true,
+                };
+                let mut lines = self.input.lines().peekable();
+                while let Some(line) = lines.next() {
+                    stats.bytes += line.text.len();
+                    stats.blank &= line.text.trim().is_empty();
+                    if lines.peek().is_some() {
+                        stats.bytes += line.ending.as_str().len().max(1);
+                    }
+                }
+                stats
+            }
+        };
+        self.refresh_cursor();
+    }
+
+    /// Converts the editor's cursor (line, byte offset in the line) to the 1-based line and
+    /// character column shown in the status bar.
+    fn refresh_cursor(&mut self) {
+        if self.large_input.is_some() {
+            self.cursor = None;
+            return;
+        }
+        let at = self.input.cursor().position;
+        let column = self.input.line(at.line).map_or(0, |line| {
+            let mut end = at.column.min(line.text.len());
+            while !line.text.is_char_boundary(end) {
+                end -= 1;
+            }
+            line.text[..end].chars().count()
+        });
+        self.cursor = Some((at.line + 1, column + 1));
+    }
+
+    /// Tokens of the theme in use (Midnight Dark or Cloud Light).
+    pub fn tokens(&self) -> &'static Tokens {
+        self.theme.tokens(self.shell.os_mode)
+    }
+
+    pub fn iced_theme(&self) -> iced::Theme {
+        self.tokens().theme()
+    }
+
+    /// The selected tool's registry entry.
+    pub fn tool(&self) -> &'static tools::Tool {
+        tools::tool(self.shell.tool)
+    }
+
+    /// The output was produced by an operation of another tool than the selected one.
+    pub fn output_from_other_tool(&self) -> bool {
+        use tools::Focus;
+        let Some(out) = &self.output else {
+            return false;
+        };
+        match (self.tool().focus, out.producer) {
+            (Focus::Run(op), Activity::Transform(done)) => op != done,
+            (Focus::Convert(f) | Focus::Generate(f), Activity::Transform(Operation::Convert)) => {
+                out.extension != f.file_extension()
+            }
+            (Focus::Query, Activity::Query) | (Focus::Compare, Activity::Compare) => false,
+            (Focus::Tree, _) => false,
+            _ => true,
+        }
     }
 
     pub fn output_is_stale(&self) -> bool {
@@ -132,7 +237,7 @@ impl App {
                 |n| n.to_string_lossy().into_owned(),
             );
         let dirty = if self.input_dirty { " •" } else { "" };
-        format!("{name}{dirty} — JSON Formatter")
+        format!("{name}{dirty} — SyntaxDesk")
     }
 
     fn set_status(&mut self, level: StatusLevel, text: impl Into<String>) {
@@ -152,6 +257,7 @@ impl App {
     fn input_changed(&mut self) {
         self.input_revision += 1;
         self.input_dirty = true;
+        self.refresh_input_stats();
         // A diagnostic about the old text no longer applies.
         if matches!(
             self.status,
@@ -164,7 +270,20 @@ impl App {
         }
     }
 
+    /// Handles `message` and returns the side effect to run. Any change to a remembered
+    /// preference also schedules a (debounced) save.
     pub fn update(&mut self, message: Message) -> Effect {
+        let effect = match message {
+            Message::PreferencesDue => self.preferences_due(),
+            Message::PreferencesSaved { generation, result } => {
+                self.preferences_saved(generation, result)
+            }
+            message => self.handle(message),
+        };
+        self.track_preferences(effect)
+    }
+
+    fn handle(&mut self, message: Message) -> Effect {
         // While a confirmation is open only dialog answers and background
         // completions are processed; everything else waits for an answer.
         if self.confirm.is_some()
@@ -186,6 +305,10 @@ impl App {
                     | Message::CloseRequested(_)
                     | Message::UpdateChecked { .. }
                     | Message::UpdateLinkOpened(_)
+                    | Message::WindowResized(_)
+                    | Message::SystemThemeChanged(_)
+                    | Message::PaneResized(..)
+                    | Message::CloseMenus
             )
         {
             return Effect::None;
@@ -199,6 +322,7 @@ impl App {
                 Message::HelpSelected(_)
                     | Message::UpdateCheckRequested
                     | Message::UpdatePrereleasesToggled(_)
+                    | Message::UpdateInstructions(_)
                     | Message::UpdateChecked { .. }
                     | Message::UpdateOpenLink(_)
                     | Message::UpdateLinkOpened(_)
@@ -216,12 +340,52 @@ impl App {
                     | Message::OutputAction(_)
                     | Message::TreeScrolled { .. }
                     | Message::CloseRequested(_)
+                    | Message::WindowResized(_)
+                    | Message::SystemThemeChanged(_)
+                    | Message::PaneResized(..)
+                    | Message::CloseMenus
+            )
+        {
+            return Effect::None;
+        }
+        // So are the settings and shortcuts dialogs of the shell.
+        if self.confirm.is_none()
+            && self.update_dialog.is_none()
+            && self.shell.dialog.is_some()
+            && !matches!(
+                message,
+                Message::CloseDialog
+                    | Message::ThemeSelected(_)
+                    | Message::IndentSelected(_)
+                    | Message::CustomIndentChosen
+                    | Message::CustomIndentSelected(_)
+                    | Message::ResetPreferences
+                    | Message::SortKeysToggled(_)
+                    | Message::CsvFormulaSelected(_)
+                    | Message::Escape
+                    | Message::Enter
+                    | Message::KeyPressed(..)
+                    | Message::JobFinished { .. }
+                    | Message::TreeBuilt { .. }
+                    | Message::CompareFinished { .. }
+                    | Message::CompareFileLoaded(_)
+                    | Message::FileLoaded(_)
+                    | Message::Saved { .. }
+                    | Message::OutputAction(_)
+                    | Message::TreeScrolled { .. }
+                    | Message::CloseRequested(_)
+                    | Message::WindowResized(_)
+                    | Message::SystemThemeChanged(_)
+                    | Message::PaneResized(..)
+                    | Message::CloseMenus
             )
         {
             return Effect::None;
         }
 
         match message {
+            // Handled by `update` before any dialog or confirmation can hold them back.
+            Message::PreferencesDue | Message::PreferencesSaved { .. } => Effect::None,
             Message::InputAction(action) => {
                 if self.large_input.is_some() {
                     // Large-file preview is read-only; allow scrolling/selection.
@@ -234,6 +398,8 @@ impl App {
                 self.input.perform(action);
                 if is_edit {
                     self.input_changed();
+                } else {
+                    self.refresh_cursor();
                 }
                 Effect::None
             }
@@ -253,7 +419,14 @@ impl App {
                 Effect::None
             }
             Message::RunQuery => self.start_query(),
-            Message::ShowTree => self.start_tree(),
+            Message::ShowTree => {
+                // Only the Formatter (Tree tab) and the Tree Viewer show the tree; from any other
+                // workspace this deliberate action opens the Tree Viewer.
+                if !matches!(self.shell.tool, ToolId::Formatter | ToolId::TreeViewer) {
+                    self.shell.tool = ToolId::TreeViewer;
+                }
+                self.start_tree()
+            }
             Message::TreeBuilt { id, result } => {
                 self.finish_tree(id, result);
                 Effect::None
@@ -279,6 +452,17 @@ impl App {
             Message::TreeScrolled { offset, height } => {
                 if let Some(tree) = &mut self.tree {
                     tree.scrolled(offset, height);
+                }
+                Effect::None
+            }
+            Message::DiffViewSelected(view) => {
+                self.diff_view = view;
+                if self
+                    .output
+                    .as_ref()
+                    .is_some_and(|o| o.producer == Activity::Compare)
+                {
+                    self.show_comparison();
                 }
                 Effect::None
             }
@@ -350,6 +534,28 @@ impl App {
             }
             Message::IndentSelected(indent) => {
                 self.settings.indent = indent;
+                self.custom_indent = false;
+                Effect::None
+            }
+            Message::ResetPreferences => {
+                self.apply_preferences(Preferences::default());
+                self.set_status(StatusLevel::Info, "Settings reset to their defaults.");
+                Effect::None
+            }
+            Message::CustomIndentChosen => {
+                // Keep the current width; a custom width counts spaces, so Tab starts at 2.
+                if self.settings.indent == IndentStyle::Tab {
+                    self.settings.indent = IndentStyle::Spaces(2);
+                }
+                self.custom_indent = true;
+                Effect::None
+            }
+            Message::CustomIndentSelected(n) => {
+                // The core decides what is valid (1..=16), so the GUI cannot drift from the CLI.
+                if let Ok(indent) = IndentStyle::spaces(n) {
+                    self.settings.indent = indent;
+                    self.custom_indent = true;
+                }
                 Effect::None
             }
             Message::SortKeysToggled(on) => {
@@ -482,7 +688,7 @@ impl App {
                     self.confirm = Some(Confirm::DiscardForClose(id));
                     Effect::None
                 } else {
-                    Effect::CloseWindow(id)
+                    self.close_window(id)
                 }
             }
             Message::ConfirmAccepted | Message::Enter => match self.confirm.take() {
@@ -493,7 +699,7 @@ impl App {
                     self.clear();
                     Effect::None
                 }
-                Some(Confirm::DiscardForClose(id)) => Effect::CloseWindow(id),
+                Some(Confirm::DiscardForClose(id)) => self.close_window(id),
                 Some(Confirm::Overwrite(path)) => self.write_output(path, true),
                 Some(Confirm::ReplaceWithPaste(text)) => {
                     self.replace_input_with_paste(&text);
@@ -506,7 +712,11 @@ impl App {
                 Effect::None
             }
             Message::Escape => {
-                if self.confirm.take().is_some() || self.update_dialog.take().is_some() {
+                if self.confirm.take().is_some()
+                    || self.update_dialog.take().is_some()
+                    || self.shell.dialog.take().is_some()
+                    || self.shell.open_menu.take().is_some()
+                {
                     return Effect::None;
                 }
                 if self.running.is_some() {
@@ -515,7 +725,12 @@ impl App {
                 Effect::None
             }
             Message::KeyPressed(key, modifiers) => match crate::shortcuts::map(&key, modifiers) {
-                Some(mapped) => self.update(mapped),
+                Some(Message::Escape) => self.update(Message::Escape),
+                Some(mapped) => {
+                    // A shortcut acts directly; an open menu would be out of date.
+                    self.shell.open_menu = None;
+                    self.update(mapped)
+                }
                 None => Effect::None,
             },
             Message::DismissStatus => {
@@ -538,6 +753,15 @@ impl App {
                 }
                 Effect::None
             }
+            Message::UpdateInstructions(show) => {
+                if let Some(d) = &mut self.update_dialog
+                    && matches!(&d.check, UpdateCheck::Done(r) if r.update_available())
+                {
+                    d.instructions = show;
+                    d.notice = None;
+                }
+                Effect::None
+            }
             Message::UpdateChecked { id, result } => {
                 // A closed dialog or a newer check makes this result stale.
                 if let Some(d) = &mut self.update_dialog
@@ -555,12 +779,14 @@ impl App {
                 let Some(d) = &mut self.update_dialog else {
                     return Effect::None;
                 };
-                if url.starts_with(RELEASE_PAGE_PREFIX) && !url.chars().any(char::is_whitespace) {
+                if (url.starts_with(RELEASE_PAGE_PREFIX) || url == UPDATE_GUIDE)
+                    && !url.chars().any(char::is_whitespace)
+                {
                     d.notice = None;
                     Effect::OpenLink(url)
                 } else {
                     d.notice = Some((
-                        "That address is not a JSON Formatter release; it was not opened.".into(),
+                        "That address is not a SyntaxDesk release page; it was not opened.".into(),
                         true,
                     ));
                     Effect::None
@@ -585,7 +811,91 @@ impl App {
                 self.update_dialog = None;
                 Effect::None
             }
+            message @ (Message::SelectTool(_)
+            | Message::SearchChanged(_)
+            | Message::SearchSubmitted
+            | Message::FocusSearch
+            | Message::ToggleSidebar
+            | Message::ToggleCategory(_)
+            | Message::ToggleMenu(_)
+            | Message::CloseMenus
+            | Message::MenuAction(_)
+            | Message::ConvertTo(_)
+            | Message::PaneResized(..)
+            | Message::WindowResized(_)
+            | Message::SystemThemeChanged(_)
+            | Message::ToggleTheme
+            | Message::ShowDialog(_)
+            | Message::CloseDialog
+            | Message::ExitRequested
+            | Message::SelectAllInput) => self.update_shell(message),
         }
+    }
+
+    /// Transitions of the application shell. Switching tools, searching, menus and layout
+    /// never change the input, its unsaved state, the output or a running operation.
+    fn update_shell(&mut self, message: Message) -> Effect {
+        match message {
+            Message::SelectTool(id) => {
+                self.shell.tool = id;
+                // A converter or generator stands for its format: Convert (and
+                // Cmd/Ctrl+Shift+E) then produce that format.
+                if let Some(target) = tools::tool(id).focus.target()
+                    && self.targets.contains(&target)
+                {
+                    return self.update(Message::TargetSelected(target));
+                }
+            }
+            Message::SearchChanged(text) => self.shell.search = text,
+            Message::SearchSubmitted => {
+                let first = tools::search(&self.shell.search).next().map(|t| t.id);
+                if let Some(first) = first {
+                    return self.update(Message::SelectTool(first));
+                }
+            }
+            Message::FocusSearch => {
+                self.shell.open_menu = None;
+                self.shell.open_sidebar();
+                return Effect::FocusSearch;
+            }
+            Message::ToggleSidebar => self.shell.toggle_sidebar(),
+            Message::ToggleCategory(category) => self.shell.toggle_category(category),
+            Message::ToggleMenu(menu) => self.shell.toggle_menu(menu),
+            Message::CloseMenus => self.shell.open_menu = None,
+            Message::MenuAction(inner) => {
+                self.shell.open_menu = None;
+                return self.update(*inner);
+            }
+            Message::ConvertTo(target) => {
+                if self.targets.contains(&target) {
+                    self.settings.target = target;
+                    return self.start(Operation::Convert);
+                }
+            }
+            Message::PaneResized(_, ratio) => self.shell.set_split(ratio),
+            Message::WindowResized(size) => self.shell.resized(size),
+            Message::SystemThemeChanged(mode) => self.shell.os_mode = mode,
+            Message::ToggleTheme => {
+                self.theme = if self.tokens().is_dark {
+                    ThemeChoice::Light
+                } else {
+                    ThemeChoice::Dark
+                };
+            }
+            Message::ShowDialog(dialog) => {
+                self.shell.open_menu = None;
+                self.shell.dialog = Some(dialog);
+            }
+            Message::CloseDialog => self.shell.dialog = None,
+            Message::ExitRequested => return Effect::RequestClose,
+            Message::SelectAllInput => {
+                self.input.perform(text_editor::Action::SelectAll);
+                self.refresh_cursor();
+            }
+            // Every other message is handled by `update` itself.
+            _ => {}
+        }
+        Effect::None
     }
 
     /// Starts an update check from the dialog (opening it if needed). Only
@@ -600,6 +910,7 @@ impl App {
         dialog.check = UpdateCheck::Checking;
         dialog.check_id = id;
         dialog.notice = None;
+        dialog.instructions = false;
         Effect::CheckForUpdates {
             id,
             channel: dialog.channel(),
@@ -627,6 +938,7 @@ impl App {
             id,
             op: activity,
             revision: self.input_revision,
+            target: self.settings.target,
             started: Instant::now(),
         });
         self.set_status(StatusLevel::Info, format!("{}…", activity.label()));
@@ -706,6 +1018,9 @@ impl App {
             return;
         };
         let elapsed = format_duration(job.started.elapsed());
+        if job.op == Activity::Transform(Operation::Validate) {
+            self.validation = validation_of(&result, job.revision);
+        }
         match result {
             Err(e) => self.set_status(StatusLevel::Error, e.to_string()),
             Ok(output) => match output.as_ref() {
@@ -717,22 +1032,14 @@ impl App {
                 }
                 CommandOutput::Text(text) => {
                     let (label, extension, language) = match job.op {
-                        Activity::Transform(Operation::Convert) => {
-                            let target = self.settings.target;
-                            let language = if target == OutputFormat::JsonSchema {
-                                Language::Json
-                            } else {
-                                Language::Plain
-                            };
-                            (
-                                self.settings_label_for_convert(),
-                                target.file_extension(),
-                                language,
-                            )
-                        }
+                        Activity::Transform(Operation::Convert) => (
+                            job.target.display_name().to_string(),
+                            job.target.file_extension(),
+                            Language::of(job.target),
+                        ),
                         _ => ("JSON".to_string(), "json", Language::Json),
                     };
-                    self.set_output(Arc::new(text.clone()), label, extension, language);
+                    self.set_output(Arc::new(text.clone()), label, extension, language, job.op);
                     let note = self.truncation_note();
                     self.set_status(
                         StatusLevel::Success,
@@ -746,6 +1053,7 @@ impl App {
                         format!("JSONPath query · {matches}"),
                         "json",
                         Language::Json,
+                        job.op,
                     );
                     let note = self.truncation_note();
                     self.set_status(
@@ -818,13 +1126,14 @@ impl App {
                     left: self.current_input(),
                     right,
                     right_name,
+                    indent: self.settings.indent,
                 }
             }
             None => Effect::None,
         }
     }
 
-    fn finish_compare(&mut self, id: u64, result: Result<Arc<DiffReport>, TaskError>) {
+    fn finish_compare(&mut self, id: u64, result: Result<Arc<Comparison>, TaskError>) {
         let Some(job) = self.accept(id) else {
             return;
         };
@@ -834,14 +1143,14 @@ impl App {
             .unwrap_or_else(|| "the other document".into());
         match result {
             Err(failure) => self.set_status(StatusLevel::Error, failure.to_string()),
-            Ok(report) => {
-                let summary = report.summary();
-                self.set_output(
-                    Arc::new(report.text.clone()),
-                    format!("Comparison with {name} · {summary}"),
-                    "diff.txt",
-                    Language::Diff,
-                );
+            Ok(reports) => {
+                let summary = reports.diff.summary();
+                self.comparison = Some(CompareResult {
+                    reports,
+                    with: name.clone(),
+                    revision: job.revision,
+                });
+                self.show_comparison();
                 let note = self.truncation_note();
                 self.set_status(
                     StatusLevel::Success,
@@ -852,6 +1161,40 @@ impl App {
                 );
             }
         }
+    }
+
+    /// Puts the selected rendering of the stored comparison in the output. The output keeps
+    /// the revision the comparison was made from, so an edited input still marks it stale.
+    fn show_comparison(&mut self) {
+        let Some(cmp) = self.comparison.clone() else {
+            return;
+        };
+        let summary = cmp.reports.diff.summary();
+        let (text, label, extension, language) = match self.diff_view {
+            DiffView::Differences => (
+                cmp.reports.diff.text.clone(),
+                format!("Comparison with {} · {summary}", cmp.with),
+                "diff.txt",
+                Language::Diff,
+            ),
+            DiffView::Patch => (
+                cmp.reports.patch.text.clone(),
+                format!("JSON Patch to {} · {summary}", cmp.with),
+                "patch.json",
+                Language::Json,
+            ),
+        };
+        self.set_output(
+            Arc::new(text),
+            label,
+            extension,
+            language,
+            Activity::Compare,
+        );
+        if let Some(out) = &mut self.output {
+            out.revision = cmp.revision;
+        }
+        self.comparison = Some(cmp);
     }
 
     fn truncation_note(&self) -> String {
@@ -865,17 +1208,18 @@ impl App {
         }
     }
 
-    fn settings_label_for_convert(&self) -> String {
-        self.settings.target.display_name().to_string()
-    }
-
     fn set_output(
         &mut self,
         full: Arc<String>,
         label: String,
         extension: &'static str,
         language: Language,
+        producer: Activity,
     ) {
+        if producer != Activity::Compare {
+            // The output no longer shows a comparison.
+            self.comparison = None;
+        }
         let preview = prefix_at_char_boundary(&full, OUTPUT_PREVIEW_BYTES);
         let truncated = preview.len() < full.len();
         self.output_view = text_editor::Content::with_text(preview);
@@ -884,6 +1228,7 @@ impl App {
             label,
             extension,
             language,
+            producer,
             revision: self.input_revision,
             truncated,
         });
@@ -907,6 +1252,7 @@ impl App {
         }
         self.input_revision += 1;
         self.input_dirty = false;
+        self.refresh_input_stats();
         self.set_status(
             StatusLevel::Success,
             format!(
@@ -937,6 +1283,7 @@ impl App {
         // Bumping the revision makes any running job's result stale.
         self.input_revision += 1;
         self.input_dirty = true;
+        self.refresh_input_stats();
         self.set_status(
             StatusLevel::Success,
             format!(
@@ -959,6 +1306,9 @@ impl App {
         self.tree = None;
         self.right_pane = RightPane::Output;
         self.compare_with = None;
+        self.comparison = None;
+        self.validation = None;
+        self.refresh_input_stats();
     }
 
     fn write_output(&mut self, path: PathBuf, overwrite: bool) -> Effect {
@@ -1005,6 +1355,28 @@ pub fn prefix_at_char_boundary(s: &str, max_bytes: usize) -> &str {
 }
 
 /// `1 match`, `3 matches`.
+/// What the JSON Validator shows for a finished Validate. A crashed worker is not a verdict
+/// about the JSON (ADR 0010), so it leaves no result.
+fn validation_of(
+    result: &Result<Arc<CommandOutput>, TaskError>,
+    revision: u64,
+) -> Option<Validation> {
+    let outcome = match result {
+        Ok(output) => match output.as_ref() {
+            CommandOutput::Valid(report) => ValidationOutcome::Valid {
+                kind: report.kind.to_string(),
+            },
+            _ => return None,
+        },
+        Err(TaskError::Domain(error)) => ValidationOutcome::Invalid {
+            message: error.to_string(),
+            location: error.location(),
+        },
+        Err(_) => return None,
+    };
+    Some(Validation { revision, outcome })
+}
+
 pub fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -1014,6 +1386,108 @@ fn format_duration(d: Duration) -> String {
         format!("{:.1} s", d.as_secs_f64())
     } else {
         format!("{} ms", d.as_millis())
+    }
+}
+
+// --- remembered preferences (ADR 0016) ------------------------------------------
+
+impl App {
+    /// The current values of the remembered preferences.
+    pub fn preferences(&self) -> Preferences {
+        Preferences {
+            theme: self.theme,
+            indent: self.settings.indent,
+            sort_keys: self.settings.sort_keys,
+            csv_formula: self.settings.csv_formula,
+            sidebar_expanded: self.shell.sidebar_expanded,
+            split: self.shell.split,
+        }
+    }
+
+    /// Start-up: applies the preferences read from `path` (before the first frame) and
+    /// remembers them as saved. `path == None` turns saving off.
+    pub fn restore_preferences(&mut self, path: Option<PathBuf>, loaded: preferences::Loaded) {
+        self.apply_preferences(loaded.prefs);
+        self.prefs = PreferenceSync {
+            path,
+            latest: self.preferences(),
+            ..PreferenceSync::default()
+        };
+        if let Some(notice) = loaded.notice {
+            self.set_status(StatusLevel::Warning, notice);
+        }
+    }
+
+    fn apply_preferences(&mut self, prefs: Preferences) {
+        self.theme = prefs.theme;
+        self.settings.indent = prefs.indent;
+        self.custom_indent = !is_preset(prefs.indent);
+        self.settings.sort_keys = prefs.sort_keys;
+        self.settings.csv_formula = prefs.csv_formula;
+        self.shell.sidebar_expanded = prefs.sidebar_expanded;
+        self.shell.set_split(prefs.split);
+    }
+
+    /// After every message: a changed preference starts the debounce timer (one at a time).
+    fn track_preferences(&mut self, effect: Effect) -> Effect {
+        let now = self.preferences();
+        if now == self.prefs.latest {
+            return effect;
+        }
+        self.prefs.latest = now;
+        self.prefs.generation += 1;
+        self.prefs.last_change = Some(Instant::now());
+        if self.prefs.path.is_none() || self.prefs.timer {
+            return effect;
+        }
+        self.prefs.timer = true;
+        effect.and(Effect::PreferencesTimer(PREFERENCES_DEBOUNCE))
+    }
+
+    fn preferences_due(&mut self) -> Effect {
+        self.prefs.timer = false;
+        let quiet = self
+            .prefs
+            .last_change
+            .map_or(PREFERENCES_DEBOUNCE, |t| t.elapsed());
+        if quiet < PREFERENCES_DEBOUNCE {
+            // Changed again while waiting: wait for the rest of the quiet period.
+            self.prefs.timer = true;
+            return Effect::PreferencesTimer(PREFERENCES_DEBOUNCE - quiet);
+        }
+        self.preferences_write()
+            .map_or(Effect::None, Effect::SavePreferences)
+    }
+
+    /// A save of the latest preferences, unless they are already saved.
+    fn preferences_write(&self) -> Option<PreferenceWrite> {
+        let path = self.prefs.path.clone()?;
+        (self.prefs.generation > self.prefs.saved).then(|| PreferenceWrite {
+            path,
+            generation: self.prefs.generation,
+            contents: self.prefs.latest.to_toml(),
+            gate: self.prefs.gate.clone(),
+        })
+    }
+
+    fn preferences_saved(&mut self, generation: u64, result: Result<bool, TaskError>) -> Effect {
+        match result {
+            Ok(true) => self.prefs.saved = self.prefs.saved.max(generation),
+            Ok(false) => {} // A newer save had already been written.
+            Err(e) => self.set_status(
+                StatusLevel::Warning,
+                format!("Settings were not saved ({e}); the previous settings file is unchanged."),
+            ),
+        }
+        Effect::None
+    }
+
+    /// Closes the window, saving preferences first if the last change is not saved yet.
+    fn close_window(&self, id: window::Id) -> Effect {
+        match self.preferences_write() {
+            Some(write) => Effect::SaveThenClose(write, id),
+            None => Effect::CloseWindow(id),
+        }
     }
 }
 
