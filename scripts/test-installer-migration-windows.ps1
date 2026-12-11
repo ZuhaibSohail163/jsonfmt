@@ -67,7 +67,7 @@ function Install-Legacy([string]$dir = $legacyDir) {
     Check (Test-Path (Join-Path $dir "jsonfmt-gui.exe")) "the v0.2.1 installer did not install into $dir"
     # Fixture check: v0.2.1 creates its own desktop shortcut on a silent install without /NS.
     Check (Test-Path $legacyDesktopLnk) "fixture: the v0.2.1 installer created no JSON Formatter desktop shortcut"
-    Check ((Shortcut-Target $legacyDesktopLnk) -eq (Join-Path $dir "jsonfmt-gui.exe")) "fixture: the JSON Formatter desktop shortcut points to '$(Shortcut-Target $legacyDesktopLnk)'"
+    Check ((Shortcut-Target $legacyDesktopLnk) -eq (Expected-Target $dir)) "fixture: the JSON Formatter desktop shortcut points to '$(Shortcut-Target $legacyDesktopLnk)', expected '$(Expected-Target $dir)'"
 }
 function Reset-Machine($scenario) {
     if (Test-Path (Join-Path $newDir "uninstall.exe")) { [void](Run-Uninstaller $newDir) }
@@ -76,6 +76,10 @@ function Reset-Machine($scenario) {
     Check-DesktopClean "after '$scenario' and its cleanup"
 }
 function Shortcut-Target($lnk) { (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath }
+# The exact path a shortcut to <dir>\jsonfmt-gui.exe reads back as. Windows stores shortcut targets
+# in long form, but %TEMP% on the runner is an 8.3 path (C:\Users\RUNNER~1\...), so the expected
+# path is expanded the same way (Get-Item; the file must exist) before the exact comparison.
+function Expected-Target($dir) { (Get-Item -LiteralPath (Join-Path $dir "jsonfmt-gui.exe")).FullName }
 # Desktop shortcuts. The v0.2.1 uninstaller removes "JSON Formatter.lnk" itself (by that exact
 # name, as its installer created it); neither SyntaxDesk nor this test deletes shortcuts by name.
 # Every scenario must end with neither application's shortcut on the desktop, so a leftover is
@@ -201,7 +205,7 @@ Run-Setup $Installer
 Check (Test-Path (Join-Path $custom "jsonfmt-gui.exe")) "an installation in an unexpected folder was removed"
 Check (Test-Path $legacyKey) "the Installed apps entry of an unexpected installation was removed"
 Check (Test-Path (Join-Path $newDir "jsonfmt-gui.exe")) "SyntaxDesk was not installed"
-Check ((Shortcut-Target $legacyDesktopLnk) -eq (Join-Path $custom "jsonfmt-gui.exe")) "the desktop shortcut of an installation that was left alone changed or disappeared"
+Check ((Shortcut-Target $legacyDesktopLnk) -eq (Expected-Target $custom)) "the desktop shortcut of an installation that was left alone changed or disappeared"
 [void](Run-Uninstaller $newDir); [void](Run-Uninstaller $custom)
 Check-DesktopClean "after 'old installation in another folder' and its cleanup"
 
@@ -211,7 +215,7 @@ Set-ItemProperty $legacyKey -Name Publisher -Value "Someone Else"
 Run-Setup $Installer
 Check (Test-Path (Join-Path $legacyDir "jsonfmt-gui.exe")) "an installation with an unexpected publisher was removed"
 Check (Test-Path (Join-Path $newDir "jsonfmt-gui.exe")) "SyntaxDesk was not installed"
-Check ((Shortcut-Target $legacyDesktopLnk) -eq (Join-Path $legacyDir "jsonfmt-gui.exe")) "the desktop shortcut of an installation that was left alone changed or disappeared"
+Check ((Shortcut-Target $legacyDesktopLnk) -eq (Expected-Target $legacyDir)) "the desktop shortcut of an installation that was left alone changed or disappeared"
 Set-ItemProperty $legacyKey -Name Publisher -Value "Zuhaib Sohail"
 Reset-Machine "old installation with unexpected details"
 
@@ -222,7 +226,7 @@ Run-Setup $Installer
 Check (Test-Path (Join-Path $legacyDir "jsonfmt-gui.exe")) "an installation without its uninstaller was removed"
 Check (Test-Path $legacyKey) "the Installed apps entry of an installation without its uninstaller was removed"
 Check-NewInstall "next to an installation without its uninstaller"
-Check ((Shortcut-Target $legacyDesktopLnk) -eq (Join-Path $legacyDir "jsonfmt-gui.exe")) "the desktop shortcut of an installation that was left alone changed or disappeared"
+Check ((Shortcut-Target $legacyDesktopLnk) -eq (Expected-Target $legacyDir)) "the desktop shortcut of an installation that was left alone changed or disappeared"
 Rename-Item -LiteralPath (Join-Path $legacyDir "uninstall.exe.hidden") -NewName "uninstall.exe"
 Reset-Machine "old installation without its uninstaller"
 
@@ -240,7 +244,7 @@ foreach ($exe in "jsonfmt.exe", "jsonfmt-gui.exe", "uninstall.exe") {
 }
 Check ((Count-PathEntries $legacyDir) -eq 1) "the old PATH entry was removed after an incomplete install"
 Check (Test-Path (Join-Path $newDir "jsonfmt-gui.exe")) "the new GUI is missing after an incomplete install"
-Check ((Shortcut-Target $legacyDesktopLnk) -eq (Join-Path $legacyDir "jsonfmt-gui.exe")) "the old desktop shortcut was removed although the old installation was kept"
+Check ((Shortcut-Target $legacyDesktopLnk) -eq (Expected-Target $legacyDir)) "the old desktop shortcut was removed although the old installation was kept"
 Run-Setup $Installer # the file is no longer open: this run completes and migrates
 Check-NewInstall "after finishing an incomplete upgrade"
 Check (-not (Test-Path $legacyKey)) "a complete second run did not remove the old installation"

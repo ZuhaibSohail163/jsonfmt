@@ -36,7 +36,7 @@ macro_rules! icons {
             pub const ALL: &'static [Icon] = &[$(Icon::$variant,)+];
 
             #[allow(dead_code, reason = "used by the tests and the design preview")]
-            /// The icon's name in Lucide (https://lucide.dev/icons/<name>).
+            /// The icon's name in the [Lucide icon library](https://lucide.dev/icons/).
             pub const fn lucide_name(self) -> &'static str {
                 match self { $(Icon::$variant => $name,)+ }
             }

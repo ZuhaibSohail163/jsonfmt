@@ -220,7 +220,10 @@ jobs:
             if sha256sum assets/icons/*.png | grep -q "^$h "; then echo "$f = $(sha256sum assets/icons/*.png | grep "^$h " | cut -d' ' -f2-)"
             else echo "::warning::$f differs from every assets/icons PNG ($(file -b "$f"))"; fi
           done
-          tar -tzf "dist/jsonfmt-$VERSION-linux-x64-portable.tar.gz" | grep -q '/jsonfmt-gui.png$'
+          # The whole listing goes to a file first: under pipefail, `tar | grep -q` fails when grep
+          # stops at the first match and tar then writes to the closed pipe ("stdout: write error").
+          tar -tzf "dist/jsonfmt-$VERSION-linux-x64-portable.tar.gz" > /tmp/portable-files
+          grep -q '/jsonfmt-gui.png$' /tmp/portable-files
           sudo apt-get install -y "./$deb"
           test -x /usr/bin/jsonfmt && test -x /usr/bin/jsonfmt-gui
           (xvfb-run -a jsonfmt-gui & pid=$!; sleep 8; kill -0 $pid && kill $pid)

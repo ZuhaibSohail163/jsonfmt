@@ -426,3 +426,41 @@ fn the_committed_release_key_file_is_a_public_key_only() {
         ["!/packaging/release-signing/jsonfmt-release-signing.pub.pem"]
     );
 }
+
+/// An archive or package listing is never piped into a consumer that can stop reading early
+/// (`grep -q`, `head`): workflow steps that set `shell: bash` run with `pipefail`, so the
+/// listing program then fails with "write error" although the entry was found (CI run
+/// 48811747116, packages (x86_64-unknown-linux-gnu)). Write the listing to a file instead.
+#[test]
+fn no_workflow_pipes_an_archive_listing_into_an_early_exiting_consumer() {
+    let listing = [
+        "tar -t",
+        "tar -xOf",
+        "dpkg-deb -c",
+        "unzip -l",
+        "hdiutil imageinfo",
+    ];
+    let early = |stage: &str| {
+        let words: Vec<&str> = stage.split_whitespace().collect();
+        match words.first() {
+            Some(&"head") => true,
+            Some(&"grep") => words[1..].iter().any(|w| {
+                (w.starts_with('-') && !w.starts_with("--") && w.contains(['q', 'm']))
+                    || *w == "--quiet"
+                    || w.starts_with("--max-count")
+            }),
+            _ => false,
+        }
+    };
+    for name in ALL {
+        for line in code(&workflow(name)) {
+            let mut stages = line.split('|').map(str::trim);
+            let Some(first) = stages.next() else { continue };
+            if listing.iter().any(|l| first.contains(l)) && stages.any(&early) {
+                panic!(
+                    "{name}: an archive listing is piped into an early-exiting consumer: {line}"
+                );
+            }
+        }
+    }
+}
