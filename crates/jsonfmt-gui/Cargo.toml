@@ -32,7 +32,7 @@ tempfile.workspace = true
 # Reads the bundled Lucide font in tests (icon glyphs, family name). Already in the
 # dependency tree through iced's text stack, so it adds no new crate. skrifa replaces
 # ttf-parser here, which is unmaintained (RUSTSEC-2026-0192).
-skrifa = "0.42"
+skrifa = "0.50"
 
 [lints]
 workspace = true
