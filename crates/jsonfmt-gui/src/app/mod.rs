@@ -23,8 +23,8 @@ use iced::widget::text_editor;
 use jsonfmt_core::domain::outline;
 use jsonfmt_core::domain::update::{RELEASE_PAGE_PREFIX, UPDATE_GUIDE};
 use jsonfmt_core::{
-    AppContext, CommandOutput, DomainError, IndentStyle, JsonDocument, JsonPathQuery, OutputFormat,
-    QueryOptions, human_bytes, with_trailing_newline,
+    AppContext, CommandOutput, DomainError, FormatOptions, IndentStyle, InputFormat, JsonDocument,
+    JsonPathQuery, OutputFormat, QueryOptions, RedactOptions, human_bytes, with_trailing_newline,
 };
 
 use crate::highlight::Language;
@@ -81,6 +81,35 @@ pub struct App {
     pub update_dialog: Option<UpdateDialog>,
     /// Saving the remembered preferences (ADR 0016).
     pub prefs: PreferenceSync,
+    /// JSON Redact (Task 1131): what to redact. Never saved: like the document, it can name
+    /// sensitive fields.
+    pub redact: RedactInput,
+    /// The Find bar, while open (Task 1137).
+    pub find: Option<Find>,
+    /// Shift is held (Shift+Enter in the Find box finds the previous match).
+    pub shift_held: bool,
+}
+
+/// The JSON Redact tool's text boxes and option.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedactInput {
+    /// Member names, separated by commas.
+    pub keys: String,
+    /// One JSONPath query (optional).
+    pub path: String,
+    pub replacement: String,
+    pub case_sensitive: bool,
+}
+
+impl Default for RedactInput {
+    fn default() -> Self {
+        Self {
+            keys: String::new(),
+            path: String::new(),
+            replacement: jsonfmt_core::DEFAULT_REPLACEMENT.to_string(),
+            case_sensitive: false,
+        }
+    }
 }
 
 impl std::fmt::Debug for App {
@@ -133,6 +162,9 @@ impl App {
             validation: None,
             update_dialog: None,
             prefs: PreferenceSync::default(),
+            redact: RedactInput::default(),
+            find: None,
+            shift_held: false,
         }
     }
 
@@ -170,6 +202,7 @@ impl App {
             }
         };
         self.refresh_cursor();
+        self.refresh_find();
     }
 
     /// Converts the editor's cursor (line, byte offset in the line) to the 1-based line and
@@ -216,6 +249,16 @@ impl App {
                 out.extension != f.file_extension()
             }
             (Focus::Query, Activity::Query) | (Focus::Compare, Activity::Compare) => false,
+            (
+                Focus::Lines,
+                Activity::Transform(
+                    Operation::ValidateLines
+                    | Operation::MinifyLines
+                    | Operation::Import(InputFormat::JsonLines),
+                ),
+            ) => false,
+            (Focus::Import(f), Activity::Transform(Operation::Import(done))) => f != done,
+            (Focus::Patch, Activity::Patch) | (Focus::Redact, Activity::Redact) => false,
             (Focus::Tree, _) => false,
             _ => true,
         }
@@ -277,6 +320,10 @@ impl App {
             Message::PreferencesDue => self.preferences_due(),
             Message::PreferencesSaved { generation, result } => {
                 self.preferences_saved(generation, result)
+            }
+            Message::ModifiersChanged(modifiers) => {
+                self.shift_held = modifiers.shift();
+                Effect::None
             }
             message => self.handle(message),
         };
@@ -385,7 +432,9 @@ impl App {
 
         match message {
             // Handled by `update` before any dialog or confirmation can hold them back.
-            Message::PreferencesDue | Message::PreferencesSaved { .. } => Effect::None,
+            Message::PreferencesDue
+            | Message::PreferencesSaved { .. }
+            | Message::ModifiersChanged(_) => Effect::None,
             Message::InputAction(action) => {
                 if self.large_input.is_some() {
                     // Large-file preview is read-only; allow scrolling/selection.
@@ -410,6 +459,87 @@ impl App {
                 Effect::None
             }
             Message::Run(op) => self.start(op),
+            Message::RunRedact => self.start_redact(),
+            Message::RedactKeysChanged(text) => {
+                self.redact.keys = text;
+                Effect::None
+            }
+            Message::RedactPathChanged(text) => {
+                self.redact.path = text;
+                Effect::None
+            }
+            Message::RedactReplacementChanged(text) => {
+                self.redact.replacement = text;
+                Effect::None
+            }
+            Message::RedactCaseToggled(on) => {
+                self.redact.case_sensitive = on;
+                Effect::None
+            }
+            Message::CsvDelimiterSelected(delimiter) => {
+                self.settings.csv.delimiter = delimiter;
+                Effect::None
+            }
+            Message::CsvHeaderToggled(on) => {
+                self.settings.csv.no_header = !on;
+                Effect::None
+            }
+            Message::CsvTypesToggled(on) => {
+                self.settings.csv.infer_types = on;
+                Effect::None
+            }
+            Message::PatchKindSelected(kind) => {
+                self.settings.patch = kind;
+                Effect::None
+            }
+            Message::UseOutputAsInput => self.use_output_as_input(),
+            Message::FindOpen(replace) => self.open_find(replace),
+            Message::FindQueryChanged(query) => {
+                if let Some(find) = &mut self.find {
+                    find.query = query;
+                }
+                self.refresh_find();
+                self.select_match_from_cursor();
+                Effect::None
+            }
+            Message::FindReplacementChanged(text) => {
+                if let Some(find) = &mut self.find {
+                    find.replacement = text;
+                }
+                Effect::None
+            }
+            Message::FindCaseToggled(on) => {
+                if let Some(find) = &mut self.find {
+                    find.case_sensitive = on;
+                }
+                self.refresh_find();
+                self.select_match_from_cursor();
+                Effect::None
+            }
+            Message::FindSubmitted => {
+                self.step_match(!self.shift_held);
+                Effect::None
+            }
+            Message::FindNext => {
+                self.step_match(true);
+                Effect::None
+            }
+            Message::FindPrevious => {
+                self.step_match(false);
+                Effect::None
+            }
+            Message::ReplaceCurrent => {
+                self.replace_current();
+                Effect::None
+            }
+            Message::ReplaceAllRequested => {
+                self.request_replace_all();
+                Effect::None
+            }
+            Message::FindClose => {
+                self.find = None;
+                Effect::None
+            }
             Message::QueryChanged(text) => {
                 self.query_text = text;
                 Effect::None
@@ -480,6 +610,13 @@ impl App {
                     Effect::None
                 }
             }
+            Message::PatchFileRequested => {
+                if self.can_compare() {
+                    Effect::PatchDialog
+                } else {
+                    Effect::None
+                }
+            }
             Message::ComparePicked(None) => Effect::None,
             Message::ComparePicked(Some(path)) => {
                 self.set_status(StatusLevel::Info, format!("Reading {}…", path.display()));
@@ -491,7 +628,7 @@ impl App {
                         || loaded.path.display().to_string(),
                         |n| n.to_string_lossy().into_owned(),
                     );
-                    self.start_compare(name, loaded.text.as_ref().clone())
+                    self.start_second(name, loaded.text.as_ref().clone())
                 }
                 Err(e) => {
                     self.set_status(
@@ -516,7 +653,7 @@ impl App {
                 Effect::None
             }
             Message::CompareClipboard(Some(text)) => {
-                self.start_compare("clipboard text".into(), text)
+                self.start_second("clipboard text".into(), text)
             }
             Message::CompareFinished { id, result } => {
                 self.finish_compare(id, result);
@@ -591,7 +728,10 @@ impl App {
             Message::FileLoaded(result) => {
                 self.loading_file = false;
                 match result {
-                    Ok(loaded) => self.load(loaded),
+                    Ok(loaded) => {
+                        self.load(loaded);
+                        return self.select_tool_for_input();
+                    }
                     Err(e) => {
                         self.set_status(StatusLevel::Error, format!("Could not open file: {e}"))
                     }
@@ -705,6 +845,14 @@ impl App {
                     self.replace_input_with_paste(&text);
                     Effect::None
                 }
+                Some(Confirm::ReplaceWithOutput(text)) => {
+                    self.replace_input_with_output(&text);
+                    Effect::None
+                }
+                Some(Confirm::ReplaceAll(_)) => {
+                    self.replace_all();
+                    Effect::None
+                }
                 None => Effect::None,
             },
             Message::ConfirmDismissed => {
@@ -717,6 +865,10 @@ impl App {
                     || self.shell.dialog.take().is_some()
                     || self.shell.open_menu.take().is_some()
                 {
+                    return Effect::None;
+                }
+                // Then the Find bar, before a running operation is cancelled.
+                if self.find.take().is_some() {
                     return Effect::None;
                 }
                 if self.running.is_some() {
@@ -927,7 +1079,7 @@ impl App {
             );
             return None;
         }
-        if self.input_is_empty() {
+        if self.input_is_empty() && !accepts_empty_input(activity) {
             self.set_status(StatusLevel::Info, "Type, paste or open some JSON first.");
             return None;
         }
@@ -1037,6 +1189,10 @@ impl App {
                             job.target.file_extension(),
                             Language::of(job.target),
                         ),
+                        Activity::Transform(Operation::MinifyLines) => {
+                            ("JSON Lines".to_string(), "jsonl", Language::Json)
+                        }
+                        Activity::Patch => ("Patched JSON".to_string(), "json", Language::Json),
                         _ => ("JSON".to_string(), "json", Language::Json),
                     };
                     self.set_output(Arc::new(text.clone()), label, extension, language, job.op);
@@ -1044,6 +1200,61 @@ impl App {
                     self.set_status(
                         StatusLevel::Success,
                         format!("{} done in {elapsed}.{note}", job.op.label()),
+                    );
+                }
+                CommandOutput::Lines(report) => {
+                    self.set_status(
+                        StatusLevel::Success,
+                        format!(
+                            "Valid JSON Lines ({}).",
+                            plural(report.records, "record", "records")
+                        ),
+                    );
+                }
+                CommandOutput::Repair(report) => {
+                    self.set_output(
+                        Arc::new(report.text.clone()),
+                        format!("Repaired JSON · {}", report.summary()),
+                        "json",
+                        Language::Json,
+                        job.op,
+                    );
+                    let note = self.truncation_note();
+                    let text = if report.repairs.is_empty() {
+                        format!("The input is already valid JSON: no repairs needed.{note}")
+                    } else {
+                        // Locations and kinds only, never content (Task 1129).
+                        const SHOWN: usize = 3;
+                        let mut list: Vec<String> = report
+                            .repairs
+                            .iter()
+                            .take(SHOWN)
+                            .map(ToString::to_string)
+                            .collect();
+                        if report.repairs.len() > SHOWN {
+                            list.push(format!("{} more", report.repairs.len() - SHOWN));
+                        }
+                        format!(
+                            "{} in {elapsed}: {}. Save the output, or use it as the input.{note}",
+                            capitalize(&report.summary()),
+                            list.join("; ")
+                        )
+                    };
+                    self.set_status(StatusLevel::Success, text);
+                }
+                CommandOutput::Redact(report) => {
+                    let count = plural(report.redacted, "value", "values");
+                    self.set_output(
+                        Arc::new(report.text.clone()),
+                        format!("Redacted JSON · {count}"),
+                        "json",
+                        Language::Json,
+                        job.op,
+                    );
+                    let note = self.truncation_note();
+                    self.set_status(
+                        StatusLevel::Success,
+                        format!("Redacted {count} in {elapsed}.{note}"),
                     );
                 }
                 CommandOutput::Query(report) => {
@@ -1063,6 +1274,368 @@ impl App {
                 }
             },
         }
+    }
+
+    /// The second document arrived (file or clipboard): the JSON Patch tool applies it as a
+    /// patch, every other tool compares with it.
+    fn start_second(&mut self, name: String, text: String) -> Effect {
+        if self.shell.tool == ToolId::Patch {
+            self.start_patch(name, text)
+        } else {
+            self.start_compare(name, text)
+        }
+    }
+
+    /// Applies `patch` to the input on a worker thread (Task 1130).
+    fn start_patch(&mut self, patch_name: String, patch: String) -> Effect {
+        match self.begin(Activity::Patch) {
+            Some(id) => Effect::Patch {
+                id,
+                document: self.current_input(),
+                patch,
+                patch_name,
+                kind: self.settings.patch,
+                format: FormatOptions {
+                    indent: self.settings.indent,
+                    sort_keys: self.settings.sort_keys,
+                },
+            },
+            None => Effect::None,
+        }
+    }
+
+    /// Checks the JSON Redact boxes on the UI thread (a bad query is reported at once), then
+    /// redacts on a worker thread (Task 1131).
+    fn start_redact(&mut self) -> Effect {
+        let keys: Vec<String> = self
+            .redact
+            .keys
+            .split(',')
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(str::to_string)
+            .collect();
+        let path = self.redact.path.trim();
+        let paths = if path.is_empty() {
+            Vec::new()
+        } else {
+            match JsonPathQuery::parse(path) {
+                Ok(q) => vec![q],
+                Err(e) => {
+                    self.set_status(StatusLevel::Error, e.to_string());
+                    return Effect::None;
+                }
+            }
+        };
+        if keys.is_empty() && paths.is_empty() {
+            self.set_status(
+                StatusLevel::Info,
+                "Enter the keys to redact (for example password, token) or a JSONPath query.",
+            );
+            return Effect::None;
+        }
+        match self.begin(Activity::Redact) {
+            Some(id) => Effect::Redact {
+                id,
+                options: RedactOptions {
+                    keys,
+                    paths,
+                    replacement: self.redact.replacement.clone(),
+                    case_sensitive: self.redact.case_sensitive,
+                    format: FormatOptions {
+                        indent: self.settings.indent,
+                        sort_keys: self.settings.sort_keys,
+                    },
+                },
+                input: self.current_input(),
+            },
+            None => Effect::None,
+        }
+    }
+
+    /// The output of JSON Repair that still matches the input, if any.
+    pub fn repaired_output(&self) -> Option<&Arc<String>> {
+        self.output
+            .as_ref()
+            .filter(|o| {
+                o.producer == Activity::Transform(Operation::Repair)
+                    && o.revision == self.input_revision
+            })
+            .map(|o| &o.full)
+    }
+
+    /// JSON Repair's deliberate "Use as input": the repaired JSON replaces the input (asking
+    /// first when the input has unsaved edits). Nothing changes on its own.
+    fn use_output_as_input(&mut self) -> Effect {
+        if self.running.is_some() || self.loading_file {
+            return Effect::None;
+        }
+        let Some(text) = self.repaired_output().cloned() else {
+            self.set_status(
+                StatusLevel::Info,
+                "Repair the current input first; the input changed since the last repair.",
+            );
+            return Effect::None;
+        };
+        if self.current_input() == *text {
+            self.set_status(StatusLevel::Info, "The input is already the repaired JSON.");
+        } else if self.input_dirty {
+            self.confirm = Some(Confirm::ReplaceWithOutput(text));
+        } else {
+            self.replace_input_with_output(&text);
+        }
+        Effect::None
+    }
+
+    /// Replaces the input with the repaired JSON. The file name stays (the title marks the
+    /// input as changed); Save writes the output, so nothing is overwritten implicitly.
+    fn replace_input_with_output(&mut self, text: &str) {
+        let path = self.input_path.clone();
+        self.replace_input_with_paste(text);
+        self.input_path = path;
+        self.set_status(
+            StatusLevel::Success,
+            format!(
+                "Replaced the input with the repaired JSON ({}).",
+                human_bytes(text.len() as u64)
+            ),
+        );
+    }
+
+    /// After opening a JSON Lines, CSV or YAML file, show the tool that reads it, unless the
+    /// selected tool already does. JSON files keep the selected tool.
+    fn select_tool_for_input(&mut self) -> Effect {
+        let Some(name) = self
+            .input_path
+            .as_deref()
+            .and_then(Path::file_name)
+            .and_then(|n| n.to_str())
+        else {
+            return Effect::None;
+        };
+        let wanted = match InputFormat::from_file_name(name) {
+            InputFormat::Json => return Effect::None,
+            InputFormat::JsonLines => ToolId::JsonLines,
+            InputFormat::Csv => ToolId::FromCsv,
+            InputFormat::Yaml => ToolId::FromYaml,
+        };
+        if self.shell.tool == wanted {
+            return Effect::None;
+        }
+        self.shell.tool = wanted;
+        if let Some(status) = &mut self.status {
+            status
+                .text
+                .push_str(&format!(" Showing {}.", tools::tool(wanted).name));
+        }
+        Effect::None
+    }
+
+    /// Opens the Find bar (Task 1137). The input must be editable: the read-only preview of a
+    /// large file is not searched. A one-line selection becomes the query.
+    fn open_find(&mut self, replace: bool) -> Effect {
+        if self.large_input.is_some() {
+            self.set_status(
+                StatusLevel::Info,
+                format!(
+                    "Find and Replace work on editable input (up to {}); this file is a \
+                     read-only preview.",
+                    human_bytes(EDITOR_MAX_BYTES as u64)
+                ),
+            );
+            return Effect::None;
+        }
+        let selected = self
+            .input
+            .selection()
+            .filter(|s| !s.is_empty() && !s.contains(['\n', '\r']));
+        let find = self.find.get_or_insert_with(Find::default);
+        find.replace |= replace;
+        if let Some(selected) = selected {
+            find.query = selected;
+        }
+        self.refresh_find();
+        self.select_match_from_cursor();
+        Effect::FocusFind
+    }
+
+    /// Recomputes the matches after the query, the options or the input changed. The selected
+    /// match stays selected when it still exists.
+    fn refresh_find(&mut self) {
+        if self.large_input.is_some() {
+            self.find = None;
+        }
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        let previous = find.current.and_then(|i| find.matches.get(i).copied());
+        find.matches.clear();
+        find.capped = false;
+        'lines: for (line, text) in self.input.lines().enumerate() {
+            for (start, end) in find_in_line(&text.text, &find.query, find.case_sensitive) {
+                if find.matches.len() == MAX_FIND_MATCHES {
+                    find.capped = true;
+                    break 'lines;
+                }
+                find.matches.push(FindMatch { line, start, end });
+            }
+        }
+        find.current = previous.and_then(|p| find.matches.iter().position(|m| *m == p));
+    }
+
+    /// Selects the first match at or after the cursor (wrapping to the first match).
+    fn select_match_from_cursor(&mut self) {
+        let cursor = self.input.cursor();
+        let from = cursor.selection.map_or(cursor.position, |s| {
+            if (s.line, s.column) < (cursor.position.line, cursor.position.column) {
+                s
+            } else {
+                cursor.position
+            }
+        });
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        find.current = (!find.matches.is_empty()).then(|| {
+            find.matches
+                .iter()
+                .position(|m| (m.line, m.start) >= (from.line, from.column))
+                .unwrap_or(0)
+        });
+        self.show_current_match();
+    }
+
+    /// Selects the next (or previous) match, wrapping around.
+    fn step_match(&mut self, forward: bool) {
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        let count = find.matches.len();
+        if count == 0 {
+            return;
+        }
+        find.current = Some(match (find.current, forward) {
+            (None, true) => 0,
+            (None, false) => count - 1,
+            (Some(i), true) => (i + 1) % count,
+            (Some(i), false) => (i + count - 1) % count,
+        });
+        self.show_current_match();
+    }
+
+    /// Selects the current match in the editor, which scrolls it into view.
+    fn show_current_match(&mut self) {
+        let Some(m) = self
+            .find
+            .as_ref()
+            .and_then(|f| f.current.and_then(|i| f.matches.get(i)))
+            .copied()
+        else {
+            return;
+        };
+        self.input.move_to(text_editor::Cursor {
+            position: text_editor::Position {
+                line: m.line,
+                column: m.end,
+            },
+            selection: Some(text_editor::Position {
+                line: m.line,
+                column: m.start,
+            }),
+        });
+        self.refresh_cursor();
+    }
+
+    /// Replaces the selected match with the replacement text, then selects the next match.
+    fn replace_current(&mut self) {
+        if self.running.is_some() || self.loading_file || self.large_input.is_some() {
+            return;
+        }
+        let Some((m, replacement)) = self.find.as_ref().and_then(|f| {
+            f.current
+                .and_then(|i| f.matches.get(i))
+                .map(|m| (*m, f.replacement.clone()))
+        }) else {
+            self.step_match(true);
+            return;
+        };
+        self.show_current_match();
+        self.input
+            .perform(text_editor::Action::Edit(if replacement.is_empty() {
+                text_editor::Edit::Delete
+            } else {
+                text_editor::Edit::Paste(Arc::new(replacement.clone()))
+            }));
+        self.input_changed();
+        // Continue after the replacement (a replacement containing the query is not
+        // matched again).
+        let after = (m.line, m.start + replacement.len());
+        if let Some(find) = &mut self.find {
+            find.current = (!find.matches.is_empty()).then(|| {
+                find.matches
+                    .iter()
+                    .position(|n| (n.line, n.start) >= after)
+                    .unwrap_or(0)
+            });
+        }
+        self.show_current_match();
+    }
+
+    /// Asks before Replace All: it cannot be undone.
+    fn request_replace_all(&mut self) {
+        if self.running.is_some() || self.loading_file || self.large_input.is_some() {
+            return;
+        }
+        let Some(find) = &self.find else {
+            return;
+        };
+        if find.matches.is_empty() {
+            self.set_status(StatusLevel::Info, "Nothing to replace: no matches.");
+            return;
+        }
+        let count = if find.capped {
+            // Count every match, not just the listed ones.
+            self.input
+                .lines()
+                .map(|l| find_in_line(&l.text, &find.query, find.case_sensitive).len())
+                .sum()
+        } else {
+            find.matches.len()
+        };
+        self.confirm = Some(Confirm::ReplaceAll(count));
+    }
+
+    /// Replaces every match in the input, keeping each line's own line ending.
+    fn replace_all(&mut self) {
+        let Some(find) = self.find.clone() else {
+            return;
+        };
+        let mut text = String::with_capacity(self.input_stats.bytes);
+        let mut replaced = 0;
+        let mut lines = self.input.lines().peekable();
+        while let Some(line) = lines.next() {
+            let mut last = 0;
+            for (start, end) in find_in_line(&line.text, &find.query, find.case_sensitive) {
+                text.push_str(&line.text[last..start]);
+                text.push_str(&find.replacement);
+                last = end;
+                replaced += 1;
+            }
+            text.push_str(&line.text[last..]);
+            if lines.peek().is_some() {
+                text.push_str(match line.ending {
+                    text_editor::LineEnding::None => "\n",
+                    ending => ending.as_str(),
+                });
+            }
+        }
+        drop(lines);
+        self.input = text_editor::Content::with_text(&text);
+        self.input_changed();
+        self.set_status(
+            StatusLevel::Success,
+            format!("Replaced {}.", plural(replaced, "match", "matches")),
+        );
     }
 
     /// Builds the tree view from the input on a worker thread (Task 1061).
@@ -1381,6 +1954,14 @@ pub fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// `text` with its first letter in upper case.
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
 fn format_duration(d: Duration) -> String {
     if d.as_secs() >= 1 {
         format!("{:.1} s", d.as_secs_f64())
@@ -1493,3 +2074,17 @@ impl App {
 
 #[cfg(test)]
 mod tests;
+
+/// JSON Lines operations accept an empty or blank editor: empty input is an
+/// empty dataset (0 records) and whitespace is a blank record, which the engine
+/// reports with its position (docs/SPEC.md §4.14). Every other job needs input.
+fn accepts_empty_input(activity: Activity) -> bool {
+    matches!(
+        activity,
+        Activity::Transform(
+            Operation::ValidateLines
+                | Operation::MinifyLines
+                | Operation::Import(InputFormat::JsonLines)
+        )
+    )
+}

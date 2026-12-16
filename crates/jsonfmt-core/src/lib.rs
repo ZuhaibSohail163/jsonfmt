@@ -8,10 +8,12 @@
 //! Layers (dependencies point inward only; see `docs/ARCHITECTURE.md`):
 //!
 //! * [`domain`]: JSON value model, options, limits, errors, and the pure
-//!   serialization and XML/CSV/YAML conversion rules. No I/O.
+//!   serialization, conversion, generation, repair, patch and redaction
+//!   rules. No I/O.
 //! * [`application`]: commands, ports (traits) and use cases, dispatched by
 //!   [`AppContext`].
-//! * [`infrastructure`]: serde_json parser, port adapters, filesystem I/O.
+//! * [`infrastructure`]: serde_json parser, CSV and YAML importers, port
+//!   adapters, filesystem I/O.
 //! * `composition` (private): [`AppContext::new`] wires infrastructure into
 //!   the application; [`update_checker`] wires the HTTPS release source into
 //!   the update use case (the only network access, on explicit request).
@@ -36,12 +38,14 @@ pub mod domain;
 pub mod infrastructure;
 
 pub use application::{
-    AppContext, Command, CommandOutput, ConvertJson, FormatJson, MinifyJson, QueryJson,
-    ValidateJson,
+    AppContext, Command, CommandOutput, ConvertJson, FormatJson, ImportJson, LinesAction,
+    LinesJson, MinifyJson, QueryJson, RedactJson, RepairJson, ValidateJson,
 };
 pub use domain::{
-    ConvertOptions, CsvFormulaPolicy, DiffFormat, DiffOptions, DiffReport, DomainError,
-    ErrorCategory, FormatOptions, IndentStyle, IoOperation, JsonDocument, JsonPathQuery, JsonValue,
-    Limits, OutputFormat, QueryOptions, QueryReport, ValidationReport, ValueKind, human_bytes,
+    ConvertOptions, CsvDelimiter, CsvFormulaPolicy, CsvImportOptions, DEFAULT_REPLACEMENT,
+    DiffFormat, DiffOptions, DiffReport, DomainError, ErrorCategory, FormatOptions, ImportOptions,
+    IndentStyle, InputFormat, IoOperation, JsonDocument, JsonPathQuery, JsonValue, Limits,
+    LinesReport, OutputFormat, PatchKind, QueryOptions, QueryReport, RedactOptions, RedactReport,
+    Repair, RepairKind, RepairReport, ValidationReport, ValueKind, human_bytes,
     with_trailing_newline,
 };

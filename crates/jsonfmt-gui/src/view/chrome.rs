@@ -83,6 +83,17 @@ pub fn items(app: &App, menu: MenuId) -> Vec<Item> {
                 when(has_output, Message::CopyOutput),
             ),
             plain("Select all input", None, Some(Message::SelectAllInput)),
+            Item::Separator,
+            entry(
+                "Find…",
+                Some("F"),
+                when(app.large_input.is_none(), Message::FindOpen(false)),
+            ),
+            plain(
+                "Replace…",
+                Some(crate::shortcuts::REPLACE_KEYS),
+                when(app.large_input.is_none(), Message::FindOpen(true)),
+            ),
         ],
         MenuId::View => {
             let mut v = vec![

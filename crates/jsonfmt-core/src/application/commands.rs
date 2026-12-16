@@ -2,7 +2,8 @@
 //! the data its use case needs; policy (limits, adapters) lives in `AppContext`.
 
 use crate::domain::{
-    ConvertOptions, FormatOptions, JsonPathQuery, OutputFormat, QueryOptions, QueryReport,
+    ConvertOptions, FormatOptions, ImportOptions, InputFormat, JsonPathQuery, LinesReport,
+    OutputFormat, QueryOptions, QueryReport, RedactOptions, RedactReport, RepairReport,
     ValidationReport,
 };
 
@@ -54,6 +55,57 @@ pub struct QueryJson {
     pub options: QueryOptions,
 }
 
+/// What to do with JSON Lines input (Task 1128, docs/SPEC.md §4.14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinesAction {
+    /// Check every record; output is [`CommandOutput::Lines`].
+    Validate,
+    /// Minify every record, one per line; output is [`CommandOutput::Text`].
+    Minify {
+        /// Sort object keys recursively.
+        sort_keys: bool,
+    },
+}
+
+/// Validate or minify JSON Lines, record by record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinesJson {
+    /// JSON Lines text.
+    pub input: String,
+    /// What to do with the records.
+    pub action: LinesAction,
+}
+
+/// Read JSON Lines, CSV or YAML (or JSON) and write it as pretty JSON
+/// (ADR 0017, docs/SPEC.md §5). JSON Lines becomes an array of its records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportJson {
+    /// Text in the `from` format.
+    pub input: String,
+    /// The input format.
+    pub from: InputFormat,
+    /// Format-specific reading rules (CSV header, types, delimiter).
+    pub options: ImportOptions,
+    /// Indentation and key order of the JSON output.
+    pub format: FormatOptions,
+}
+
+/// Conservatively repair almost-JSON (Task 1129, docs/SPEC.md §4.11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepairJson {
+    /// Text to repair.
+    pub input: String,
+}
+
+/// Replace sensitive values (Task 1131, docs/SPEC.md §4.13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedactJson {
+    /// JSON text to redact.
+    pub input: String,
+    /// Keys, paths, replacement and output format.
+    pub options: RedactOptions,
+}
+
 /// Any command, for dispatch through `AppContext::dispatch`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -67,6 +119,14 @@ pub enum Command {
     Convert(ConvertJson),
     /// Query; output is [`CommandOutput::Query`].
     Query(QueryJson),
+    /// JSON Lines; output is [`CommandOutput::Lines`] or [`CommandOutput::Text`].
+    Lines(LinesJson),
+    /// Import; output is [`CommandOutput::Text`].
+    Import(ImportJson),
+    /// Repair; output is [`CommandOutput::Repair`].
+    Repair(RepairJson),
+    /// Redact; output is [`CommandOutput::Redact`].
+    Redact(RedactJson),
 }
 
 impl Command {
@@ -78,6 +138,10 @@ impl Command {
             Self::Validate(c) => &c.input,
             Self::Convert(c) => &c.input,
             Self::Query(c) => &c.input,
+            Self::Lines(c) => &c.input,
+            Self::Import(c) => &c.input,
+            Self::Repair(c) => &c.input,
+            Self::Redact(c) => &c.input,
         }
     }
 
@@ -89,6 +153,10 @@ impl Command {
             Self::Validate(_) => "validate",
             Self::Convert(_) => "convert",
             Self::Query(_) => "query",
+            Self::Lines(_) => "json lines",
+            Self::Import(_) => "import",
+            Self::Repair(_) => "repair",
+            Self::Redact(_) => "redact",
         }
     }
 }
@@ -118,6 +186,26 @@ impl From<QueryJson> for Command {
         Self::Query(c)
     }
 }
+impl From<LinesJson> for Command {
+    fn from(c: LinesJson) -> Self {
+        Self::Lines(c)
+    }
+}
+impl From<ImportJson> for Command {
+    fn from(c: ImportJson) -> Self {
+        Self::Import(c)
+    }
+}
+impl From<RepairJson> for Command {
+    fn from(c: RepairJson) -> Self {
+        Self::Repair(c)
+    }
+}
+impl From<RedactJson> for Command {
+    fn from(c: RedactJson) -> Self {
+        Self::Redact(c)
+    }
+}
 
 /// Successful result of a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +217,12 @@ pub enum CommandOutput {
     Valid(ValidationReport),
     /// Query result: rendered matches and their count.
     Query(QueryReport),
+    /// JSON Lines validation succeeded.
+    Lines(LinesReport),
+    /// Repaired (or unchanged) JSON and the repairs made.
+    Repair(RepairReport),
+    /// Redacted JSON and the number of values replaced.
+    Redact(RedactReport),
 }
 
 impl CommandOutput {
@@ -137,7 +231,9 @@ impl CommandOutput {
         match self {
             Self::Text(t) => Some(t),
             Self::Query(r) => Some(&r.text),
-            Self::Valid(_) => None,
+            Self::Repair(r) => Some(&r.text),
+            Self::Redact(r) => Some(&r.text),
+            Self::Valid(_) | Self::Lines(_) => None,
         }
     }
 
@@ -146,7 +242,9 @@ impl CommandOutput {
         match self {
             Self::Text(t) => Some(t),
             Self::Query(r) => Some(r.text),
-            Self::Valid(_) => None,
+            Self::Repair(r) => Some(r.text),
+            Self::Redact(r) => Some(r.text),
+            Self::Valid(_) | Self::Lines(_) => None,
         }
     }
 }

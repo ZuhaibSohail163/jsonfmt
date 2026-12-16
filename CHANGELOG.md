@@ -23,7 +23,7 @@ release). Merged so far:
 - **New desktop layout:** an in-window menu bar, a searchable sidebar of tools grouped as JSON,
   Converters and Generators (Cmd/Ctrl+K to search, Cmd/Ctrl+B to collapse), one workspace per
   tool with its own toolbar and options, resizable input and output panels, and a status bar
-  with cursor position, line count, size and encoding. The window adapts down to 640×420. All
+  with cursor position, line count, size, encoding and input format. The window adapts down to 640×420. All
   operations and shortcuts of v0.2.x still work.
 - **Themes:** Midnight Dark and Cloud Light; *System* follows the operating system, also while
   the app is running.
@@ -38,6 +38,27 @@ release). Merged so far:
 
 ### Added
 
+- **JSON Lines / NDJSON**: `jsonfmt validate --jsonl`, `minify --jsonl`, `convert --to jsonl`
+  and `convert --to json` for `.jsonl` / `.ndjson` files, plus the JSON Lines and JSON to JSON
+  Lines tools in the app. Errors name the line of the bad record. An empty file is an empty
+  dataset (0 records): `[]` converts to it and back, also in the app; a lone line break is a
+  blank record.
+- **Import CSV and YAML as JSON**: `jsonfmt convert --to json data.csv` (header row, optional
+  `--csv-types`, comma, semicolon or tab) and `config.yaml` (one document, YAML 1.2), plus the
+  CSV to JSON and YAML to JSON tools. Ambiguous input, such as ragged rows, duplicate headers or
+  keys, custom tags, `.inf` or raw control characters, is an error that gives the line instead
+  of a guess.
+- **Repair**: `jsonfmt repair` and the JSON Repair tool fix trailing commas, comments, single
+  quotes and unquoted keys, and list each repair by line and column. Nothing else is changed,
+  valid JSON comes back byte for byte, and `--check` exits 6 when repairs are needed.
+- **Patch**: `jsonfmt patch DOC PATCH` applies an RFC 6902 JSON Patch (all or nothing) or, with
+  `--merge`, an RFC 7396 Merge Patch; the JSON Patch tool applies a patch file or the clipboard.
+- **Redact**: `jsonfmt redact --key password --path '$..token'` and the JSON Redact tool
+  replace sensitive values with `[REDACTED]` (or your text) and report only how many.
+- **More type generators**: C# records for System.Text.Json (.NET 8), Python 3.11+ `TypedDict`s
+  and Rust structs for serde (`--to csharp`, `python`, `rust`).
+- **Find and Replace** in the app's input: Cmd/Ctrl+F, Ctrl+H (Cmd+Option+F on macOS), Enter /
+  Shift+Enter between matches, and *Replace all* after a confirmation.
 - The app remembers theme, indentation, sort keys, CSV formula safety, the sidebar and the
   panel split between sessions (documents never), with *Reset to defaults* in Settings.
 - The Linux portable download includes the app icon for its desktop entry.

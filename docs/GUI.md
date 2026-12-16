@@ -43,7 +43,7 @@ starts with "SyntaxDesk <version> (desktop app)", while `jsonfmt-gui --version` 
 ```
 
 - **Menu bar** (in the window, below the native OS title bar): File (New, Open…, Save output
-  as…, Exit), Edit (Paste (replace input), Copy output, Select all input), View (Search tools,
+  as…, Exit), Edit (Paste (replace input), Copy output, Select all input, Find…, Replace…), View (Search tools,
   Collapse/Expand sidebar, Output as text, Input as tree, Theme: System / Cloud Light /
   Midnight Dark), Tools (Format, Minify, Validate, Convert, JSONPath query… (opens that
   workspace), Tree view of the input, Compare with file/clipboard, Cancel), Help (Keyboard
@@ -51,8 +51,9 @@ starts with "SyntaxDesk <version> (desktop app)", while `jsonfmt-gui --version` 
   toggles light and dark. Menus close on Esc, on a click outside and on any shortcut.
   Disabled entries follow the same rules as the toolbar.
 - **Sidebar**: tools grouped as JSON (Formatter, Minify, Validator, Tree Viewer, JSONPath Query,
-  Diff), Converters (to XML, CSV, YAML) and Generators (to TypeScript, JSON Schema); each group
-  collapses. The search box (Cmd/Ctrl+K, shown in the empty field as in UI2) filters by name, group and keywords; Enter opens the
+  Diff, and since v0.3.0 JSON Lines, Repair, Patch, Redact), Converters (to XML, CSV, YAML,
+  JSON Lines; CSV to JSON, YAML to JSON) and Generators (to TypeScript, JSON Schema, C#, Python,
+  Rust); each group collapses. The search box (Cmd/Ctrl+K, shown in the empty field as in UI2) filters by name, group and keywords; Enter opens the
   first match. The footer holds Settings, Check for Updates and About SyntaxDesk with the
   version. Cmd/Ctrl+B or the « button collapses it to an icon rail with tooltips.
 - **Selecting a tool never changes your data**: the input, its unsaved state, the output, a
@@ -70,7 +71,8 @@ starts with "SyntaxDesk <version> (desktop app)", while `jsonfmt-gui --version` 
   position is remembered). In the Formatter the JSONPath bar sits below them.
 - **Status bar**: the last status message (dismissable) or the running operation with Cancel;
   on the right, facts about the **input**: cursor line and column (columns count characters,
-  not bytes), line count, size, UTF-8, indentation setting and content type. A large file
+  not bytes), line count, size, UTF-8, indentation setting and the format the active tool
+  reads the input as (JSON, JSON Lines, CSV or YAML). A large file
   shown as a preview reports its full size and line count, labeled "Preview: first 1 MiB"; the
   read-only output has no cursor position. Counts are updated when the input changes, never
   while drawing.
@@ -103,6 +105,7 @@ Every tool in the sidebar opens its own workspace over the same input and output
 | JSON Diff | Compare with file… | Compare with clipboard, Patch indentation | *Differences* / *JSON Patch* |
 | JSON to XML / CSV / YAML | Convert to XML / CSV / YAML | Indentation (not for CSV), Sort keys, CSV formulas (CSV only) | Output |
 | JSON to TypeScript / JSON Schema | Generate TypeScript / JSON Schema | Indentation, Sort keys | Output |
+| v0.3.0 tools | see [Transformations and import](#transformations-and-import-v030-tasks-11281136) | | |
 
 The options are the same settings as in the Formatter and in Settings, and they are
 remembered between launches. They mean the same as in the CLI. YAML always indents with
@@ -136,6 +139,57 @@ Both run the query on the input and show the matches in the result panel.
   jq syntax is not supported. Whitespace around the query is
   ignored in the GUI. Queries run on a background thread like every other operation, and
   their work and output are bounded ([SPEC.md §4.7](SPEC.md#47-jsonpath-queries-task-1059)).
+
+## Transformations and import (v0.3.0, Tasks 1128–1136)
+
+New sidebar tools. Each opens a workspace from the existing templates; nothing changes the input
+without an explicit action. The rules are the CLI's ([SPEC.md §4.9–4.16](SPEC.md#49-json-lines-output-task-1128)).
+
+| Workspace (group) | Primary action | Options | Result |
+|---|---|---|---|
+| JSON Lines (JSON) | Validate | Minify, To JSON array, Indentation, Sort keys | Status "Valid JSON Lines (N records)", or the output. Errors give the record's line. Validate, Minify and To JSON array accept an empty editor as an empty dataset ("Valid JSON Lines (0 records).", empty output, `[]`); blank lines alone are a blank record. Every other tool still refuses an empty editor; JSON to JSON Lines on `[]` gives empty output, saved as a 0-byte file |
+| JSON Repair (JSON) | Repair | Use as input | The repaired JSON; the status bar lists the first 3 repairs by line, column and kind ("N more"), or says that the input is already valid |
+| JSON Patch (JSON) | Apply patch file… | Apply from clipboard, *JSON Patch (RFC 6902)* / *Merge Patch (RFC 7396)*, Indentation, Sort keys | The patched document. An error names the operation (from 0) and its pointer |
+| JSON Redact (JSON) | Redact | Keys (comma-separated), JSONPath, Replace with (default `[REDACTED]`), Match case, Indentation, Sort keys | The redacted document; the status bar gives only the count |
+| JSON to JSON Lines (Converters) | Convert to JSON Lines | Sort keys | One compact record per line |
+| CSV to JSON / YAML to JSON (Converters) | Convert to JSON | CSV: Field delimiter, Header row, Detect types; both: Indentation, Sort keys | A JSON document |
+| JSON to C# / Python / Rust (Generators) | Generate C# / Python / Rust | Indentation, Sort keys | Types inferred from the input as one sample |
+
+- **Repair → Use as input** replaces the input with the repaired JSON, keeping the file name.
+  When the input has unsaved edits, a confirmation asks first ("Replace the whole input with the
+  repaired JSON"). Saving stays a separate, deliberate step: *Save output…* writes the repaired
+  text and never overwrites the input file without the usual overwrite confirmation.
+- **Patch** reuses Compare's second-document handling: *Apply patch file…* opens a file dialog
+  and *Apply from clipboard* reads text from the clipboard. The patch is applied to the input on
+  a background thread.
+- **Redact** fields are not remembered between launches. Redaction is best-effort, as in the CLI.
+- **Opening a file** whose name ends in `.jsonl`/`.ndjson`, `.csv` or `.yaml`/`.yml` selects the
+  JSON Lines, CSV to JSON or YAML to JSON tool and says so in the status bar
+  ("… Showing CSV to JSON."). The Open dialog has filters for these types.
+- *Save output…* suggests `.jsonl`, `.cs`, `.py` or `.rs` for those outputs.
+
+## Find and Replace (Task 1137)
+
+Find and Replace work in the **input** editor while it is editable (up to 2 MiB). In large-file
+mode the input is a read-only preview, so Find is refused with a status message.
+
+- **Cmd/Ctrl+F** opens the Find bar above the input. **Ctrl+H** (Windows, Linux) or
+  **Cmd+Option+F** (macOS) opens it with the Replace row. The Edit menu has *Find…* and
+  *Replace…*. A selection within one line becomes the search text.
+- Matching is literal text, case-insensitive unless *Match case* is on, and never crosses a
+  line. The bar shows "2 of 7", "No matches" or "10000+" (counting stops at 10,000).
+- **Enter** in the Find field goes to the next match and **Shift+Enter** to the previous one,
+  also with the up and down arrow buttons. The search wraps around the document. The current match is selected
+  in the editor and scrolled into view.
+- Matches are shown in the input as bold text in a highlight color, and the current match in a
+  second color of a different hue (in Midnight Dark, the theme's blue accent text against
+  orange). The editor draws its selection only while it has focus, so the colors keep the
+  matches visible while you type in the Find field.
+- **Replace** replaces the current match and moves to the next one. Each replacement is a
+  normal edit, so the input becomes unsaved.
+- **Replace all** asks first: "Replace N matches in the input? This cannot be undone." The
+  editor has no undo history, so this is the only protection. Line endings are kept.
+- **Esc** closes the Find bar first, before it cancels a running operation.
 
 ## Comparing documents (Task 1060)
 
@@ -191,7 +245,8 @@ Since v0.3.0, XML, YAML and TypeScript output has its own lexical highlighting:
 - **YAML:** keys, strings, numbers, booleans, null, comments, anchors, tags and indicators.
 - **TypeScript:** keywords, type names, member names, strings, numbers and comments.
 
-CSV output stays plain text. The language follows the format of the output itself, not the
+CSV output stays plain text. JSON Lines is highlighted as JSON. C#, Python and Rust output is plain
+text in v0.3.0. The language follows the format of the output itself, not the
 selected tool, so output from a previous operation keeps its colors. The colors have
 separate light and dark sets, each checked by a test to reach at least 4.5:1 contrast (WCAG AA)
 on the theme's editor background. Highlighting uses iced's built-in editor highlighter
@@ -270,8 +325,11 @@ starts a check at once, and *About* waits until you press *Check for updates*.
 | Cmd/Ctrl+N | New (clear input and output) |
 | Cmd/Ctrl+K | Search tools (focuses the sidebar search; opens the sidebar if needed) |
 | Cmd/Ctrl+B | Collapse or expand the sidebar |
-| Esc | In order: close the confirmation, update or Settings/shortcuts dialog, then an open menu; otherwise cancel the running operation |
-| Enter | Confirm the dialog |
+| Cmd/Ctrl+F | Find in the input |
+| Ctrl+H (Windows, Linux), Cmd+Option+F (macOS) | Find and Replace in the input |
+| Esc | In order: close the confirmation, update or Settings/shortcuts dialog, then an open menu, then the Find bar; otherwise cancel the running operation |
+| Enter | Confirm the dialog; in the Find field, next match |
+| Shift+Enter | In the Find field, previous match |
 | Cmd/Ctrl+C, X, V, A | Standard editor copy, cut, paste, select all |
 
 The mapping is one table (`crates/jsonfmt-gui/src/shortcuts.rs`), covered by unit tests that use

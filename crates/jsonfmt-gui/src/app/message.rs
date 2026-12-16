@@ -8,8 +8,8 @@ use std::time::Duration;
 use iced::widget::text_editor::Action;
 use iced::window;
 use jsonfmt_core::{
-    CommandOutput, CsvFormulaPolicy, IndentStyle, JsonDocument, JsonPathQuery, OutputFormat,
-    QueryOptions,
+    CommandOutput, CsvDelimiter, CsvFormulaPolicy, FormatOptions, IndentStyle, JsonDocument,
+    JsonPathQuery, OutputFormat, PatchKind, QueryOptions, RedactOptions,
 };
 
 use jsonfmt_core::domain::update::{ReleaseChannel, UpdateReport};
@@ -82,6 +82,44 @@ pub enum Message {
     SortKeysToggled(bool),
     TargetSelected(OutputFormat),
     CsvFormulaSelected(CsvFormulaPolicy),
+    // --- v0.3.0 tools (Tasks 1129–1132) ---
+    /// CSV to JSON: the field delimiter.
+    CsvDelimiterSelected(CsvDelimiter),
+    /// CSV to JSON: whether the first row names the columns.
+    CsvHeaderToggled(bool),
+    /// CSV to JSON: turn numbers, booleans and empty cells into JSON values.
+    CsvTypesToggled(bool),
+    /// JSON Patch: JSON Patch (RFC 6902) or Merge Patch (RFC 7396).
+    PatchKindSelected(PatchKind),
+    /// JSON Patch: choose the patch file.
+    PatchFileRequested,
+    /// JSON Redact: member names to redact, separated by commas.
+    RedactKeysChanged(String),
+    /// JSON Redact: a JSONPath query whose matches are redacted.
+    RedactPathChanged(String),
+    RedactReplacementChanged(String),
+    RedactCaseToggled(bool),
+    RunRedact,
+    /// JSON Repair: replace the input with the repaired output (asks first when the input has
+    /// unsaved edits).
+    UseOutputAsInput,
+    // --- Find and Replace in the input (Task 1137) ---
+    /// Open the Find bar (`true`: with the Replace row) and focus it.
+    FindOpen(bool),
+    FindQueryChanged(String),
+    FindReplacementChanged(String),
+    FindCaseToggled(bool),
+    /// Enter in the Find box: next match, or the previous one with Shift held.
+    FindSubmitted,
+    FindNext,
+    FindPrevious,
+    /// Replace the selected match, then select the next one.
+    ReplaceCurrent,
+    /// Replace every match (asks first: it cannot be undone).
+    ReplaceAllRequested,
+    FindClose,
+    /// The keyboard modifiers changed (Shift+Enter in the Find box).
+    ModifiersChanged(iced::keyboard::Modifiers),
     ThemeSelected(ThemeChoice),
     OpenRequested,
     OpenPicked(Option<PathBuf>),
@@ -179,6 +217,23 @@ pub enum Effect {
     },
     /// Pick, read or paste the second document of a comparison.
     CompareDialog,
+    /// Pick the patch file of the JSON Patch tool (read like a comparison document).
+    PatchDialog,
+    /// Apply a patch to the input on a worker thread.
+    Patch {
+        id: u64,
+        document: String,
+        patch: String,
+        patch_name: String,
+        kind: PatchKind,
+        format: FormatOptions,
+    },
+    /// Redact the input on a worker thread.
+    Redact {
+        id: u64,
+        options: RedactOptions,
+        input: String,
+    },
     ReadCompareFile(PathBuf),
     ReadClipboardForCompare,
     /// Parse both documents and compare them on a worker thread.
@@ -221,6 +276,8 @@ pub enum Effect {
     Batch(Vec<Effect>),
     /// Focus the tool search box.
     FocusSearch,
+    /// Focus the Find box.
+    FocusFind,
     /// Ask to close the window (File > Exit), going through the close-request checks.
     RequestClose,
 }

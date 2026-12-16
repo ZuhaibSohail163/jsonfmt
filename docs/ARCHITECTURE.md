@@ -49,7 +49,7 @@ implementing application ports. Within `jsonfmt-core`:
 |---|---|---|---|
 | `domain/` | `domain` | `application`, `infrastructure`, `composition`, iced, clap, `std::fs/net/process/env`, tempfile | value model, value objects, errors, limits, `is_json_blank`, `with_trailing_newline`, pure serialization (`serialize.rs`) and conversions (`convert/`), JSON-path rendering |
 | `application/` | `domain`, `application` | `infrastructure`, `composition`, I/O APIs | commands, ports (traits), use cases, `AppContext` dispatcher, fakes (tests only) |
-| `infrastructure/` | `domain`, `application` (ports) | `composition` | `SerdeJsonParser`, port adapters (`JsonWriter`, `Xml/Csv/YamlConverter`), `fs` (bounded read, atomic write), `update` (HTTPS release source, the only user of `ureq`; installation detection) |
+| `infrastructure/` | `domain`, `application` (ports) | `composition` | `SerdeJsonParser`, port adapters (`JsonWriter`, converters and generators, `CsvImporter`/`YamlImporter`), `fs` (bounded read, atomic write), `update` (HTTPS release source, the only user of `ureq`; installation detection) |
 | `composition.rs` | everything | – | `AppContext::new()` / `with_limits()` / `Default` and `update_checker()`: the only place adapters are wired in |
 
 Crate rules: the core reaches no iced/winit/wgpu/rfd/clap crate; the CLI reaches no GUI/windowing
@@ -85,21 +85,30 @@ Linux CLI binary.
     TypeScript output (`xml.rs`, `yaml.rs`, `typescript.rs`); lexical only, never parses,
     and no I/O;
   - `update`: SemVer, release channels and reading the GitHub releases list.
+- v0.3.0 (ADR 0017, 0018), all pure:
+  - `InputFormat`, `ImportOptions` and `CsvImportOptions` name what is read;
+  - `jsonl.rs`: JSON Lines record splitting (each record is parsed by the `JsonParser` port);
+  - `convert/jsonl.rs`: JSON → JSON Lines;
+  - `repair.rs`: the line-preserving repair scanner and its report;
+  - `patch.rs`: RFC 6902 JSON Patch and RFC 7396 Merge Patch, atomic and bounded;
+  - `redact.rs`: key and JSONPath redaction with deterministic overlaps;
+  - `generate/{csharp,python,rust}.rs` with shared naming rules in `generate/names.rs`.
 
 ### Application services (`application/`)
 
-- **Commands**: `FormatJson`, `MinifyJson`, `ValidateJson`, `ConvertJson`, `QueryJson` (one per
-  intent), wrapped by `Command`; results are `CommandOutput::{Text, Valid, Query}`. Comparison
-  is `AppContext::compare` over two documents parsed with `AppContext::parse`, so each input
-  error names its document.
-- **Ports**: `JsonParser`, `JsonSerializer`, `FormatConverter`. They are kept because they are
-  actually substituted (fakes in use-case tests) and because converters are registered by target
-  format (ADR 0003).
+- **Commands**: `FormatJson`, `MinifyJson`, `ValidateJson`, `ConvertJson`, `QueryJson`, and since
+  v0.3.0 `LinesJson`, `ImportJson`, `RepairJson`, `RedactJson` (one per intent), wrapped by
+  `Command`; results are `CommandOutput::{Text, Valid, Query, Lines, Repair, Redact}`.
+  Comparison is `AppContext::compare` and patching is `AppContext::patch`, each over two
+  documents parsed with `AppContext::parse`, so each input error names its document.
+- **Ports**: `JsonParser`, `JsonSerializer`, `FormatConverter`, `FormatImporter` (ADR 0017).
+  They are kept because they are actually substituted (fakes in use-case tests) and because
+  converters and importers are registered by format (ADR 0003).
 - **Use cases** (`use_cases.rs`, crate-private): each one checks size and emptiness, parses
   through the port, executes through the serializer/converter port, and returns a typed result.
 - **`AppContext`**: `Clone + Send + Sync` (an `Arc` inside). It holds the ports and limits;
   `dispatch(Command)` and typed helpers (`format`, `minify`, `validate`, `convert`);
-  `supported_targets()` drives both UIs' format lists.
+  `supported_targets()` and `supported_sources()` drive both UIs' format lists.
 - **Update checking** (`update.rs`, ADR 0012): `UpdateChecker` asks a `ReleaseSource` (port)
   for the release list and builds an `UpdateReport` with the pure rules in `domain::update`:
   versions, channels, installation methods, asset names and manual steps. The production
@@ -115,7 +124,9 @@ Linux CLI binary.
 | `SerdeJsonParser` | `JsonParser` | depth pre-scan, then serde_json, then a borrowed-key duplicate-key pass; maps errors to line/character column and names the unclosed construct for incomplete input |
 | `JsonWriter` | `JsonSerializer` | forwards to `domain::serialize` |
 | `XmlConverter`, `CsvConverter`, `YamlConverter` | `FormatConverter` | forward to `domain::convert` |
-| `TypeScriptGenerator`, `JsonSchemaGenerator` | `FormatConverter` | forward to `domain::generate` |
+| `JsonLinesConverter` | `FormatConverter` | forwards to `domain::convert::jsonl` |
+| `TypeScriptGenerator`, `JsonSchemaGenerator`, `CSharpGenerator`, `PythonGenerator`, `RustGenerator` | `FormatConverter` | forward to `domain::generate` |
+| `CsvImporter` (`csv_import.rs`), `YamlImporter` (`yaml_import.rs`) | `FormatImporter` | strict CSV (via the `csv` crate after a quoting pre-check) and YAML (`saphyr-parser` events, core schema, bounded aliases) to `JsonValue` |
 | `fs::{decode_input, read_input_stream, read_input_file, write_output_file}` | – | UTF-8/BOM/UTF-16 detection, bounded reads, atomic no-clobber or replace writes; used directly by both front ends |
 
 ## 4. CLI flow (`crates/jsonfmt-cli`)
@@ -220,6 +231,7 @@ by design.
 | To add… | Touch | Guide |
 |---|---|---|
 | a conversion format | `domain/convert/<fmt>.rs`, an adapter in `infrastructure/adapters.rs`, `OutputFormat`, `composition.rs` | [DEVELOPMENT.md §12](DEVELOPMENT.md#12-extending-the-code) |
+| an input format | `InputFormat`, an importer in `infrastructure/`, `composition.rs` (ADR 0017) | same |
 | a use case / command | `application/commands.rs`, `use_cases.rs`, `AppContext` | same |
 | a CLI command or flag | `cli/src/args.rs`, `run.rs` | same |
 | a GUI feature | `app/` (message, state, transition, tests), `view/`, `effects.rs` if it needs I/O; a new tool also gets a `tools.rs` entry | same |

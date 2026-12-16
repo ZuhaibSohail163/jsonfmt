@@ -3,7 +3,10 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
-use jsonfmt_core::{CsvFormulaPolicy, DiffFormat, IndentStyle, OutputFormat};
+use jsonfmt_core::{
+    CsvDelimiter, CsvFormulaPolicy, DiffFormat, IndentStyle, InputFormat, JsonPathQuery,
+    OutputFormat,
+};
 
 pub const AFTER_HELP: &str = "\
 Input is read from FILE, or from standard input when FILE is omitted or \"-\".
@@ -16,6 +19,11 @@ Examples:
   jsonfmt validate a.json b.json
   jsonfmt convert --to csv users.json -o users.csv
   jsonfmt convert --to typescript sample.json -o types.ts
+  jsonfmt convert --from csv --to json --csv-types users.csv
+  jsonfmt validate --jsonl events.jsonl
+  jsonfmt repair almost.json -o fixed.json
+  jsonfmt patch doc.json changes.patch.json
+  jsonfmt redact --key password --path '$.users[*].email' dump.json
   jsonfmt query '$.items[*].id' data.json
   jsonfmt diff old.json new.json
   jsonfmt update --check
@@ -28,7 +36,8 @@ Exit status:
      or an update check that could not reach or read the release list)
   4  conversion error (valid JSON the target format cannot represent)
   5  limit exceeded (input larger than 64 MiB or nested deeper than 100)
-  6  documents differ (diff only; not an error)";
+  6  documents differ (diff) or repairs are needed (repair --check);
+     not an error";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -53,12 +62,19 @@ pub enum CommandArgs {
     Minify(MinifyArgs),
     /// Check that each input is valid JSON (exit status 0 when all are valid)
     Validate(ValidateArgs),
-    /// Convert JSON to XML, CSV or YAML, or generate TypeScript types or a JSON Schema from it
+    /// Convert JSON to XML, CSV, YAML or JSON Lines, generate types from it (TypeScript, JSON
+    /// Schema, C#, Python, Rust), or read JSON Lines, CSV or YAML as JSON
     Convert(ConvertArgs),
     /// Select values with a JSONPath query (RFC 9535); prints a JSON array of matches
     Query(QueryArgs),
     /// Compare two JSON documents structurally (exit status 6 when they differ)
     Diff(DiffArgs),
+    /// Fix trailing commas, comments, single quotes and unquoted keys; prints strict JSON
+    Repair(RepairArgs),
+    /// Apply a JSON Patch (RFC 6902) or, with --merge, a JSON Merge Patch (RFC 7396)
+    Patch(PatchArgs),
+    /// Replace the values of sensitive keys or JSONPath matches; prints only a count to stderr
+    Redact(RedactArgs),
     /// Check GitHub for a newer release and show how to update (never installs anything)
     Update(UpdateArgs),
 }
@@ -103,6 +119,9 @@ pub struct MinifyArgs {
     /// Sort object keys recursively (default: keep input order)
     #[arg(short, long)]
     pub sort_keys: bool,
+    /// The input is JSON Lines: minify each line (record) on its own
+    #[arg(long)]
+    pub jsonl: bool,
 }
 
 #[derive(Debug, Args)]
@@ -113,13 +132,21 @@ pub struct ValidateArgs {
     /// Print nothing on success; only errors are reported
     #[arg(short, long)]
     pub quiet: bool,
+    /// The inputs are JSON Lines: every line must be a JSON value
+    #[arg(long)]
+    pub jsonl: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct ConvertArgs {
-    /// Target format: xml, csv, yaml, typescript (ts) or json-schema (schema)
-    #[arg(short, long, value_name = "FORMAT", value_parser = parse_format)]
-    pub to: OutputFormat,
+    /// Target format: json, xml, csv, yaml, jsonl, typescript (ts), json-schema (schema),
+    /// csharp (cs), python (py) or rust (rs)
+    #[arg(short, long, value_name = "FORMAT", value_parser = parse_target)]
+    pub to: ConvertTarget,
+    /// Input format: json (default), jsonl, csv or yaml. Input that is not JSON can only be
+    /// converted --to json
+    #[arg(long, value_name = "FORMAT", value_parser = parse_source)]
+    pub from: Option<InputFormat>,
     #[command(flatten)]
     pub input: InputArg,
     #[command(flatten)]
@@ -134,6 +161,26 @@ pub struct ConvertArgs {
     /// "escape" prefixes them with ' (default), "reject" fails, "off" leaves them as-is
     #[arg(long, value_name = "POLICY", value_parser = parse_csv_formula)]
     pub csv_formula: Option<CsvFormulaPolicy>,
+    /// --from csv only: whether the first row names the columns [default: true]. With
+    /// --csv-header false, columns are named column1, column2, ...
+    #[arg(long, value_name = "true|false", num_args = 0..=1, default_missing_value = "true")]
+    pub csv_header: Option<bool>,
+    /// --from csv only: turn cells that are exactly a JSON number, true, false or empty into
+    /// numbers, booleans and null (default: every cell is a string)
+    #[arg(long)]
+    pub csv_types: bool,
+    /// --from csv only: field delimiter: comma (default), semicolon or tab
+    #[arg(long, value_name = "DELIMITER", value_parser = parse_csv_delimiter)]
+    pub csv_delimiter: Option<CsvDelimiter>,
+}
+
+/// The `--to` value: JSON itself or one of the core's output formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConvertTarget {
+    /// Pretty-printed JSON (the result of reading --from FORMAT).
+    Json,
+    /// A conversion or generation target.
+    Format(OutputFormat),
 }
 
 #[derive(Debug, Args)]
@@ -179,6 +226,72 @@ pub struct DiffArgs {
     pub indent: Option<IndentStyle>,
 }
 
+/// `jsonfmt repair` (Task 1129).
+#[derive(Debug, Args)]
+pub struct RepairArgs {
+    #[command(flatten)]
+    pub input: InputArg,
+    #[command(flatten)]
+    pub output: OutputArgs,
+    /// Only report what would be repaired: no output, exit status 0 when the
+    /// input is already valid JSON and 6 when it needs repairs
+    #[arg(long, conflicts_with_all = ["output", "force"])]
+    pub check: bool,
+}
+
+/// `jsonfmt patch` (Task 1130).
+#[derive(Debug, Args)]
+pub struct PatchArgs {
+    /// The document to patch ("-" reads standard input)
+    #[arg(value_name = "DOC")]
+    pub document: PathBuf,
+    /// The patch ("-" reads standard input): a JSON Patch array of operations,
+    /// or a JSON Merge Patch with --merge
+    #[arg(value_name = "PATCH")]
+    pub patch: PathBuf,
+    #[command(flatten)]
+    pub output: OutputArgs,
+    /// PATCH is a JSON Merge Patch (RFC 7396): a partial document where null removes a member
+    #[arg(short, long)]
+    pub merge: bool,
+    /// Indentation of the result: number of spaces (1-16) or "tab"
+    #[arg(short, long, value_name = "N|tab", default_value = "2", value_parser = parse_indent)]
+    pub indent: IndentStyle,
+    /// Sort object keys recursively in the result
+    #[arg(short, long)]
+    pub sort_keys: bool,
+}
+
+/// `jsonfmt redact` (Task 1131).
+#[derive(Debug, Args)]
+pub struct RedactArgs {
+    #[command(flatten)]
+    pub input: InputArg,
+    #[command(flatten)]
+    pub output: OutputArgs,
+    /// Redact the value of every member with this name, at any depth (repeatable)
+    #[arg(short, long = "key", value_name = "NAME")]
+    pub keys: Vec<String>,
+    /// Redact every value this JSONPath query (RFC 9535) selects (repeatable)
+    #[arg(short, long = "path", value_name = "QUERY", value_parser = parse_query)]
+    pub paths: Vec<JsonPathQuery>,
+    /// The string that replaces each redacted value
+    #[arg(short, long, value_name = "TEXT", default_value = jsonfmt_core::DEFAULT_REPLACEMENT)]
+    pub replacement: String,
+    /// Match --key names exactly (default: ignore letter case)
+    #[arg(short, long)]
+    pub case_sensitive: bool,
+    /// Indentation of the result: number of spaces (1-16) or "tab"
+    #[arg(short, long, value_name = "N|tab", default_value = "2", value_parser = parse_indent)]
+    pub indent: IndentStyle,
+    /// Sort object keys recursively in the result
+    #[arg(short, long)]
+    pub sort_keys: bool,
+    /// Do not print the number of redacted values to standard error
+    #[arg(short, long)]
+    pub quiet: bool,
+}
+
 /// `jsonfmt update`: the only command that uses the network (docs/CLI.md).
 #[derive(Debug, Args)]
 pub struct UpdateArgs {
@@ -208,9 +321,27 @@ fn parse_indent(s: &str) -> Result<IndentStyle, String> {
         .map_err(|e: jsonfmt_core::DomainError| e.to_string())
 }
 
-fn parse_format(s: &str) -> Result<OutputFormat, String> {
+fn parse_target(s: &str) -> Result<ConvertTarget, String> {
+    if s.trim().eq_ignore_ascii_case("json") {
+        return Ok(ConvertTarget::Json);
+    }
+    s.parse()
+        .map(ConvertTarget::Format)
+        .map_err(|e: jsonfmt_core::DomainError| e.to_string())
+}
+
+fn parse_source(s: &str) -> Result<InputFormat, String> {
     s.parse()
         .map_err(|e: jsonfmt_core::DomainError| e.to_string())
+}
+
+fn parse_csv_delimiter(s: &str) -> Result<CsvDelimiter, String> {
+    s.parse()
+        .map_err(|e: jsonfmt_core::DomainError| e.to_string())
+}
+
+fn parse_query(s: &str) -> Result<JsonPathQuery, String> {
+    JsonPathQuery::parse(s).map_err(|e| e.to_string())
 }
 
 fn parse_csv_formula(s: &str) -> Result<CsvFormulaPolicy, String> {
@@ -238,6 +369,9 @@ mod tests {
             .to_string();
         for target in jsonfmt_core::AppContext::new().supported_targets() {
             assert!(help.contains(target.as_str()), "help is missing {target}");
+        }
+        for source in jsonfmt_core::AppContext::new().supported_sources() {
+            assert!(help.contains(source.as_str()), "help is missing {source}");
         }
     }
 

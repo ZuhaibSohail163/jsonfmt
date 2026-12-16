@@ -4,7 +4,7 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-use super::entities::OutputFormat;
+use super::entities::{InputFormat, OutputFormat};
 
 /// Every failure the engine can report. Errors are values, never panics, and
 /// their `Display` text is safe to show to users: it never echoes document
@@ -110,6 +110,38 @@ pub enum DomainError {
         /// Which bound was reached.
         message: String,
     },
+    /// CSV or YAML input cannot be read as JSON (docs/SPEC.md §5). The message
+    /// never contains cell or scalar values.
+    Import {
+        /// The input format.
+        format: InputFormat,
+        /// 1-based line of the problem.
+        line: usize,
+        /// 1-based character column of the problem.
+        column: usize,
+        /// What is wrong, e.g. "row 4 has 3 fields but the header has 2".
+        message: String,
+    },
+    /// Reading CSV or YAML input was stopped because the result would be too
+    /// large, e.g. by YAML alias expansion (docs/SPEC.md §4.16).
+    ImportLimit {
+        /// The input format.
+        format: InputFormat,
+        /// Which bound was reached.
+        message: String,
+    },
+    /// A JSON Patch or JSON Merge Patch cannot be applied (docs/SPEC.md §4.12).
+    /// Nothing is changed when a patch fails. Messages name the operation and
+    /// its JSON Pointer, never document values.
+    Patch {
+        /// 0-based index of the failing operation in the patch array, or
+        /// `None` when the patch document as a whole is invalid.
+        index: Option<usize>,
+        /// The operation's `path` (or `from`) as written, if any.
+        pointer: Option<String>,
+        /// What is wrong.
+        message: String,
+    },
 }
 
 /// Direction of a failed I/O operation in [`DomainError::Io`].
@@ -170,15 +202,18 @@ impl DomainError {
             Self::EmptyInput
             | Self::Parse { .. }
             | Self::DuplicateKey { .. }
-            | Self::InvalidEncoding { .. } => ErrorCategory::InvalidInput,
+            | Self::InvalidEncoding { .. }
+            | Self::Import { .. }
+            | Self::Patch { .. } => ErrorCategory::InvalidInput,
             Self::UnsupportedFormat { .. }
             | Self::InvalidOption { .. }
             | Self::InvalidQuery { .. } => ErrorCategory::Usage,
             Self::Io { .. } | Self::OutputExists { .. } => ErrorCategory::Io,
             Self::UnsupportedConversion { .. } => ErrorCategory::Conversion,
-            Self::InputTooLarge { .. } | Self::NestingTooDeep { .. } | Self::QueryLimit { .. } => {
-                ErrorCategory::Limit
-            }
+            Self::InputTooLarge { .. }
+            | Self::NestingTooDeep { .. }
+            | Self::QueryLimit { .. }
+            | Self::ImportLimit { .. } => ErrorCategory::Limit,
         }
     }
 
@@ -187,7 +222,8 @@ impl DomainError {
         match self {
             Self::Parse { line, column, .. }
             | Self::DuplicateKey { line, column, .. }
-            | Self::NestingTooDeep { line, column, .. } => Some((*line, *column)),
+            | Self::NestingTooDeep { line, column, .. }
+            | Self::Import { line, column, .. } => Some((*line, *column)),
             _ => None,
         }
     }
@@ -320,6 +356,31 @@ impl fmt::Display for DomainError {
                 safe_snippet(message)
             ),
             Self::QueryLimit { message } => write!(f, "query stopped: {message}"),
+            Self::Import {
+                format,
+                line,
+                column,
+                message,
+            } => write!(
+                f,
+                "invalid {format} at line {line}, column {column}: {message}"
+            ),
+            Self::ImportLimit { format, message } => {
+                write!(f, "{format} input stopped: {message}")
+            }
+            Self::Patch {
+                index,
+                pointer,
+                message,
+            } => match (index, pointer) {
+                (Some(i), Some(p)) => write!(
+                    f,
+                    "cannot apply patch: operation {i} (\"{}\"): {message}",
+                    safe_snippet(p)
+                ),
+                (Some(i), None) => write!(f, "cannot apply patch: operation {i}: {message}"),
+                (None, _) => write!(f, "cannot apply patch: {message}"),
+            },
         }
     }
 }
@@ -399,7 +460,7 @@ mod tests {
                 DomainError::UnsupportedFormat {
                     name: "toml".into(),
                 },
-                "unsupported output format \"toml\" (supported: xml, csv, yaml, typescript, json-schema)",
+                "unsupported output format \"toml\" (supported: xml, csv, yaml, jsonl, typescript, json-schema, csharp, python, rust)",
             ),
             (
                 DomainError::InvalidOption {
@@ -443,6 +504,46 @@ mod tests {
                     message: "the query selects more than 5,000,000 nodes".into(),
                 },
                 "query stopped: the query selects more than 5,000,000 nodes",
+            ),
+            (
+                DomainError::Import {
+                    format: InputFormat::Csv,
+                    line: 4,
+                    column: 1,
+                    message: "row 3 has 3 fields but the header has 2".into(),
+                },
+                "invalid CSV at line 4, column 1: row 3 has 3 fields but the header has 2",
+            ),
+            (
+                DomainError::ImportLimit {
+                    format: InputFormat::Yaml,
+                    message: "aliases expand to more than 1,000,000 values".into(),
+                },
+                "YAML input stopped: aliases expand to more than 1,000,000 values",
+            ),
+            (
+                DomainError::Patch {
+                    index: Some(2),
+                    pointer: Some("/a/b".into()),
+                    message: "the path does not exist".into(),
+                },
+                "cannot apply patch: operation 2 (\"/a/b\"): the path does not exist",
+            ),
+            (
+                DomainError::Patch {
+                    index: Some(0),
+                    pointer: None,
+                    message: "\"op\" is missing".into(),
+                },
+                "cannot apply patch: operation 0: \"op\" is missing",
+            ),
+            (
+                DomainError::Patch {
+                    index: None,
+                    pointer: None,
+                    message: "a JSON Patch must be an array of operations".into(),
+                },
+                "cannot apply patch: a JSON Patch must be an array of operations",
             ),
         ];
         for (err, expected) in cases {

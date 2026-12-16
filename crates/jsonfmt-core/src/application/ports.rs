@@ -2,10 +2,12 @@
 //!
 //! They exist for two concrete reasons: handler tests substitute fakes for them
 //! (Task 1020), and converters are registered in `AppContext` by target format
-//! so that adding a format means adding one adapter. Nothing here mentions a UI.
+//! so that adding a format means adding one adapter. Importers (ADR 0017) are
+//! registered the same way by input format. Nothing here mentions a UI.
 
 use crate::domain::{
-    ConvertOptions, DomainError, FormatOptions, JsonDocument, JsonValue, Limits, OutputFormat,
+    ConvertOptions, DomainError, FormatOptions, ImportOptions, InputFormat, JsonDocument,
+    JsonValue, Limits, OutputFormat,
 };
 
 /// Turns text into a parsed document, enforcing the supplied limits.
@@ -37,4 +39,24 @@ pub trait FormatConverter: Send + Sync {
     ///
     /// [`DomainError::UnsupportedConversion`] with a JSON path when a value cannot be represented.
     fn convert(&self, value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError>;
+}
+
+/// Reads one non-JSON input format into the JSON value model (ADR 0017).
+pub trait FormatImporter: Send + Sync {
+    /// The format this importer reads (used for registration).
+    fn source(&self) -> InputFormat;
+    /// Reads `input` (BOM removed, not blank, within the size limit),
+    /// enforcing `limits.max_depth` on the result.
+    ///
+    /// # Errors
+    ///
+    /// [`DomainError::Import`] with a line and column for input that is not
+    /// valid in this format or has no JSON representation,
+    /// [`DomainError::NestingTooDeep`] and [`DomainError::ImportLimit`].
+    fn import(
+        &self,
+        input: &str,
+        options: &ImportOptions,
+        limits: &Limits,
+    ) -> Result<JsonValue, DomainError>;
 }

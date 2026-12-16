@@ -1,7 +1,8 @@
 //! Domain layer: the JSON value model, value objects (options, formats,
 //! limits), errors, and the pure processing rules: serialization, the
-//! XML/CSV/YAML conversions, TypeScript/JSON Schema generation, JSONPath
-//! queries, structural comparison, and the outline and token classification
+//! XML/CSV/YAML/JSON Lines conversions, TypeScript/JSON Schema/C#/Python/Rust
+//! generation, JSONPath queries, structural comparison, JSON repair, JSON Patch,
+//! redaction, and the outline and token classification
 //! behind the GUI tree view and syntax highlighting. Nothing here performs
 //! I/O, and nothing imports `application`, `infrastructure`, iced or clap
 //! (enforced by `tests/architecture.rs`).
@@ -12,22 +13,30 @@ mod entities;
 mod errors;
 pub(crate) mod generate;
 pub(crate) mod json_path;
+pub(crate) mod jsonl;
 mod limits;
 pub(crate) mod number;
 pub mod outline;
+pub(crate) mod patch;
 pub(crate) mod query;
+pub(crate) mod redact;
+pub(crate) mod repair;
 pub(crate) mod serialize;
 mod syntax;
 pub mod update;
 
 pub use diff::{DiffFormat, DiffKind, DiffOptions, DiffReport, DiffStep, Difference};
 pub use entities::{
-    ConvertOptions, CsvFormulaPolicy, FormatOptions, IndentStyle, JsonDocument, JsonValue,
-    OutputFormat, ValidationReport, ValueKind,
+    ConvertOptions, CsvDelimiter, CsvFormulaPolicy, CsvImportOptions, FormatOptions, ImportOptions,
+    IndentStyle, InputFormat, JsonDocument, JsonValue, LinesReport, OutputFormat, ValidationReport,
+    ValueKind,
 };
 pub use errors::{DomainError, ErrorCategory, IoOperation, human_bytes, safe_snippet};
 pub use limits::Limits;
+pub use patch::PatchKind;
 pub use query::{JsonPathQuery, QueryOptions, QueryReport};
+pub use redact::{DEFAULT_REPLACEMENT, RedactOptions, RedactReport};
+pub use repair::{Repair, RepairKind, RepairReport};
 pub use syntax::{
     Token, TokenKind, tokenize_line, tokenize_typescript_line, tokenize_xml_line,
     tokenize_yaml_line,
@@ -281,6 +290,15 @@ mod tests {
             include_str!("convert/xml.rs"),
             include_str!("convert/csv.rs"),
             include_str!("convert/yaml.rs"),
+            include_str!("convert/jsonl.rs"),
+            include_str!("jsonl.rs"),
+            include_str!("repair.rs"),
+            include_str!("patch.rs"),
+            include_str!("redact.rs"),
+            include_str!("generate/names.rs"),
+            include_str!("generate/csharp.rs"),
+            include_str!("generate/python.rs"),
+            include_str!("generate/rust.rs"),
             include_str!("errors.rs"),
             include_str!("limits.rs"),
         ];

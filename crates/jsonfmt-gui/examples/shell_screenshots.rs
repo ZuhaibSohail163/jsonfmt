@@ -7,7 +7,9 @@
 //!
 //! Without a flag it captures the Phase 2 shell views; `--phase3` every tool workspace;
 //! `--phase4` Settings, custom indentation, reset, XML/YAML/TypeScript highlighting and About.
-//! `--update` the update dialog (mocked release data, no network) in both themes.
+//! `--update` the update dialog (mocked release data, no network) in both themes; `--v030`
+//! the v0.3.0 workspaces (JSON Lines, Repair, Patch, Redact, CSV/YAML import, generators,
+//! Find and Replace).
 //!
 //! The PNGs are written uncompressed; recompress them losslessly with
 //! `tools/icon-gen --compress-png` before keeping any (assets/design/README.md).
@@ -117,6 +119,27 @@ fn drive(app: &mut App, message: Message) {
             let result =
                 worker::compare(&app.ctx, &left, &right, &right_name, indent).map(Arc::new);
             app.update(Message::CompareFinished { id, result });
+        }
+        Effect::Patch {
+            id,
+            document,
+            patch,
+            patch_name,
+            kind,
+            format,
+        } => {
+            let result = worker::patch(&app.ctx, &document, &patch, &patch_name, kind, format);
+            app.update(Message::JobFinished {
+                id,
+                result: result.map(Arc::new),
+            });
+        }
+        Effect::Redact { id, options, input } => {
+            let result = worker::redact(&app.ctx, options, input).map(Arc::new);
+            app.update(Message::JobFinished {
+                id,
+                result: result.map_err(TaskError::from),
+            });
         }
         Effect::BuildTree { id, input } => {
             let result = worker::parse(&app.ctx, &input).map(Arc::new);
@@ -424,10 +447,145 @@ fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
+const LINES: &str = "{\"event\": \"start\", \"id\": 1}\n{\"event\": \"stop\", \"id\": 2}\n{\"event\": \"start\", \"id\": 3}\n";
+const LENIENT: &str =
+    "{\n  // settings for the demo\n  name: 'SyntaxDesk',\n  tags: ['json', 'tools',],\n}\n";
+const SECRETS: &str = r#"{
+  "user": {"name": "Ada", "email": "ada@example.com", "password": "sample-only"},
+  "api": {"token": "sample-token", "region": "eu"}
+}"#;
+const CSV_SAMPLE: &str = "id;name;active\n1;Ada;true\n2;Grace;false\n";
+const YAML_SAMPLE: &str =
+    "name: SyntaxDesk\nversion: 1.0.0\nfeatures:\n  - format\n  - validate\noffline: true\n";
+const PATCH: &str = r#"[{"op": "replace", "path": "/version", "value": "1.1.0"}, {"op": "add", "path": "/offline", "value": true}]"#;
+
+const V030: [Step; 12] = [
+    Step {
+        name: "v030-01-json-lines",
+        size: WIDE,
+        setup: |a| {
+            tool(a, ThemeChoice::Dark, LINES, ToolId::JsonLines);
+            drive(
+                a,
+                Message::Run(Operation::Import(jsonfmt_core::InputFormat::JsonLines)),
+            );
+        },
+    },
+    Step {
+        name: "v030-02-repair",
+        size: WIDE,
+        setup: |a| {
+            tool(a, ThemeChoice::Dark, LENIENT, ToolId::Repair);
+            drive(a, Message::Run(Operation::Repair));
+        },
+    },
+    Step {
+        name: "v030-03-patch",
+        size: WIDE,
+        setup: |a| {
+            tool(a, ThemeChoice::Dark, SAMPLE, ToolId::Patch);
+            drive(a, Message::CompareClipboard(Some(PATCH.into())));
+        },
+    },
+    Step {
+        name: "v030-04-redact",
+        size: WIDE,
+        setup: |a| {
+            tool(a, ThemeChoice::Dark, SECRETS, ToolId::Redact);
+            a.update(Message::RedactKeysChanged("password, token".into()));
+            a.update(Message::RedactPathChanged("$.user.email".into()));
+            drive(a, Message::RunRedact);
+        },
+    },
+    Step {
+        name: "v030-05-csv-to-json",
+        size: WIDE,
+        setup: |a| {
+            tool(a, ThemeChoice::Dark, CSV_SAMPLE, ToolId::FromCsv);
+            a.update(Message::CsvDelimiterSelected(
+                jsonfmt_core::CsvDelimiter::Semicolon,
+            ));
+            a.update(Message::CsvTypesToggled(true));
+            drive(
+                a,
+                Message::Run(Operation::Import(jsonfmt_core::InputFormat::Csv)),
+            );
+        },
+    },
+    Step {
+        name: "v030-06-yaml-to-json",
+        size: WIDE,
+        setup: |a| {
+            tool(a, ThemeChoice::Light, YAML_SAMPLE, ToolId::FromYaml);
+            drive(
+                a,
+                Message::Run(Operation::Import(jsonfmt_core::InputFormat::Yaml)),
+            );
+        },
+    },
+    Step {
+        name: "v030-07-csharp",
+        size: WIDE,
+        setup: |a| {
+            tool(a, ThemeChoice::Dark, SAMPLE, ToolId::ToCSharp);
+            drive(a, Message::Run(Operation::Convert));
+        },
+    },
+    Step {
+        name: "v030-08-python",
+        size: WIDE,
+        setup: |a| {
+            tool(a, ThemeChoice::Dark, SAMPLE, ToolId::ToPython);
+            drive(a, Message::Run(Operation::Convert));
+        },
+    },
+    Step {
+        name: "v030-09-rust",
+        size: WIDE,
+        setup: |a| {
+            tool(a, ThemeChoice::Light, SAMPLE, ToolId::ToRust);
+            drive(a, Message::Run(Operation::Convert));
+        },
+    },
+    Step {
+        name: "v030-10-find",
+        size: WIDE,
+        setup: |a| {
+            tool(a, ThemeChoice::Dark, SAMPLE, ToolId::Formatter);
+            a.update(Message::FindOpen(false));
+            a.update(Message::FindQueryChanged("name".into()));
+            a.update(Message::FindNext);
+        },
+    },
+    Step {
+        name: "v030-11-replace",
+        size: WIDE,
+        setup: |a| {
+            tool(a, ThemeChoice::Light, SAMPLE, ToolId::Formatter);
+            a.update(Message::FindOpen(true));
+            a.update(Message::FindQueryChanged("enabled".into()));
+            a.update(Message::FindReplacementChanged("active".into()));
+        },
+    },
+    Step {
+        name: "v030-12-replace-all-confirm",
+        size: WIDE,
+        setup: |a| {
+            tool(a, ThemeChoice::Dark, SAMPLE, ToolId::Formatter);
+            a.update(Message::FindOpen(true));
+            a.update(Message::FindQueryChanged("enabled".into()));
+            a.update(Message::FindReplacementChanged("active".into()));
+            a.update(Message::ReplaceAllRequested);
+        },
+    },
+];
+
 /// The step list chosen on the command line.
 fn steps() -> &'static [Step] {
     if std::env::args().any(|a| a == "--update") {
         &UPDATE
+    } else if std::env::args().any(|a| a == "--v030") {
+        &V030
     } else if std::env::args().any(|a| a == "--phase4") {
         &PHASE4
     } else if std::env::args().any(|a| a == "--phase3") {

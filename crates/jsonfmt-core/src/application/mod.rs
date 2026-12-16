@@ -2,8 +2,8 @@
 //!
 //! * [`commands`]: one input struct per user intent plus [`Command`] /
 //!   [`CommandOutput`].
-//! * [`ports`]: the three traits the use cases need (parser, serializer,
-//!   converter), implemented in `infrastructure`.
+//! * [`ports`]: the traits the use cases need (parser, serializer,
+//!   converter, importer), implemented in `infrastructure`.
 //! * `use_cases`: one function per command (validate input → parse → execute).
 //! * [`AppContext`]: holds the ports and limits and dispatches commands.
 //!
@@ -20,6 +20,7 @@ pub mod update;
 mod use_cases;
 
 pub use commands::{
-    Command, CommandOutput, ConvertJson, FormatJson, MinifyJson, QueryJson, ValidateJson,
+    Command, CommandOutput, ConvertJson, FormatJson, ImportJson, LinesAction, LinesJson,
+    MinifyJson, QueryJson, RedactJson, RepairJson, ValidateJson,
 };
 pub use context::AppContext;

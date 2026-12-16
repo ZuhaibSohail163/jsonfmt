@@ -10,12 +10,15 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length};
 use jsonfmt_core::domain::TokenKind;
-use jsonfmt_core::{CsvFormulaPolicy, IndentStyle, OutputFormat, ValueKind, human_bytes};
+use jsonfmt_core::{
+    CsvDelimiter, CsvFormulaPolicy, IndentStyle, InputFormat, OutputFormat, PatchKind, ValueKind,
+    human_bytes,
+};
 
 use super::chrome::with_menu;
 use super::{EDITOR_WRAPPING, MOD, editor_binding, tip};
 use crate::app::{
-    Activity, App, DiffView, INDENTS, MenuId, Message, Panel, RightPane, ToolbarFit,
+    Activity, App, DiffView, Find, INDENTS, MenuId, Message, Panel, RightPane, ToolbarFit,
     ValidationOutcome,
 };
 use crate::highlight::{self, Highlight, Highlighter, Language};
@@ -351,11 +354,20 @@ pub fn toolbar(app: &App) -> Element<'_, Message> {
         ToolId::TreeViewer => tree_toolbar(app),
         ToolId::JsonPath => return query_controls(app),
         ToolId::Diff => diff_toolbar(app),
+        ToolId::JsonLines => lines_toolbar(app),
+        ToolId::Repair => repair_toolbar(app),
+        ToolId::Patch => patch_toolbar(app),
+        ToolId::Redact => redact_toolbar(app),
+        ToolId::FromCsv | ToolId::FromYaml => import_toolbar(app, tool),
         ToolId::ToXml
         | ToolId::ToCsv
         | ToolId::ToYaml
+        | ToolId::ToJsonLines
         | ToolId::ToTypeScript
-        | ToolId::ToJsonSchema => target_toolbar(app, tool),
+        | ToolId::ToJsonSchema
+        | ToolId::ToCSharp
+        | ToolId::ToPython
+        | ToolId::ToRust => target_toolbar(app, tool),
     };
     Row::with_children(controls)
         .spacing(metrics::SPACE_S)
@@ -399,12 +411,12 @@ fn formatter_toolbar(app: &App) -> Vec<Element<'_, Message>> {
         v.push(menu_button(
             app,
             MenuId::Convert,
-            "Convert to XML, CSV or YAML",
+            "Convert to XML, CSV, YAML or JSON Lines",
         ));
         v.push(menu_button(
             app,
             MenuId::Generate,
-            "Generate TypeScript declarations or a JSON Schema",
+            "Generate TypeScript, C#, Python or Rust types, or a JSON Schema",
         ));
         v.push(menu_button(
             app,
@@ -497,6 +509,282 @@ fn diff_toolbar(app: &App) -> Vec<Element<'_, Message>> {
             " of the JSON Patch; applies to the next comparison",
         ),
     ]
+}
+
+/// A toolbar button without a keyboard shortcut; disabled while it cannot run.
+fn action_button<'a>(
+    app: &'a App,
+    icon: Icon,
+    label: &'a str,
+    primary: bool,
+    message: Message,
+    what: &str,
+) -> Element<'a, Message> {
+    tip(
+        tool_button(
+            Some(icon),
+            label,
+            false,
+            emphasis(primary),
+            can_run(app).then_some(message),
+        ),
+        hint(app, what),
+    )
+}
+
+/// JSON Lines (Task 1128): validate, minify each record, or read the records as one array.
+fn lines_toolbar(app: &App) -> Vec<Element<'_, Message>> {
+    vec![
+        action_button(
+            app,
+            Icon::ShieldCheck,
+            "Validate",
+            true,
+            Message::Run(Operation::ValidateLines),
+            "Check that every line is a JSON value; errors give the line",
+        ),
+        action_button(
+            app,
+            Icon::Minify,
+            "Minify",
+            false,
+            Message::Run(Operation::MinifyLines),
+            "Write every record on one compact line",
+        ),
+        action_button(
+            app,
+            Icon::Braces,
+            "To JSON array",
+            false,
+            Message::Run(Operation::Import(InputFormat::JsonLines)),
+            "Read the records as one JSON array",
+        ),
+        separator(),
+        indent_picker(app, Some("Indentation:"), " of the JSON array"),
+        sort_keys(app),
+    ]
+}
+
+/// JSON Repair (Task 1129): the repaired JSON goes to the output; only a deliberate action
+/// replaces the input.
+fn repair_toolbar(app: &App) -> Vec<Element<'_, Message>> {
+    let ready = app.repaired_output().is_some() && app.running.is_none() && !app.loading_file;
+    vec![
+        action_button(
+            app,
+            Icon::Format,
+            "Repair",
+            true,
+            Message::Run(Operation::Repair),
+            "Fix trailing commas, comments, single quotes and unquoted keys; \
+             the input stays unchanged",
+        ),
+        tip(
+            tool_button(
+                Some(Icon::FileJson),
+                "Use as input",
+                false,
+                styles::button_secondary,
+                ready.then_some(Message::UseOutputAsInput),
+            ),
+            if ready {
+                "Replace the input with the repaired JSON".to_string()
+            } else {
+                "Repair the current input first".to_string()
+            },
+        ),
+    ]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PatchLabel(pub PatchKind);
+
+impl std::fmt::Display for PatchLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.0 {
+            PatchKind::Json => "JSON Patch (RFC 6902)",
+            PatchKind::Merge => "Merge Patch (RFC 7396)",
+        })
+    }
+}
+
+/// JSON Patch (Task 1130): the patch is the second document, read like JSON Diff's.
+fn patch_toolbar(app: &App) -> Vec<Element<'_, Message>> {
+    vec![
+        action_button(
+            app,
+            Icon::FolderOpen,
+            "Apply patch file…",
+            true,
+            Message::PatchFileRequested,
+            "Apply a patch file to the input; the result replaces the output",
+        ),
+        action_button(
+            app,
+            Icon::ClipboardPaste,
+            "Apply from clipboard",
+            false,
+            Message::CompareClipboardRequested,
+            "Apply the patch in the clipboard to the input",
+        ),
+        tip(
+            pick_list(
+                [PatchKind::Json, PatchKind::Merge].map(PatchLabel),
+                Some(PatchLabel(app.settings.patch)),
+                |p| Message::PatchKindSelected(p.0),
+            )
+            .text_size(metrics::TEXT_BODY)
+            .padding([6, 10])
+            .style(styles::drop_down)
+            .menu_style(styles::drop_down_menu),
+            "JSON Patch: an array of operations. Merge Patch: a partial document where null \
+             removes a member"
+                .to_string(),
+        ),
+        separator(),
+        indent_picker(app, Some("Indentation:"), " of the result"),
+        sort_keys(app),
+    ]
+}
+
+/// A labelled text box of a tool's toolbar.
+fn field<'a>(
+    label: &'a str,
+    placeholder: &'a str,
+    value: &'a str,
+    width: f32,
+    on_input: fn(String) -> Message,
+) -> Element<'a, Message> {
+    row![
+        text(label)
+            .size(metrics::TEXT_BODY)
+            .style(styles::text_muted),
+        text_input(placeholder, value)
+            .on_input(on_input)
+            .on_submit(Message::RunRedact)
+            .font(fonts::MONO)
+            .size(metrics::TEXT_BODY)
+            .padding([6, 10])
+            .style(styles::text_field)
+            .width(Length::Fixed(width)),
+    ]
+    .spacing(metrics::SPACE_S)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// JSON Redact (Task 1131). The boxes are never saved.
+fn redact_toolbar(app: &App) -> Vec<Element<'_, Message>> {
+    vec![
+        action_button(
+            app,
+            Icon::CircleX,
+            "Redact",
+            true,
+            Message::RunRedact,
+            "Replace the selected values; the output shows the redacted JSON",
+        ),
+        field(
+            "Keys:",
+            "password, token",
+            &app.redact.keys,
+            180.0,
+            Message::RedactKeysChanged,
+        ),
+        field(
+            "JSONPath:",
+            "$.users[*].email",
+            &app.redact.path,
+            180.0,
+            Message::RedactPathChanged,
+        ),
+        field(
+            "Replace with:",
+            "[REDACTED]",
+            &app.redact.replacement,
+            120.0,
+            Message::RedactReplacementChanged,
+        ),
+        tip(
+            checkbox(app.redact.case_sensitive)
+                .label("Match case")
+                .text_size(metrics::TEXT_BODY)
+                .style(styles::check_box)
+                .on_toggle(Message::RedactCaseToggled),
+            "Keys match regardless of letter case unless this is on".to_string(),
+        ),
+        separator(),
+        indent_picker(app, Some("Indentation:"), " of the result"),
+        sort_keys(app),
+    ]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DelimiterLabel(pub CsvDelimiter);
+
+impl std::fmt::Display for DelimiterLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.0 {
+            CsvDelimiter::Comma => "Comma ,",
+            CsvDelimiter::Semicolon => "Semicolon ;",
+            CsvDelimiter::Tab => "Tab",
+        })
+    }
+}
+
+/// CSV to JSON and YAML to JSON (Tasks 1132, 1133).
+fn import_toolbar<'a>(app: &'a App, tool: &'static Tool) -> Vec<Element<'a, Message>> {
+    let Some(source) = tool.focus.source() else {
+        return Vec::new();
+    };
+    let mut v = vec![tip(
+        tool_button(
+            Some(tool.icon),
+            "Convert to JSON",
+            false,
+            styles::button_primary,
+            can_run(app).then_some(Message::Run(Operation::Import(source))),
+        ),
+        hint(app, tool.description),
+    )];
+    if source == InputFormat::Csv {
+        let csv = app.settings.csv;
+        v.push(separator());
+        v.push(tip(
+            pick_list(
+                CsvDelimiter::ALL.map(DelimiterLabel),
+                Some(DelimiterLabel(csv.delimiter)),
+                |d| Message::CsvDelimiterSelected(d.0),
+            )
+            .text_size(metrics::TEXT_BODY)
+            .padding([6, 10])
+            .style(styles::drop_down)
+            .menu_style(styles::drop_down_menu),
+            "Field delimiter".to_string(),
+        ));
+        v.push(tip(
+            checkbox(!csv.no_header)
+                .label("Header row")
+                .text_size(metrics::TEXT_BODY)
+                .style(styles::check_box)
+                .on_toggle(Message::CsvHeaderToggled),
+            "The first row names the columns; otherwise they are column1, column2, …".to_string(),
+        ));
+        v.push(tip(
+            checkbox(csv.infer_types)
+                .label("Detect types")
+                .text_size(metrics::TEXT_BODY)
+                .style(styles::check_box)
+                .on_toggle(Message::CsvTypesToggled),
+            "Turn numbers, true, false and empty cells into JSON numbers, booleans and null; \
+             otherwise every cell is a string"
+                .to_string(),
+        ));
+    }
+    v.push(separator());
+    v.push(indent_picker(app, Some("Indentation:"), ""));
+    v.push(sort_keys(app));
+    v
 }
 
 /// The main action of a converter or generator names what it produces.
@@ -663,6 +951,9 @@ pub fn input_panel(app: &App) -> Element<'_, Message> {
     .align_y(Alignment::Center);
 
     let mut body = column![].height(Length::Fill);
+    if let Some(find) = &app.find {
+        body = body.push(find_bar(app, find));
+    }
     if let Some(large) = &app.large_input {
         body = body.push(banner(format!(
             "Large file ({}): showing the first {} as a read-only preview. Operations use the whole file. Use New to start over.",
@@ -681,7 +972,7 @@ pub fn input_panel(app: &App) -> Element<'_, Message> {
             .wrapping(EDITOR_WRAPPING)
             .height(Length::Fill)
             .style(styles::editor)
-            .highlight_with::<Highlighter>(Language::Json, highlight::format),
+            .highlight_with::<Highlighter>(input_highlight(app), highlight::format),
     );
     panel_frame(header, body)
 }
@@ -876,7 +1167,7 @@ pub fn output_panel(app: &App, kind: Tabs) -> Element<'_, Message> {
             .wrapping(EDITOR_WRAPPING)
             .height(Length::Fill)
             .style(styles::editor)
-            .highlight_with::<Highlighter>(language, highlight::format),
+            .highlight_with::<Highlighter>(highlight::Settings::from(language), highlight::format),
     );
     panel_frame(header, body)
 }
@@ -1208,4 +1499,102 @@ pub fn query_controls(app: &App) -> Element<'_, Message> {
     .spacing(metrics::SPACE_M)
     .align_y(Alignment::Center)
     .into()
+}
+
+/// The input editor's highlighting: JSON, plus the Find matches while the Find bar is open.
+fn input_highlight(app: &App) -> highlight::Settings {
+    highlight::Settings {
+        language: Language::Json,
+        find: app
+            .find
+            .as_ref()
+            .filter(|f| !f.query.is_empty())
+            .map(|f| highlight::FindMarks {
+                query: f.query.clone(),
+                case_sensitive: f.case_sensitive,
+                current: f
+                    .current
+                    .and_then(|i| f.matches.get(i))
+                    .map(|m| (m.line, m.start)),
+            }),
+    }
+}
+
+/// Find and Replace above the input editor (Task 1137): built from the toolbar's existing
+/// controls (text fields, icon buttons, check box), shown only while open.
+fn find_bar<'a>(app: &'a App, find: &'a Find) -> Element<'a, Message> {
+    let idle = app.running.is_none() && !app.loading_file;
+    let has_matches = !find.matches.is_empty();
+    let field = |placeholder: &'a str, value: &'a str| {
+        text_input(placeholder, value)
+            .font(fonts::MONO)
+            .size(metrics::TEXT_BODY)
+            .padding([6, 10])
+            .style(styles::text_field)
+            .width(Length::Fill)
+    };
+    let find_row = row![
+        field("Find", &find.query)
+            .id(crate::app::FIND_INPUT)
+            .on_input(Message::FindQueryChanged)
+            .on_submit(Message::FindSubmitted),
+        text(find.summary())
+            .size(metrics::TEXT_SMALL)
+            .style(styles::text_muted),
+        icon_button(
+            Icon::ChevronUp,
+            "Previous match (Shift+Enter)",
+            has_matches.then_some(Message::FindPrevious)
+        ),
+        icon_button(
+            Icon::ChevronDown,
+            "Next match (Enter)",
+            has_matches.then_some(Message::FindNext)
+        ),
+        checkbox(find.case_sensitive)
+            .label("Match case")
+            .text_size(metrics::TEXT_BODY)
+            .style(styles::check_box)
+            .on_toggle(Message::FindCaseToggled),
+        icon_button(Icon::Close, "Close (Esc)", Some(Message::FindClose)),
+    ]
+    .spacing(metrics::SPACE_S)
+    .align_y(Alignment::Center);
+    let mut bar = column![find_row].spacing(metrics::SPACE_S);
+    if find.replace {
+        let can_replace = idle && has_matches;
+        bar = bar.push(
+            row![
+                field("Replace with", &find.replacement)
+                    .on_input(Message::FindReplacementChanged)
+                    .on_submit(Message::ReplaceCurrent),
+                tip(
+                    tool_button(
+                        None,
+                        "Replace",
+                        false,
+                        styles::button_secondary,
+                        can_replace.then_some(Message::ReplaceCurrent),
+                    ),
+                    "Replace the selected match and select the next one".to_string(),
+                ),
+                tip(
+                    tool_button(
+                        None,
+                        "Replace all",
+                        false,
+                        styles::button_secondary,
+                        can_replace.then_some(Message::ReplaceAllRequested),
+                    ),
+                    "Replace every match (asks first; cannot be undone)".to_string(),
+                ),
+            ]
+            .spacing(metrics::SPACE_S)
+            .align_y(Alignment::Center),
+        );
+    }
+    container(bar)
+        .padding([6, metrics::SPACE_M as u16])
+        .width(Length::Fill)
+        .into()
 }

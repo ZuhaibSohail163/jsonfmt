@@ -699,5 +699,361 @@ fn diff_exit_status_contract() {
     assert!(o.stdout.is_empty() && !o.stderr.is_empty());
     // --help documents the status.
     let help = jsonfmt(&["--help"], None);
-    assert!(stdout(&help).contains("6  documents differ (diff only; not an error)"));
+    assert!(
+        stdout(&help)
+            .contains("6  documents differ (diff) or repairs are needed (repair --check);")
+    );
+    assert!(stdout(&help).contains("     not an error"));
+}
+
+// --- v0.3.0: JSON Lines, import, generators, repair, patch, redact ---------------
+
+fn temp_file(name: &str, contents: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    fs::write(&path, contents).unwrap();
+    (dir, path)
+}
+
+#[test]
+fn help_lists_the_v030_commands() {
+    let o = jsonfmt(&["--help"], None);
+    for word in ["repair", "patch", "redact", "repair --check"] {
+        assert!(stdout(&o).contains(word), "help missing {word}");
+    }
+}
+
+#[test]
+fn json_lines_files_are_recognised_by_extension() {
+    let (_dir, path) = temp_file("events.ndjson", "{\"a\": 1}\r\n[2]\r\n");
+    let o = jsonfmt(&["validate", s(&path)], None);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(
+        stderr(&o).ends_with("valid JSON Lines (2 records)\n"),
+        "{}",
+        stderr(&o)
+    );
+    let o = jsonfmt(&["minify", s(&path)], None);
+    assert_eq!(stdout(&o), "{\"a\":1}\n[2]\n");
+    let o = jsonfmt(&["convert", "--to", "json", s(&path)], None);
+    assert_eq!(
+        stdout(&o),
+        "[\n  {\n    \"a\": 1\n  },\n  [\n    2\n  ]\n]\n"
+    );
+    // The record's own line is reported; nothing goes to stdout.
+    let (_dir, bad) = temp_file("bad.jsonl", "1\n2\n{\"x\" 3}\n");
+    let o = jsonfmt(&["minify", s(&bad)], None);
+    assert_eq!(code(&o), 1);
+    assert!(o.stdout.is_empty());
+    assert!(stderr(&o).contains("line 3, column 6"), "{}", stderr(&o));
+    // A .json file is still JSON; --jsonl forces JSON Lines.
+    let o = jsonfmt(&["validate", "--jsonl"], Some(b"1\n2"));
+    assert_eq!(code(&o), 0);
+    let o = jsonfmt(&["validate"], Some(b"1\n2"));
+    assert_eq!(code(&o), 1);
+}
+
+#[test]
+fn json_lines_output_rules() {
+    let o = jsonfmt(
+        &["convert", "--to", "ndjson"],
+        Some(b"[{\"b\":1,\"a\":2},3]"),
+    );
+    assert_eq!(stdout(&o), "{\"b\":1,\"a\":2}\n3\n");
+    let o = jsonfmt(
+        &["convert", "--to", "jsonl", "--sort-keys"],
+        Some(b"[{\"b\":1,\"a\":2}]"),
+    );
+    assert_eq!(stdout(&o), "{\"a\":2,\"b\":1}\n");
+    for input in [&b"{}"[..], b"1"] {
+        let o = jsonfmt(&["convert", "--to", "jsonl"], Some(input));
+        assert_eq!(code(&o), 4, "{}", stderr(&o));
+        assert!(o.stdout.is_empty());
+    }
+}
+
+/// An empty dataset: `[]` gives an empty file (no newline), which validates as zero
+/// records, minifies to nothing and converts back to `[]`; a lone line break is a blank
+/// record (exit 1).
+#[test]
+fn json_lines_empty_dataset() {
+    let o = jsonfmt(&["convert", "--to", "jsonl"], Some(b"[]"));
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(o.stdout.is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("empty.jsonl");
+    let o = jsonfmt(&["convert", "--to", "jsonl", "-o", s(&out)], Some(b"[ ]"));
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert_eq!(fs::read(&out).unwrap(), b"");
+    let o = jsonfmt(&["validate", s(&out)], None);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(
+        stderr(&o).ends_with("valid JSON Lines (0 records)\n"),
+        "{}",
+        stderr(&o)
+    );
+    let o = jsonfmt(&["minify", s(&out)], None);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(o.stdout.is_empty());
+    let o = jsonfmt(&["convert", "--to", "json", s(&out)], None);
+    assert_eq!(stdout(&o), "[]\n");
+    let o = jsonfmt(&["validate", "--jsonl"], Some(b""));
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    for blank in [&b"\n"[..], b" \r\n"] {
+        let o = jsonfmt(&["validate", "--jsonl"], Some(blank));
+        assert_eq!(code(&o), 1);
+        assert!(
+            stderr(&o).contains("line 1, column 1: blank line"),
+            "{}",
+            stderr(&o)
+        );
+    }
+    // JSON input is unchanged: empty input is still an error.
+    let o = jsonfmt(&["validate"], Some(b""));
+    assert_eq!(code(&o), 1);
+}
+
+#[test]
+fn csv_and_yaml_files_convert_to_json() {
+    let (_dir, csv) = temp_file("users.csv", "id;name\r\n1;Ada\r\n");
+    let o = jsonfmt(
+        &[
+            "convert",
+            "--to",
+            "json",
+            "--csv-delimiter",
+            "semicolon",
+            "--csv-types",
+            s(&csv),
+        ],
+        None,
+    );
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert_eq!(
+        stdout(&o),
+        "[\n  {\n    \"id\": 1,\n    \"name\": \"Ada\"\n  }\n]\n"
+    );
+    let o = jsonfmt(
+        &[
+            "convert",
+            "--from",
+            "csv",
+            "--to",
+            "json",
+            "--csv-header",
+            "false",
+            "-i",
+            "tab",
+        ],
+        Some(b"x,y\n"),
+    );
+    assert_eq!(
+        stdout(&o),
+        "[\n\t{\n\t\t\"column1\": \"x\",\n\t\t\"column2\": \"y\"\n\t}\n]\n"
+    );
+    let o = jsonfmt(
+        &["convert", "--from", "csv", "--to", "json"],
+        Some(b"a,b\n1,2,3\n"),
+    );
+    assert_eq!(code(&o), 1);
+    assert!(
+        stderr(&o).contains("row 1 has 3 fields but the header has 2"),
+        "{}",
+        stderr(&o)
+    );
+
+    let (_dir, yaml) = temp_file("config.yml", "name: demo\nports: [80, 443]\n");
+    let o = jsonfmt(&["convert", "--to", "json", "--sort-keys", s(&yaml)], None);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert_eq!(
+        stdout(&o),
+        "{\n  \"name\": \"demo\",\n  \"ports\": [\n    80,\n    443\n  ]\n}\n"
+    );
+    let o = jsonfmt(
+        &["convert", "--from", "yaml", "--to", "json"],
+        Some(b"a: 1\n---\nb: 2\n"),
+    );
+    assert_eq!(code(&o), 1);
+    assert!(
+        stderr(&o).contains("invalid YAML at line"),
+        "{}",
+        stderr(&o)
+    );
+    // YAML 1.2 §5.1: a raw control character is invalid input; its escape is not.
+    let o = jsonfmt(
+        &["convert", "--from", "yaml", "--to", "json"],
+        Some(b"a: 1\nb: \x1b[0m\n"),
+    );
+    assert_eq!(code(&o), 1);
+    assert!(
+        stderr(&o).contains("invalid YAML at line 2, column 4")
+            && stderr(&o).contains("U+001B is not allowed in YAML"),
+        "{}",
+        stderr(&o)
+    );
+    let o = jsonfmt(
+        &["convert", "--from", "yaml", "--to", "json"],
+        Some(b"b: \"\\e[0m\"\n"),
+    );
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert_eq!(stdout(&o), "{\n  \"b\": \"\\u001b[0m\"\n}\n");
+    // Non-JSON input converts only to JSON; a .yaml file --to xml is still read as JSON.
+    let o = jsonfmt(&["convert", "--from", "yaml", "--to", "xml"], Some(b"a: 1"));
+    assert_eq!(code(&o), 2);
+    let o = jsonfmt(&["convert", "--to", "xml", s(&yaml)], None);
+    assert_eq!(code(&o), 1, "{}", stderr(&o));
+    let o = jsonfmt(&["convert", "--from", "toml", "--to", "json"], Some(b""));
+    assert_eq!(code(&o), 2);
+    assert!(
+        stderr(&o).contains("json, jsonl, csv, yaml"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+#[test]
+fn new_generators_match_golden_files_and_aliases() {
+    for (target, golden) in [
+        ("csharp", "people.cs"),
+        ("cs", "people.cs"),
+        ("python", "people.py"),
+        ("py", "people.py"),
+        ("rust", "people.rs"),
+        ("rs", "people.rs"),
+    ] {
+        let input = fixture("valid/people.json");
+        let o = jsonfmt(&["convert", "--to", target, s(&input)], None);
+        assert_eq!(code(&o), 0, "{target}: {}", stderr(&o));
+        let expected = fs::read_to_string(fixture(&format!("expected/{golden}"))).unwrap();
+        assert_eq!(stdout(&o), with_newline(&expected), "{target}");
+    }
+}
+
+#[test]
+fn repair_outputs_strict_json_and_check_uses_exit_six() {
+    let (dir, path) = temp_file("almost.json", "{\n  // note\n  'a': [1, 2,],\n}\n");
+    let out = dir.path().join("fixed.json");
+    let o = jsonfmt(&["repair", s(&path), "-o", s(&out)], None);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(o.stdout.is_empty());
+    let fixed = fs::read_to_string(&out).unwrap();
+    assert_eq!(fixed, "{\n  \n  \"a\": [1, 2]\n}\n");
+    assert!(
+        stderr(&o).contains("line 2, column 3: removed a comment"),
+        "{}",
+        stderr(&o)
+    );
+    // The result is valid JSON and needs no further repair.
+    let o = jsonfmt(&["repair", "--check", s(&out)], None);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let o = jsonfmt(&["repair", "--check", s(&path)], None);
+    assert_eq!(code(&o), 6);
+    assert!(o.stdout.is_empty());
+    assert!(stderr(&o).ends_with("4 repairs needed\n"), "{}", stderr(&o));
+    // Unrepairable input is invalid input; --check and -o are exclusive.
+    let o = jsonfmt(&["repair"], Some(b"{\"a\" 1}"));
+    assert_eq!(code(&o), 1);
+    assert!(o.stdout.is_empty());
+    let o = jsonfmt(&["repair", "--check"], Some(b"{\"a\" 1}"));
+    assert_eq!(
+        code(&o),
+        1,
+        "unrepairable input is an error, not \"needs repairs\""
+    );
+    assert!(o.stdout.is_empty());
+    let o = jsonfmt(&["repair", "--check", "-o", "x.json"], Some(b"1"));
+    assert_eq!(code(&o), 2);
+}
+
+#[test]
+fn patch_applies_json_and_merge_patches() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = dir.path().join("doc.json");
+    let ops = dir.path().join("ops.json");
+    let merge = dir.path().join("merge.json");
+    fs::write(&doc, r#"{"name":"a","tags":["x"],"secret":"s3cr3t"}"#).unwrap();
+    fs::write(
+        &ops,
+        r#"[{"op":"add","path":"/tags/-","value":"y"},{"op":"remove","path":"/secret"}]"#,
+    )
+    .unwrap();
+    fs::write(&merge, r#"{"name":"b","secret":null}"#).unwrap();
+    let o = jsonfmt(&["patch", s(&doc), s(&ops)], None);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert_eq!(
+        stdout(&o),
+        "{\n  \"name\": \"a\",\n  \"tags\": [\n    \"x\",\n    \"y\"\n  ]\n}\n"
+    );
+    let o = jsonfmt(&["patch", "--merge", "-i", "tab", s(&doc), s(&merge)], None);
+    assert_eq!(
+        stdout(&o),
+        "{\n\t\"name\": \"b\",\n\t\"tags\": [\n\t\t\"x\"\n\t]\n}\n"
+    );
+    // The patch may come from stdin, but only one document can.
+    let o = jsonfmt(
+        &["patch", s(&doc), "-"],
+        Some(br#"[{"op":"test","path":"/name","value":"a"}]"#),
+    );
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let o = jsonfmt(&["patch", "-", "-"], Some(b"{}"));
+    assert_eq!(code(&o), 2);
+    // A failing operation names its index and path, never values.
+    let o = jsonfmt(
+        &["patch", s(&doc), "-"],
+        Some(br#"[{"op":"test","path":"/secret","value":"guess"}]"#),
+    );
+    assert_eq!(code(&o), 1);
+    assert!(o.stdout.is_empty());
+    let err = stderr(&o);
+    assert!(
+        err.contains("<stdin>: cannot apply patch: operation 0 (\"/secret\")"),
+        "{err}"
+    );
+    assert!(!err.contains("s3cr3t") && !err.contains("guess"), "{err}");
+    // An invalid patch document is invalid input naming the patch file.
+    let o = jsonfmt(&["patch", s(&doc), s(&doc)], None);
+    assert_eq!(code(&o), 1);
+}
+
+#[test]
+fn redact_hides_values_and_reports_only_a_count() {
+    let input = br#"{"user":{"Password":"hunter2","email":"a@b.c"},"logs":[{"password":"x"}]}"#;
+    let o = jsonfmt(
+        &[
+            "redact",
+            "-k",
+            "password",
+            "-p",
+            "$.user.email",
+            "-r",
+            "***",
+        ],
+        Some(input),
+    );
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let out = stdout(&o);
+    for secret in ["hunter2", "a@b.c", "\"x\""] {
+        assert!(!out.contains(secret), "{out}");
+    }
+    assert_eq!(out.matches("***").count(), 3, "{out}");
+    assert_eq!(stderr(&o), "<stdin>: redacted 3 values\n");
+    let o = jsonfmt(
+        &["redact", "-k", "password", "--case-sensitive", "-q"],
+        Some(input),
+    );
+    assert!(stdout(&o).contains("hunter2"));
+    assert_eq!(stderr(&o), "");
+    let o = jsonfmt(&["redact", "-p", "$["], Some(input));
+    assert_eq!(code(&o), 2);
+    let o = jsonfmt(&["redact"], Some(input));
+    assert_eq!(code(&o), 2);
+}
+
+/// Every output ends with exactly one newline; goldens may or may not.
+fn with_newline(text: &str) -> String {
+    if text.ends_with('\n') {
+        text.to_string()
+    } else {
+        format!("{text}\n")
+    }
 }

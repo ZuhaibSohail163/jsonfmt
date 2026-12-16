@@ -89,6 +89,10 @@ pub enum Confirm {
     Overwrite(PathBuf),
     /// Toolbar Paste would replace an input that has unsaved edits.
     ReplaceWithPaste(Arc<String>),
+    /// JSON Repair's "Use as input" would replace an input that has unsaved edits.
+    ReplaceWithOutput(Arc<String>),
+    /// Replace All of Find and Replace, with the number of matches.
+    ReplaceAll(usize),
 }
 
 impl Confirm {
@@ -117,6 +121,20 @@ impl Confirm {
                 ),
                 "Replace input",
             ),
+            Self::ReplaceAll(count) => (
+                format!(
+                    "Replace {count} {} in the input? This cannot be undone.",
+                    if *count == 1 { "match" } else { "matches" }
+                ),
+                "Replace all",
+            ),
+            Self::ReplaceWithOutput(text) => (
+                format!(
+                    "The input has unsaved edits. Replace the whole input with the repaired JSON ({})?",
+                    human_bytes(text.len() as u64)
+                ),
+                "Replace input",
+            ),
         }
     }
 }
@@ -132,6 +150,10 @@ pub enum Activity {
     Compare,
     /// Parsing the input for the tree view (Task 1061).
     Tree,
+    /// Applying a patch from a second document (Task 1130).
+    Patch,
+    /// Redacting the input (Task 1131).
+    Redact,
 }
 
 impl Activity {
@@ -141,6 +163,8 @@ impl Activity {
             Self::Query => "Query",
             Self::Compare => "Compare",
             Self::Tree => "Tree view",
+            Self::Patch => "Patch",
+            Self::Redact => "Redact",
         }
     }
 }
@@ -484,4 +508,95 @@ pub struct PreferenceWrite {
     pub generation: u64,
     pub contents: String,
     pub gate: SaveGate,
+}
+
+pub use crate::highlight::find_in_line;
+
+/// The id of the Find box, for focusing it.
+pub const FIND_INPUT: &str = "syntaxdesk-find";
+/// Matches beyond this many are not listed (the count says "10000+"); Replace All still
+/// replaces every one.
+pub const MAX_FIND_MATCHES: usize = 10_000;
+
+/// Find and Replace in the input editor (Task 1137). Only for editable input (up to
+/// [`EDITOR_MAX_BYTES`]); nothing here is remembered between sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Find {
+    pub query: String,
+    pub replacement: String,
+    /// The Replace row is shown.
+    pub replace: bool,
+    pub case_sensitive: bool,
+    /// Matches in the input, in document order (at most [`MAX_FIND_MATCHES`]).
+    pub matches: Vec<FindMatch>,
+    /// More matches exist than are listed.
+    pub capped: bool,
+    /// Index of the selected match.
+    pub current: Option<usize>,
+}
+
+/// One match: a line of the editor and the byte range in that line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FindMatch {
+    pub line: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Find {
+    /// "3 of 12", "No matches" or "" for an empty query.
+    pub fn summary(&self) -> String {
+        if self.query.is_empty() {
+            return String::new();
+        }
+        let total = if self.capped {
+            format!("{MAX_FIND_MATCHES}+")
+        } else {
+            self.matches.len().to_string()
+        };
+        match (self.matches.is_empty(), self.current) {
+            (true, _) => "No matches".into(),
+            (false, Some(i)) => format!("{} of {total}", i + 1),
+            (false, None) => format!("{total} found"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::*;
+
+    #[test]
+    fn literal_matches_with_and_without_case() {
+        assert_eq!(find_in_line("aXa xa", "xa", true), [(4, 6)]);
+        assert_eq!(find_in_line("aXa xa", "xa", false), [(1, 3), (4, 6)]);
+        assert_eq!(find_in_line("aaaa", "aa", true), [(0, 2), (2, 4)]);
+        assert_eq!(find_in_line("aaaa", "aa", false), [(0, 2), (2, 4)]);
+        assert!(find_in_line("abc", "", false).is_empty());
+        assert!(find_in_line("ab", "abc", false).is_empty());
+        // Non-ASCII text keeps byte ranges on character boundaries.
+        assert_eq!(find_in_line("Ärger ärger", "ÄR", false), [(0, 3), (7, 10)]);
+        assert_eq!(find_in_line("😀x😀", "😀", false), [(0, 4), (5, 9)]);
+    }
+
+    #[test]
+    fn summary_counts() {
+        let mut f = Find::default();
+        assert_eq!(f.summary(), "");
+        f.query = "a".into();
+        assert_eq!(f.summary(), "No matches");
+        f.matches = vec![
+            FindMatch {
+                line: 0,
+                start: 0,
+                end: 1
+            };
+            3
+        ];
+        assert_eq!(f.summary(), "3 found");
+        f.current = Some(1);
+        assert_eq!(f.summary(), "2 of 3");
+        f.capped = true;
+        assert_eq!(f.summary(), format!("2 of {MAX_FIND_MATCHES}+"));
+    }
 }

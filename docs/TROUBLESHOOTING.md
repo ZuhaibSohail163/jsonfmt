@@ -13,7 +13,8 @@ it to a minimal example first.
 | 2 | usage error | run `jsonfmt <command> --help` |
 | 3 | I/O error | check the path, permissions, free space; add `--force` to replace an existing output |
 | 4 | conversion error | the JSON is valid but the target format cannot hold it; see the path in the message |
-| 5 | limit exceeded | input > 64 MiB or nested deeper than 100 levels |
+| 5 | limit exceeded | input > 64 MiB, nested deeper than 100 levels, or YAML aliases that expand too far |
+| 6 | not an error | `diff`: the documents differ; `repair --check`: the input needs repairs (run `jsonfmt repair`) |
 
 ## Common errors
 
@@ -38,6 +39,19 @@ it to a minimal example first.
 | `cannot convert to XML at $.x: character U+0001 …` | control characters XML 1.0 cannot store | use JSON/YAML, or remove the characters |
 | `nesting depth exceeds the limit of 100` | very deep or hostile input | not configurable in v0.1.0 |
 | `input is … which exceeds the 64 MiB size limit` | very large input | split the input; streaming is planned |
+| `invalid JSON at line L, column 1: blank line; every JSON Lines record must be a JSON value` | an empty line inside JSON Lines input | remove the empty line (only a final newline may end the file) |
+| `invalid CSV at line L, column 1: row N has 3 fields but the header has 2` | a ragged row (a missing or extra delimiter, or an unquoted delimiter inside a value) | fix the row, or quote the value: `"a, b"`; check `--csv-delimiter` |
+| `invalid CSV … duplicate header "a" in columns 1 and 2` | two columns with the same name (JSON keys must be unique) | rename one, or use `--csv-header false` |
+| `invalid YAML … the tag "!custom" is not supported` | an application-specific tag | remove the tag; only the YAML core tags are read |
+| `invalid YAML … duplicate or colliding key "a"` | the same key twice, or keys such as `1` and `"1"` that become the same JSON key | rename one |
+| `invalid YAML … more than one document (---)` | a multi-document stream | split the file and convert each document |
+| `invalid YAML … infinity and NaN (.inf, .nan) have no JSON representation` | JSON has no such numbers | quote the value to keep it as text |
+| `jsonfmt repair` fails with `invalid JSON at line L, column C: …` | a problem outside the four repairs (missing comma or colon, `undefined`, `NaN`, a duplicate key) | fix it at the reported position in the original; repair never guesses |
+| `cannot apply patch: operation N ("/path"): …` | operation N (from 0) of the patch failed, for example `the path does not exist` or `test failed`; nothing was written | check the operation against the document; operations apply in order, so an earlier `remove` may have moved array indexes |
+| `cannot apply patch: a JSON Patch must be an array of operations` | the patch is a single object, or a Merge Patch | wrap the operation in `[ ]`, or use `--merge` for a Merge Patch |
+| `invalid JSON at line 1, column 1: blank line; every JSON Lines record …` on a file that looks empty | the file holds a line break or spaces but no record; only a 0-byte file is an empty dataset (0 records) | empty the file completely, or add the records |
+| `nothing to redact: give at least one --key or --path` | `redact` without a rule | add `--key NAME` or `--path QUERY` |
+| `--from csv can only be converted --to json …` | import and conversion combined in one step | convert to JSON, then pipe: `jsonfmt convert --to json a.csv \| jsonfmt convert --to yaml` |
 
 ## Encoding and shells
 

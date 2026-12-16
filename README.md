@@ -24,12 +24,20 @@ versions were source-only). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - **Validate**: clear errors with line and column, e.g.
   `invalid JSON at line 3, column 1: trailing comma`, or for incomplete input
   `… the object opened at line 1, column 1 is not closed`.
-- **Convert**: JSON → XML, CSV (with spreadsheet formula-injection protection) or YAML.
-- **Generate types**: TypeScript declarations or a JSON Schema (draft 2020-12) inferred from a
-  sample document.
+- **Convert**: JSON → XML, CSV (with spreadsheet formula-injection protection), YAML or JSON
+  Lines, and JSON Lines, CSV or YAML → JSON (strict: ambiguous input is an error, not a guess).
+- **Generate types**: TypeScript declarations, a JSON Schema (draft 2020-12), C# records
+  (System.Text.Json), Python `TypedDict`s or Rust serde structs inferred from a sample document.
+- **JSON Lines / NDJSON**: validate and minify record by record, with errors on the right line.
 - **Query**: RFC 9535 JSONPath, e.g. `$.store.book[?@.price < 10].title`.
 - **Diff**: structural comparison of two documents (formatting and member order ignored), as
   readable text or RFC 6902 JSON Patch.
+- **Repair**: fixes trailing commas, comments, single quotes and unquoted keys, lists every
+  repair by line and column, and never guesses beyond that. Valid JSON comes back unchanged.
+- **Patch**: apply an RFC 6902 JSON Patch (atomic) or an RFC 7396 Merge Patch.
+- **Redact**: replace values by key name or JSONPath with `[REDACTED]`; only the count is
+  reported, never the values.
+- **Find and Replace** in the desktop app's input editor (Cmd/Ctrl+F, Ctrl+H or Cmd+Option+F).
 - **Tree view and syntax highlighting** (desktop app): a read-only expandable tree that stays
   fast on large documents, and colored JSON in the light and dark themes.
 - **Faithful**: numbers keep every digit (no float rounding), input key order is kept, and
@@ -181,11 +189,15 @@ jsonfmt convert --to yaml --sort-keys config.json
 jsonfmt convert --to typescript sample.json -o types.ts
 jsonfmt query '$.items[*].id' data.json
 jsonfmt diff old.json new.json                  # exit 0 = equal, 6 = different
+jsonfmt repair almost.json > fixed.json         # repairs listed on stderr
+jsonfmt patch doc.json changes.patch.json       # RFC 6902; --merge for RFC 7396
+jsonfmt redact -k password -k token data.json   # prints only a count to stderr
+jsonfmt convert --to json events.jsonl          # also .csv, .yaml
 jsonfmt update --check                          # newer release? (contacts GitHub)
 ```
 
 Exit codes: `0` ok · `1` invalid JSON · `2` usage · `3` I/O · `4` conversion · `5` limit ·
-`6` documents differ (`diff` only).
+`6` documents differ (`diff`) or repairs needed (`repair --check`).
 PowerShell examples, every option, and install locations are in [docs/CLI.md](docs/CLI.md);
 error messages are explained in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 

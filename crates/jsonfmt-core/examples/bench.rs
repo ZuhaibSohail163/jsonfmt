@@ -11,8 +11,9 @@
 use std::time::Instant;
 
 use jsonfmt_core::{
-    AppContext, ConvertJson, ConvertOptions, FormatJson, FormatOptions, MinifyJson, OutputFormat,
-    ValidateJson,
+    AppContext, ConvertJson, ConvertOptions, FormatJson, FormatOptions, ImportJson, ImportOptions,
+    InputFormat, LinesAction, LinesJson, MinifyJson, OutputFormat, PatchKind, RedactJson,
+    RedactOptions, RepairJson, ValidateJson,
 };
 
 fn generate(target_bytes: usize) -> String {
@@ -104,5 +105,92 @@ fn main() {
                 .unwrap()
             });
         }
+        v030(&ctx, &input, mb);
     }
+}
+
+/// v0.3.0 operations (Tasks 1128–1133) on the same document, or on the same records in the
+/// input format (JSON Lines, CSV, YAML) converted from it.
+fn v030(ctx: &AppContext, input: &str, mb: usize) {
+    let convert = |target| {
+        ctx.convert(&ConvertJson {
+            input: input.to_string(),
+            target,
+            options: ConvertOptions::default(),
+        })
+        .unwrap()
+    };
+    let lines = convert(OutputFormat::JsonLines);
+    let size = lines.len();
+    println!("-- JSON Lines, {mb} MB of records ({size} bytes)");
+    time("jsonl validate", size, || {
+        ctx.lines(&LinesJson {
+            input: lines.clone(),
+            action: LinesAction::Validate,
+        })
+        .unwrap()
+    });
+    time("jsonl minify", size, || {
+        ctx.lines(&LinesJson {
+            input: lines.clone(),
+            action: LinesAction::Minify { sort_keys: false },
+        })
+        .unwrap()
+    });
+    let import = |text: &str, from| {
+        ctx.import(&ImportJson {
+            input: text.to_string(),
+            from,
+            options: ImportOptions::default(),
+            format: FormatOptions::default(),
+        })
+        .unwrap()
+    };
+    time("jsonl to json", size, || {
+        import(&lines, InputFormat::JsonLines)
+    });
+    drop(lines);
+    let size = input.len();
+    println!("-- repair, patch, redact ({size} bytes)");
+    time("repair (valid input)", size, || {
+        ctx.repair(&RepairJson {
+            input: input.to_string(),
+        })
+        .unwrap()
+    });
+    // Every object gets a trailing comma: the scanner rewrites the whole document.
+    let lenient = input.replace("}", ",}");
+    time("repair (all objects)", lenient.len(), || {
+        ctx.repair(&RepairJson {
+            input: lenient.clone(),
+        })
+        .unwrap()
+    });
+    drop(lenient);
+    time("redact (key)", size, || {
+        ctx.redact(&RedactJson {
+            input: input.to_string(),
+            options: RedactOptions {
+                keys: vec!["email".into()],
+                ..RedactOptions::default()
+            },
+        })
+        .unwrap()
+    });
+    let doc = ctx.parse(input).unwrap();
+    let ops = ctx
+        .parse(r#"[{"op":"replace","path":"/0/name","value":"x"},{"op":"remove","path":"/1"},{"op":"add","path":"/-","value":{}}]"#)
+        .unwrap();
+    time("patch (3 ops)", size, || {
+        ctx.patch(&doc, &ops, PatchKind::Json, &FormatOptions::default())
+            .unwrap()
+    });
+    drop(doc);
+    let csv = convert(OutputFormat::Csv);
+    let size = csv.len();
+    time("csv to json", size, || import(&csv, InputFormat::Csv));
+    drop(csv);
+    let yaml = convert(OutputFormat::Yaml);
+    let size = yaml.len();
+    time("yaml to json", size, || import(&yaml, InputFormat::Yaml));
 }

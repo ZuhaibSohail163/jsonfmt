@@ -11,22 +11,60 @@
 //!
 //! These are pure functions; `infrastructure::adapters::JsonWriter` exposes
 //! them through the `JsonSerializer` port.
+//!
+//! Memory: the text is rendered twice by the same code, first only counting
+//! bytes, then into a string of exactly that capacity. A growing buffer would
+//! briefly hold its old and new allocation (up to about 2.6× the output)
+//! while the whole document is still in memory (docs/BENCHMARKS.md).
 
 use super::entities::{FormatOptions, JsonValue};
 
 /// Pretty-prints `value` with the given indentation and key order.
 pub(crate) fn to_pretty(value: &JsonValue, options: &FormatOptions) -> String {
-    let mut out = String::new();
     let unit = options.indent.unit();
-    write_value(&mut out, value, Some(&unit), 0, options.sort_keys);
-    out
+    render(value, Some(&unit), options.sort_keys)
 }
 
 /// Serializes `value` without insignificant whitespace.
 pub(crate) fn to_compact(value: &JsonValue, sort_keys: bool) -> String {
-    let mut out = String::new();
-    write_value(&mut out, value, None, 0, sort_keys);
+    render(value, None, sort_keys)
+}
+
+/// Measures, then writes into a string of the exact length (see the module docs).
+fn render(value: &JsonValue, indent: Option<&str>, sort: bool) -> String {
+    let mut length = Measure(0);
+    write_value(&mut length, value, indent, 0, sort);
+    let mut out = String::with_capacity(length.0);
+    write_value(&mut out, value, indent, 0, sort);
+    debug_assert_eq!(out.len(), length.0, "the two passes must agree");
     out
+}
+
+/// Where serialized text goes: a string, or a byte counter for sizing.
+pub(crate) trait Output {
+    fn push(&mut self, c: char);
+    fn push_str(&mut self, s: &str);
+}
+
+impl Output for String {
+    fn push(&mut self, c: char) {
+        String::push(self, c);
+    }
+    fn push_str(&mut self, s: &str) {
+        String::push_str(self, s);
+    }
+}
+
+/// Counts the bytes that would be written.
+struct Measure(usize);
+
+impl Output for Measure {
+    fn push(&mut self, c: char) {
+        self.0 += c.len_utf8();
+    }
+    fn push_str(&mut self, s: &str) {
+        self.0 += s.len();
+    }
 }
 
 /// Object entries in output order.
@@ -42,15 +80,15 @@ pub(crate) fn entries(
     v
 }
 
-fn newline_indent(out: &mut String, unit: &str, level: usize) {
+fn newline_indent<O: Output>(out: &mut O, unit: &str, level: usize) {
     out.push('\n');
     for _ in 0..level {
         out.push_str(unit);
     }
 }
 
-fn write_value(
-    out: &mut String,
+fn write_value<O: Output>(
+    out: &mut O,
     value: &JsonValue,
     indent: Option<&str>,
     level: usize,
@@ -110,7 +148,7 @@ fn write_value(
 }
 
 /// Writes `s` as a JSON string literal with minimal escaping.
-pub(crate) fn write_json_string(out: &mut String, s: &str) {
+pub(crate) fn write_json_string<O: Output>(out: &mut O, s: &str) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -139,6 +177,28 @@ mod tests {
 
     fn pretty(s: &str, indent: IndentStyle, sort_keys: bool) -> String {
         to_pretty(&v(s), &FormatOptions { indent, sort_keys })
+    }
+
+    /// The text is allocated once at its exact size (CSV import memory, BENCHMARKS.md).
+    #[test]
+    fn output_is_allocated_at_its_exact_size() {
+        let doc = v(r#"{"z":[1,2.50,-3e5,null,true,{}],"é\u0001\"\\":"tab\tline\nü😀","a":[]}"#);
+        for indent in [
+            IndentStyle::Spaces(2),
+            IndentStyle::Spaces(4),
+            IndentStyle::Tab,
+        ] {
+            for sort_keys in [false, true] {
+                let text = to_pretty(&doc, &FormatOptions { indent, sort_keys });
+                assert_eq!(text.capacity(), text.len(), "{indent:?} {sort_keys}");
+            }
+        }
+        let text = to_compact(&doc, false);
+        assert_eq!(text.capacity(), text.len());
+        assert_eq!(
+            text,
+            r#"{"z":[1,2.50,-3e+5,null,true,{}],"é\u0001\"\\":"tab\tline\nü😀","a":[]}"#
+        );
     }
 
     #[test]

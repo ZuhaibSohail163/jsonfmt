@@ -2659,3 +2659,557 @@ mod persistence {
         assert!(PREFERENCES_DEBOUNCE <= Duration::from_millis(500));
     }
 }
+
+/// v0.3.0 workspaces (Tasks 1128–1136): every new tool goes through the shared engine, keeps the
+/// input unless the user deliberately replaces it, and reports locations and counts only.
+mod transformations {
+    use super::*;
+    use crate::tools::ToolId;
+    use jsonfmt_core::{CsvDelimiter, InputFormat, PatchKind};
+
+    /// Runs a Patch or Redact effect the way main.rs would.
+    fn run_effect(a: &mut App, effect: Effect) {
+        let (id, result) = match effect {
+            Effect::Patch {
+                id,
+                document,
+                patch,
+                patch_name,
+                kind,
+                format,
+            } => (
+                id,
+                worker::patch(&a.ctx, &document, &patch, &patch_name, kind, format),
+            ),
+            Effect::Redact { id, options, input } => (
+                id,
+                worker::redact(&a.ctx, options, input).map_err(TaskError::from),
+            ),
+            other => panic!("expected Patch or Redact, got {other:?}"),
+        };
+        a.update(Message::JobFinished {
+            id,
+            result: result.map(Arc::new),
+        });
+    }
+
+    fn output(a: &App) -> String {
+        a.output.as_ref().expect("output").full.as_ref().clone()
+    }
+
+    #[test]
+    fn json_lines_validate_minify_and_read_as_an_array() {
+        let mut a = app();
+        a.update(Message::SelectTool(ToolId::JsonLines));
+        type_text(&mut a, "{\"a\": 1}\n[2]\n");
+        let e = a.update(Message::Run(Operation::ValidateLines));
+        complete(&mut a, e);
+        assert_eq!(
+            status(&a),
+            (StatusLevel::Success, "Valid JSON Lines (2 records).".into())
+        );
+        assert!(a.output.is_none(), "validation leaves the output alone");
+        let e = a.update(Message::Run(Operation::MinifyLines));
+        complete(&mut a, e);
+        assert_eq!(output(&a), "{\"a\":1}\n[2]");
+        let out = a.output.as_ref().unwrap();
+        assert_eq!((out.label.as_str(), out.extension), ("JSON Lines", "jsonl"));
+        assert!(!a.output_from_other_tool());
+        let e = a.update(Message::Run(Operation::Import(InputFormat::JsonLines)));
+        complete(&mut a, e);
+        assert_eq!(output(&a), "[\n  {\n    \"a\": 1\n  },\n  [\n    2\n  ]\n]");
+        assert!(!a.output_from_other_tool());
+        // Errors name the record's line; the output is kept.
+        type_text(&mut a, "\n\n");
+        let e = a.update(Message::Run(Operation::ValidateLines));
+        complete(&mut a, e);
+        let (level, text) = status(&a);
+        assert_eq!(level, StatusLevel::Error);
+        assert!(text.contains("line 3, column 1"), "{text}");
+    }
+
+    /// An empty editor is a JSON Lines dataset of zero records; only the JSON
+    /// Lines operations accept it. Blank input is a blank record, as in the CLI.
+    #[test]
+    fn json_lines_operations_accept_an_empty_editor_other_tools_do_not() {
+        let mut a = app();
+        assert!(a.input_is_empty());
+        a.update(Message::SelectTool(ToolId::JsonLines));
+        let e = a.update(Message::Run(Operation::ValidateLines));
+        let (_, _, _, input) = expect_process(e.clone());
+        assert_eq!(input, "", "an empty editor is sent as empty text");
+        complete(&mut a, e);
+        assert_eq!(
+            status(&a),
+            (StatusLevel::Success, "Valid JSON Lines (0 records).".into())
+        );
+        let e = a.update(Message::Run(Operation::MinifyLines));
+        complete(&mut a, e);
+        assert_eq!(output(&a), "");
+        let e = a.update(Message::Run(Operation::Import(InputFormat::JsonLines)));
+        complete(&mut a, e);
+        assert_eq!(output(&a), "[]");
+        // Whitespace only is not an empty dataset: the engine reports a blank record.
+        type_text(&mut a, "  \n");
+        assert!(
+            a.input_is_empty(),
+            "blank input counts as empty for the guard"
+        );
+        let e = a.update(Message::Run(Operation::ValidateLines));
+        complete(&mut a, e);
+        let (level, text) = status(&a);
+        assert_eq!(level, StatusLevel::Error);
+        assert!(
+            text.contains("line 1, column 1") && text.contains("blank line"),
+            "{text}"
+        );
+        // Every other job still needs input.
+        let mut a = app();
+        for (tool, op) in [
+            (ToolId::Formatter, Operation::Format),
+            (ToolId::FromCsv, Operation::Import(InputFormat::Csv)),
+            (ToolId::FromYaml, Operation::Import(InputFormat::Yaml)),
+            (ToolId::Repair, Operation::Repair),
+        ] {
+            a.update(Message::SelectTool(tool));
+            assert!(matches!(a.update(Message::Run(op)), Effect::None), "{op:?}");
+            assert_eq!(
+                status(&a),
+                (
+                    StatusLevel::Info,
+                    "Type, paste or open some JSON first.".into()
+                )
+            );
+        }
+    }
+
+    /// `[]` converts to an empty JSON Lines output (zero records) that can still be saved.
+    #[test]
+    fn an_empty_array_converts_to_empty_json_lines_that_can_be_saved() {
+        let mut a = app();
+        a.update(Message::SelectTool(ToolId::ToJsonLines));
+        type_text(&mut a, "[ ]");
+        let e = a.update(Message::Run(Operation::Convert));
+        complete(&mut a, e);
+        assert_eq!(status(&a).0, StatusLevel::Success, "{:?}", status(&a));
+        assert_eq!(output(&a), "");
+        assert_eq!(a.output.as_ref().unwrap().extension, "jsonl");
+        assert!(matches!(
+            a.update(Message::SaveRequested),
+            Effect::SaveDialog { .. }
+        ));
+        // Saved as a 0-byte file: a lone newline would be a blank record.
+        match a.update(Message::SavePicked(Some(PathBuf::from("empty.jsonl")))) {
+            Effect::WriteFile { contents, .. } => assert_eq!(contents.as_str(), ""),
+            other => panic!("expected WriteFile, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn csv_import_uses_the_workspace_options_which_are_not_remembered() {
+        let mut a = app();
+        let before = a.preferences();
+        a.update(Message::SelectTool(ToolId::FromCsv));
+        a.update(Message::CsvDelimiterSelected(CsvDelimiter::Semicolon));
+        a.update(Message::CsvHeaderToggled(false));
+        a.update(Message::CsvTypesToggled(true));
+        assert_eq!(a.preferences(), before, "no new persistent preferences");
+        type_text(&mut a, "1;x\n");
+        let e = a.update(Message::Run(Operation::Import(InputFormat::Csv)));
+        let (_, op, settings, _) = expect_process(e.clone());
+        assert_eq!(op, Operation::Import(InputFormat::Csv));
+        assert!(settings.csv.no_header && settings.csv.infer_types);
+        complete(&mut a, e);
+        assert_eq!(
+            output(&a),
+            "[\n  {\n    \"column1\": 1,\n    \"column2\": \"x\"\n  }\n]"
+        );
+        assert!(!a.output_from_other_tool());
+        a.update(Message::SelectTool(ToolId::FromYaml));
+        assert!(
+            a.output_from_other_tool(),
+            "the CSV result is not a YAML result"
+        );
+    }
+
+    #[test]
+    fn yaml_errors_have_a_location() {
+        let mut a = app();
+        a.update(Message::SelectTool(ToolId::FromYaml));
+        type_text(&mut a, "a: 1\na: 2\n");
+        let e = a.update(Message::Run(Operation::Import(InputFormat::Yaml)));
+        complete(&mut a, e);
+        let (level, text) = status(&a);
+        assert_eq!(level, StatusLevel::Error);
+        assert!(text.starts_with("invalid YAML at line 2"), "{text}");
+    }
+
+    #[test]
+    fn repair_never_replaces_the_input_by_itself() {
+        let mut a = app();
+        a.update(Message::SelectTool(ToolId::Repair));
+        type_text(&mut a, "{a: 'secret', /* c */}");
+        let input = a.input.text();
+        let e = a.update(Message::Run(Operation::Repair));
+        complete(&mut a, e);
+        assert_eq!(a.input.text(), input, "the input is unchanged");
+        assert_eq!(output(&a), "{\"a\": \"secret\"  }");
+        let (level, text) = status(&a);
+        assert_eq!(level, StatusLevel::Success);
+        assert!(text.starts_with("4 repairs in "), "{text}");
+        assert!(
+            text.contains("line 1, column 2: quoted an unquoted object key"),
+            "{text}"
+        );
+        assert!(text.contains("1 more"), "{text}");
+        assert!(!text.contains("secret"), "never content: {text}");
+        // The input has unsaved edits: using the output asks first.
+        assert!(a.repaired_output().is_some());
+        a.update(Message::UseOutputAsInput);
+        assert!(matches!(a.confirm, Some(Confirm::ReplaceWithOutput(_))));
+        a.update(Message::ConfirmDismissed);
+        assert_eq!(a.input.text(), input, "cancel keeps the input");
+        a.update(Message::UseOutputAsInput);
+        a.update(Message::ConfirmAccepted);
+        assert_eq!(a.input.text(), "{\"a\": \"secret\"  }");
+        assert!(a.input_dirty);
+        // The output no longer matches the input: nothing more to use.
+        assert!(a.repaired_output().is_none());
+        a.update(Message::UseOutputAsInput);
+        assert_eq!(status(&a).0, StatusLevel::Info);
+    }
+
+    #[test]
+    fn repair_of_a_clean_file_replaces_without_asking_and_keeps_its_name() {
+        let mut a = app();
+        a.update(Message::FileLoaded(Ok(Loaded {
+            path: PathBuf::from("lenient.json"),
+            text: Arc::new("[1,]".into()),
+        })));
+        a.update(Message::SelectTool(ToolId::Repair));
+        let e = a.update(Message::Run(Operation::Repair));
+        complete(&mut a, e);
+        a.update(Message::UseOutputAsInput);
+        assert!(a.confirm.is_none());
+        assert_eq!(a.input.text(), "[1]");
+        assert_eq!(a.title(), "lenient.json • — SyntaxDesk");
+        // Valid input is reported as such.
+        let e = a.update(Message::Run(Operation::Repair));
+        complete(&mut a, e);
+        assert!(
+            status(&a).1.contains("no repairs needed"),
+            "{:?}",
+            status(&a)
+        );
+    }
+
+    #[test]
+    fn patch_applies_the_second_document_and_names_it_in_errors() {
+        let mut a = app();
+        a.update(Message::SelectTool(ToolId::Patch));
+        type_text(&mut a, r#"{"a":1,"b":2}"#);
+        assert_eq!(a.update(Message::PatchFileRequested), Effect::PatchDialog);
+        a.update(Message::CompareClipboardRequested);
+        let e = a.update(Message::CompareClipboard(Some(
+            r#"[{"op":"remove","path":"/a"}]"#.into(),
+        )));
+        run_effect(&mut a, e);
+        assert_eq!(output(&a), "{\n  \"b\": 2\n}");
+        assert_eq!(a.output.as_ref().unwrap().label, "Patched JSON");
+        assert!(!a.output_from_other_tool());
+        // A merge patch read from a file; failures name the patch and the operation.
+        a.update(Message::PatchKindSelected(PatchKind::Merge));
+        let e = a.update(Message::CompareFileLoaded(Ok(Loaded {
+            path: PathBuf::from("changes.json"),
+            text: Arc::new(r#"{"b":null,"c":[3]}"#.into()),
+        })));
+        run_effect(&mut a, e);
+        assert_eq!(output(&a), "{\n  \"a\": 1,\n  \"c\": [\n    3\n  ]\n}");
+        a.update(Message::PatchKindSelected(PatchKind::Json));
+        let e = a.update(Message::CompareClipboard(Some(
+            r#"[{"op":"test","path":"/a","value":"guess"}]"#.into(),
+        )));
+        run_effect(&mut a, e);
+        let (level, text) = status(&a);
+        assert_eq!(level, StatusLevel::Error);
+        assert!(text.contains("clipboard text"), "{text}");
+        assert!(text.contains("operation 0 (\"/a\")"), "{text}");
+        assert!(!text.contains("guess"), "{text}");
+        // Compare still compares in JSON Diff.
+        a.update(Message::SelectTool(ToolId::Diff));
+        let e = a.update(Message::CompareClipboard(Some("{}".into())));
+        assert!(matches!(e, Effect::Compare { .. }), "{e:?}");
+    }
+
+    #[test]
+    fn redact_validates_its_boxes_and_reports_a_count() {
+        let mut a = app();
+        a.update(Message::SelectTool(ToolId::Redact));
+        type_text(&mut a, r#"{"Token":"t","user":{"mail":"m@x","name":"n"}}"#);
+        assert_eq!(a.update(Message::RunRedact), Effect::None);
+        assert_eq!(status(&a).0, StatusLevel::Info, "nothing to redact yet");
+        a.update(Message::RedactPathChanged("$[".into()));
+        assert_eq!(a.update(Message::RunRedact), Effect::None);
+        assert_eq!(status(&a).0, StatusLevel::Error, "invalid query");
+        a.update(Message::RedactKeysChanged(" token , ".into()));
+        a.update(Message::RedactPathChanged(" $.user.mail ".into()));
+        a.update(Message::RedactReplacementChanged("***".into()));
+        let e = a.update(Message::RunRedact);
+        run_effect(&mut a, e);
+        assert_eq!(
+            output(&a),
+            "{\n  \"Token\": \"***\",\n  \"user\": {\n    \"mail\": \"***\",\n    \"name\": \"n\"\n  }\n}"
+        );
+        assert!(
+            status(&a).1.starts_with("Redacted 2 values in "),
+            "{:?}",
+            status(&a)
+        );
+        // Match case: "token" no longer matches "Token".
+        a.update(Message::RedactCaseToggled(true));
+        let e = a.update(Message::RunRedact);
+        run_effect(&mut a, e);
+        assert!(output(&a).contains("\"Token\": \"t\""));
+        let before = App::new(AppContext::new()).preferences();
+        assert_eq!(
+            a.preferences(),
+            before,
+            "redaction settings are never remembered"
+        );
+    }
+
+    #[test]
+    fn opening_lines_csv_or_yaml_files_shows_the_matching_tool() {
+        for (name, tool) in [
+            ("events.ndjson", ToolId::JsonLines),
+            ("table.CSV", ToolId::FromCsv),
+            ("config.yml", ToolId::FromYaml),
+        ] {
+            let mut a = app();
+            a.update(Message::FileLoaded(Ok(Loaded {
+                path: PathBuf::from(name),
+                text: Arc::new("a".into()),
+            })));
+            assert_eq!(a.shell.tool, tool, "{name}");
+            assert!(
+                status(&a)
+                    .1
+                    .ends_with(&format!("Showing {}.", tools::tool(tool).name))
+            );
+        }
+        let mut a = app();
+        a.update(Message::SelectTool(ToolId::Minify));
+        a.update(Message::FileLoaded(Ok(Loaded {
+            path: PathBuf::from("data.json"),
+            text: Arc::new("{}".into()),
+        })));
+        assert_eq!(a.shell.tool, ToolId::Minify, "JSON files keep the tool");
+    }
+
+    #[test]
+    fn generators_label_and_highlight_their_language() {
+        for (tool, label, extension, language) in [
+            (ToolId::ToCSharp, "C#", "cs", Language::Plain),
+            (ToolId::ToPython, "Python", "py", Language::Plain),
+            (ToolId::ToRust, "Rust", "rs", Language::Plain),
+            (ToolId::ToJsonLines, "JSON Lines", "jsonl", Language::Json),
+        ] {
+            let mut a = app();
+            // JSON Lines output needs a top-level array.
+            type_text(
+                &mut a,
+                if tool == ToolId::ToJsonLines {
+                    "[1]"
+                } else {
+                    r#"{"a":1}"#
+                },
+            );
+            a.update(Message::SelectTool(tool));
+            let e = a.update(Message::Run(Operation::Convert));
+            complete(&mut a, e);
+            let out = a.output.as_ref().unwrap();
+            assert_eq!(
+                (out.label.as_str(), out.extension, out.language),
+                (label, extension, language),
+                "{tool:?}"
+            );
+            assert!(!a.output_from_other_tool(), "{tool:?}");
+        }
+    }
+}
+
+/// Find and Replace in the input editor (Task 1137).
+mod find_and_replace {
+    use super::*;
+
+    fn cursor(a: &App) -> (usize, usize, Option<(usize, usize)>) {
+        let c = a.input.cursor();
+        (
+            c.position.line,
+            c.position.column,
+            c.selection.map(|s| (s.line, s.column)),
+        )
+    }
+
+    #[test]
+    fn find_selects_matches_in_order_and_wraps() {
+        let mut a = app();
+        type_text(&mut a, "{\"id\": 1,\n \"ID\": 2,\n \"name\": \"id\"}");
+        assert_eq!(a.update(Message::FindOpen(false)), Effect::FocusFind);
+        a.update(Message::FindQueryChanged("id".into()));
+        let find = a.find.clone().unwrap();
+        assert_eq!(find.matches.len(), 3, "case-insensitive by default");
+        // The cursor was at the end: the search wraps to the first match.
+        assert_eq!(find.summary(), "1 of 3");
+        assert_eq!(cursor(&a), (0, 4, Some((0, 2))));
+        a.update(Message::FindNext);
+        assert_eq!(cursor(&a), (1, 4, Some((1, 2))));
+        a.update(Message::FindPrevious);
+        a.update(Message::FindPrevious);
+        assert_eq!(
+            a.find.as_ref().unwrap().summary(),
+            "3 of 3",
+            "wraps backwards"
+        );
+        // Enter is next, Shift+Enter previous.
+        a.update(Message::FindSubmitted);
+        assert_eq!(a.find.as_ref().unwrap().current, Some(0));
+        a.update(Message::ModifiersChanged(iced::keyboard::Modifiers::SHIFT));
+        a.update(Message::FindSubmitted);
+        assert_eq!(a.find.as_ref().unwrap().current, Some(2));
+        a.update(Message::ModifiersChanged(iced::keyboard::Modifiers::empty()));
+        a.update(Message::FindCaseToggled(true));
+        assert_eq!(a.find.as_ref().unwrap().matches.len(), 2);
+        // Searching never edits the input.
+        assert!(a.input.text().contains("\"ID\""));
+        assert_eq!(a.update(Message::Escape), Effect::None);
+        assert!(a.find.is_none(), "Esc closes the Find bar");
+    }
+
+    #[test]
+    fn a_one_line_selection_becomes_the_query() {
+        let mut a = app();
+        type_text(&mut a, "[\"alpha\", \"beta\", \"alpha\"]");
+        a.input.move_to(text_editor::Cursor {
+            position: text_editor::Position { line: 0, column: 7 },
+            selection: Some(text_editor::Position { line: 0, column: 2 }),
+        });
+        a.update(Message::FindOpen(true));
+        let find = a.find.as_ref().unwrap();
+        assert_eq!(find.query, "alpha");
+        assert!(find.replace);
+        assert_eq!(find.summary(), "1 of 2");
+    }
+
+    #[test]
+    fn replace_one_then_the_rest_with_confirmation() {
+        let mut a = app();
+        type_text(
+            &mut a,
+            "{\"a\": \"x\",\r\n \"b\": \"x\",\r\n \"c\": \"xx\"}",
+        );
+        a.update(Message::FindOpen(true));
+        a.update(Message::FindQueryChanged("x".into()));
+        a.update(Message::FindReplacementChanged("yes".into()));
+        assert_eq!(a.find.as_ref().unwrap().matches.len(), 4);
+        let revision = a.input_revision;
+        a.update(Message::ReplaceCurrent);
+        assert!(a.input_revision > revision && a.input_dirty);
+        assert!(
+            a.input.text().starts_with("{\"a\": \"yes\","),
+            "{}",
+            a.input.text()
+        );
+        let find = a.find.as_ref().unwrap();
+        assert_eq!(find.matches.len(), 3);
+        assert_eq!(find.summary(), "1 of 3", "the next match is selected");
+        // Replace All asks first; declining changes nothing.
+        a.update(Message::ReplaceAllRequested);
+        assert_eq!(a.confirm, Some(Confirm::ReplaceAll(3)));
+        assert!(
+            a.confirm
+                .as_ref()
+                .unwrap()
+                .prompt()
+                .0
+                .contains("cannot be undone")
+        );
+        let before = a.input.text();
+        a.update(Message::ConfirmDismissed);
+        assert_eq!(a.input.text(), before);
+        a.update(Message::ReplaceAllRequested);
+        a.update(Message::ConfirmAccepted);
+        assert_eq!(
+            a.input.text(),
+            "{\"a\": \"yes\",\r\n \"b\": \"yes\",\r\n \"c\": \"yesyes\"}",
+            "line endings are kept"
+        );
+        assert_eq!(
+            status(&a),
+            (StatusLevel::Success, "Replaced 3 matches.".into())
+        );
+        assert_eq!(a.find.as_ref().unwrap().summary(), "No matches");
+        a.update(Message::ReplaceAllRequested);
+        assert!(a.confirm.is_none(), "nothing to replace");
+    }
+
+    #[test]
+    fn replacing_with_nothing_deletes_the_match() {
+        let mut a = app();
+        type_text(&mut a, "[1, 22, 3]");
+        a.update(Message::FindOpen(true));
+        a.update(Message::FindQueryChanged("2".into()));
+        a.update(Message::ReplaceCurrent);
+        assert_eq!(a.input.text(), "[1, 2, 3]");
+    }
+
+    #[test]
+    fn the_read_only_preview_is_not_searched() {
+        let mut a = app();
+        let big = format!("[{}1]", "1,".repeat(EDITOR_MAX_BYTES));
+        a.update(Message::FileLoaded(Ok(Loaded {
+            path: PathBuf::from("big.json"),
+            text: Arc::new(big),
+        })));
+        assert_eq!(a.update(Message::FindOpen(false)), Effect::None);
+        assert!(a.find.is_none());
+        assert!(
+            status(&a).1.contains("read-only preview"),
+            "{:?}",
+            status(&a)
+        );
+        // A Find bar open before a large file is loaded closes.
+        let mut a = app();
+        type_text(&mut a, "[1]");
+        a.update(Message::FindOpen(false));
+        a.update(Message::Pasted(Some(format!(
+            "[{}1]",
+            "1,".repeat(EDITOR_MAX_BYTES)
+        ))));
+        a.update(Message::ConfirmAccepted);
+        assert!(a.large_input.is_some());
+        assert!(a.find.is_none());
+    }
+
+    #[test]
+    fn matches_follow_edits_and_are_capped() {
+        let mut a = app();
+        type_text(&mut a, "aaaa");
+        a.update(Message::FindOpen(false));
+        a.update(Message::FindQueryChanged("a".into()));
+        assert_eq!(a.find.as_ref().unwrap().matches.len(), 4);
+        // Typing at the end of the input (not over the selected match).
+        a.update(Message::InputAction(Action::Move(Motion::DocumentEnd)));
+        type_text(&mut a, "a");
+        assert_eq!(a.find.as_ref().unwrap().matches.len(), 5);
+        let mut a = app();
+        type_text(&mut a, &"b".repeat(MAX_FIND_MATCHES + 5));
+        a.update(Message::FindOpen(true));
+        a.update(Message::FindQueryChanged("b".into()));
+        let find = a.find.as_ref().unwrap();
+        assert!(find.capped && find.matches.len() == MAX_FIND_MATCHES);
+        assert!(find.summary().ends_with(&format!("of {MAX_FIND_MATCHES}+")));
+        a.update(Message::ReplaceAllRequested);
+        assert_eq!(a.confirm, Some(Confirm::ReplaceAll(MAX_FIND_MATCHES + 5)));
+    }
+}

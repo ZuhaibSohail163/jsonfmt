@@ -16,6 +16,20 @@ ignored** (core unit tests 172 → 176). With tasks 1126 and 1127 (2026-12-16, W
 `pwsh scripts/check.ps1 -Full` passed with no step skipped (details in IMPLEMENTATION_STATUS
 1126/1127). The workflow changes have not yet run on GitHub.
 
+**v0.3.0 final acceptance (2026-12-17, Windows 11 x64, Rust 1.99.1, `feature/v0.3.0-development`,
+uncommitted): 620 passed, 0 failed, 5 ignored** (core 229 unit + 80 integration + 10 doctests,
+CLI 19 + 49, GUI 229 unit + 4 integration). The same 620 / 0 / 5 on Linux in a Docker
+container (`rust:1.99.1-bookworm`, Debian 12, `bash scripts/check.sh --full`, also 683 / 0 / 70);
+this is a container run, not GitHub-hosted Linux or a desktop. `pwsh scripts/check.ps1 -Full` passed with no step
+skipped (clippy `-D warnings`, 2048 property cases with `-D warnings`, rustdoc, MSRV 1.92,
+`cargo deny`, the release and install script suites, `install.ps1` under PowerShell 7 and
+Windows PowerShell 5.1), and the pinned JSONPath Compliance Test Suite gave **683 passed, 0
+failed, 70 skipped**. The 5 ignored tests are the opt-in checks: the JSONPath suite (run by the
+gate) and four compile checks in `tests/generation.rs` (TypeScript with Deno 2.9.7, C# with
+the .NET SDK 10.0.302, Python 3.12.10 without mypy, Rust), all run and passed the same day on
+Windows. **Not run:** `bash scripts/check.sh` on Linux or macOS, CI on GitHub, actionlint and
+ShellCheck (not installed).
+
 Earlier results: 505 at the end of the SyntaxDesk modernization (2026-12-11, before the last CI
 fixes added 2); 495 after its Phase 4 (v0.3.0 Phase 3 ended at 444 passing; Phase 4 added settings persistence, custom indentation,
 XML/YAML/TypeScript highlighting and the Windows resource tests. Earlier: v0.2 Phase 3 ended at 206, Phase 4 at 313; +47 for update checking and the GUI argument fix; +6
@@ -30,7 +44,7 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 
 ## Test inventory
 
-### `jsonfmt-core`: 176 unit + 66 integration (2 of them opt-in) + 9 doctests
+### `jsonfmt-core`: 229 unit + 85 integration (5 of them opt-in) + 10 doctests
 
 | Level | Where | Count | Covers |
 |---|---|---|---|
@@ -61,10 +75,13 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 | Architecture | `tests/architecture.rs` | 7 | crate rules on the real `cargo metadata` graph (incl. **only the approved HTTP client `ureq` + rustls, only as a dependency of the core**; every other HTTP/TLS crate banned), core layer rules (no network client in domain/application; `ureq` only in `infrastructure/update.rs`; the release source built only in `composition.rs`), **front ends create the update checker only in their update paths**, CI runs the gate on the whole workspace; negative tests prove the checkers fail on violations |
 | Update assets (v0.2.0) | `tests/update_assets.rs` | 3 | a response in the exact GitHub API shape (`fixtures/update/github-releases.json`: draft, pre-release, stable with all 12 files) is read correctly; every supported platform × installation method finds its file; asset names equal the BUILD.md "Release assets" table and the patterns in `verify-release-assets.sh` |
 | Release workflows (ADR 0013, 0014) | `tests/release_workflows.rs` | 12 | the workflow files as text (comments ignored): `release.yml` only on tag pushes and by hand, without secrets, environment or write access, tag and `main` checks, attestations only for tag runs; `release-sign.yml` only on completed `Release` runs, empty default permissions, gate conditions, provenance pinned to tag and commit, signing secret used once and only in the `release`-environment `sign` job, draft never published; `publish-release.yml` manual, confirmed, environment-gated; no `pull_request_target`; every action pinned to a full commit SHA; gate requires `ci-passed` and, for final tags, `rc-validated`; verify checks digests and provenance before any extraction; sign and draft check the pinned digest; draft extracts nothing and gets the write token only in its `gh` steps; no cache, `--run` or execution from `dist/`; `.github/CODEOWNERS` covers the release security files; `REQUIRED_CI_JOBS` equals the Gate 0 required checks; the committed `packaging/release-signing/jsonfmt-release-signing.pub.pem` holds a public key only and is the single `.pem` exception in `.gitignore`; no archive or package listing (`tar -t`, `dpkg-deb -c`, …) is piped into `grep -q` or `head`, which fails under `pipefail`; task 1126: no job on `ubuntu-22.04`, both Linux builds (release `build-linux`, CI `packages-linux`) in an `ubuntu:22.04` container on `ubuntu-24.04` with `check-glibc.sh 2.35` on both binaries and the verifier with GUI launch, the Docker-based `.deb` test and `install.sh` end to end on the runner, `assemble` waiting for both Linux jobs, asset names and Depends steps kept; task 1127: CI runs on every pull request and push without a path filter, the required jobs have no job-level `if` or `needs`, the compliance suite weekly and by hand in CI, pinned by revision and SHA-256, and an unconditional `release.yml` `compliance` job that `assemble` needs; `CI result` waits for every CI job and `scripts/ci-result.sh` lists exactly those jobs |
+| v0.3.0 domain (Tasks 1128–1136) | `src/domain/{jsonl,repair,patch,redact}.rs`, `convert/jsonl.rs`, `generate/{names,csharp,python,rust}.rs`, `infer.rs` | unit | JSON Lines splitting (LF/CRLF, final newline, blank lines); the four repairs, unterminated constructs, error mapping to the original, columns on one long line; RFC 6902 and RFC 7396 appendix A, atomicity, pointers, bounded copies; redaction depth, case, overlaps, `$`; generator naming, keywords, nullability, wide integers |
+| v0.3.0 importers (Tasks 1132, 1133) | `src/infrastructure/{csv_import,yaml_import}.rs` | 6 + 6 | CSV header, types, delimiters, ragged rows and duplicate headers, strict quoting, JSON number grammar, depth; YAML core schema, numbers, tags, keys, documents, anchors and the alias limit, error locations without values |
+| v0.3.0 integration | `tests/transformations.rs` | 11 | JSON Lines, repair, patch, redaction, CSV and YAML import, and `supported_sources` through the real `AppContext`. Also in `tests/properties.rs` (now 18): JSON Lines round trip, repair conservative and idempotent, redaction never shows the original values, YAML and CSV import round trips; the diff's JSON Patch is applied by the production patch code. `tests/engine.rs` goldens add `.jsonl`, `.cs`, `.py`, `.rs`; `tests/generation.rs` adds three opt-in compile checks (`dotnet build`, Python, `cargo`) |
 | Documentation | `tests/docs.rs` | 2 | every relative Markdown link and `#anchor` in the repository resolves |
-| Doctests | `lib.rs`, `composition.rs`, `domain/mod.rs`, `domain/query/mod.rs`, `domain/syntax/{mod,xml,yaml,typescript}.rs` | 9 | public API examples compile and run |
+| Doctests | `lib.rs`, `composition.rs`, `domain/{mod,entities}.rs`, `domain/query/mod.rs`, `domain/syntax/{mod,xml,yaml,typescript}.rs` | 10 | public API examples compile and run (v0.3.0 added `InputFormat::from_file_name`) |
 
-### `jsonfmt-cli`: 15 unit + 40 integration
+### `jsonfmt-cli`: 19 unit + 49 integration
 
 | Level | Where | Count | Covers |
 |---|---|---|---|
@@ -72,8 +89,9 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 | Black box | `tests/cli.rs` | 32 | runs the **compiled `jsonfmt`** with `DISPLAY`/`WAYLAND_DISPLAY` removed: help/version, every usage error (exit 2), stdin/file/`-`, options, CRLF, primitives, validate (single, batch, quiet), every invalid fixture (exit 1), BOM/UTF-16/invalid UTF-8, exit codes 1–5, 64 MiB+1 stdin, `-o` create/refuse/`--force`, failed run leaves file intact, input = output conflict, unwritable destination, golden conversions, CSV policies, Phase 1 regression; **v0.2.0:** TypeScript/JSON Schema targets and aliases, `query` (matches, `--paths`, no match, options, files, overwrite protection, invalid queries exit 2 without reading input), `diff` (exit 0/6 with the report on stdout and an empty stderr, text, JSON Patch, stdin, errors naming the file, overwrite and input protection), jq syntax rejected (exit 2) |
 | Update command (v0.2.0) | `tests/update.rs` | 7 | the compiled `jsonfmt` against a **local mock of the GitHub API** (debug-only `JSONFMT_UPDATE_URL`; skipped under `--release`): newer version, notes and steps without installing anything, up to date, drafts and pre-releases not offered on stable, `--pre`, `--json` fields, offline/timeout/HTML/non-list/503/403 → exit 3 with stdout empty, **`format`, `minify`, `validate`, `convert`, `query`, `diff`, `--help`, `--version` make no connection**, usage errors exit 2 |
 | CLI ↔ core parity | `tests/parity.rs` | 1 (528 cases) | every valid/invalid fixture (24) × 22 option sets (incl. the new targets and three queries): stdout = core output + newline; failures give the same exit code and message |
+| v0.3.0 commands | `tests/cli.rs` (9 new), `tests/parity.rs` (4 new option sets) | | `repair` (exit 0/6 with `--check`, report on stderr), `patch` (JSON and Merge Patch, atomic, errors name the patch), `redact` (count only), JSON Lines by extension and flag, `--to jsonl` rules, CSV and YAML import, the C#, Python and Rust goldens and aliases, help lists the new commands |
 
-### `jsonfmt-gui`: 206 unit (binary crate) + 4 integration
+### `jsonfmt-gui`: 229 unit (binary crate) + 4 integration
 
 | Level | Where | Count | Covers |
 |---|---|---|---|
@@ -92,6 +110,7 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 | Preferences (v0.3.0, Phase 4) | `src/preferences.rs`, `src/app/tests.rs` (`persistence`) | 9 + 11 | only the six remembered values are written; tolerant reading (invalid values keep their defaults, partially corrupted files keep every valid line, missing, oversized, unreadable and non-UTF-8 files); a save replaces the file, a failed save keeps the previous one and concurrent saves end with the newest; locations on every platform; one debounced save per burst, save on close, Reset to defaults; responsive auto-collapse is not persisted; documents, file names and clipboard never reach the file |
 | Indentation (v0.3.0, Phase 4) | `src/app/tests.rs` (`indentation`) | 6 | defaults unchanged; every width 1–16 formats with that width, widths outside the range ignored; Custom keeps the width and a preset leaves Custom; the width reaches conversion, generation, query and JSON Patch; Custom works inside the Settings dialog (persistence is in the row above) |
 | Highlighting language (v0.3.0, Phase 4) | `src/app/tests.rs` (`highlighting`) | 3 | every target is highlighted as what it produces; a conversion keeps its format when the target changes while it runs; a previous operation's output keeps its highlighting |
+| v0.3.0 tools and Find/Replace (Tasks 1128–1137) | `src/app/tests.rs` (`transformations`, `find_and_replace`), `src/app/state.rs` (`find_tests`), `src/highlight.rs`, `src/shortcuts.rs`, `src/worker.rs` | 11 + 6 + more | new tools route to the engine; repair *Use as input* with confirmation; patch from file and clipboard; redaction fields validated, count-only status, never persisted; opening `.jsonl`/`.csv`/`.yaml` selects the tool; Find order and wrap, selection as query, Replace and Replace all with the "cannot be undone" confirmation, preview refused, cap at 10,000; matches highlighted bold; Find shortcuts without conflicts; the worker matches the CLI for the new operations |
 | Windows resources and icons (v0.3.0, Phases 4–5) | `tests/resources.rs` | 4 | the Windows executable embeds every `icon.ico` image and SyntaxDesk version information (Windows only); window icon RGBA shape; packaging keeps the identifiers (bundle id, binaries, Debian package `json-formatter`, per-user installer) and points at the new icons and the NSIS template; the installer sidebar and header artwork are configured and use the Modern UI bitmap format |
 
 The **cross-interface parity** argument (task 1089) works by transitivity. The CLI binary is

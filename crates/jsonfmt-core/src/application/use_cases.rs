@@ -3,13 +3,17 @@
 //! serializer/converter ports, return a typed result. Handlers never panic
 //! on user input.
 
-use super::commands::{ConvertJson, FormatJson, MinifyJson, QueryJson, ValidateJson};
-use super::ports::{FormatConverter, JsonParser, JsonSerializer};
+use super::commands::{
+    CommandOutput, ConvertJson, FormatJson, ImportJson, LinesAction, LinesJson, MinifyJson,
+    QueryJson, RedactJson, RepairJson, ValidateJson,
+};
+use super::ports::{FormatConverter, FormatImporter, JsonParser, JsonSerializer};
 use crate::domain::diff::{diff_values, render as render_diff};
 use crate::domain::query::run_query;
 use crate::domain::{
-    DiffOptions, DiffReport, DomainError, JsonDocument, Limits, QueryReport, ValidationReport,
-    is_json_blank,
+    DiffOptions, DiffReport, DomainError, ErrorCategory, FormatOptions, ImportOptions, InputFormat,
+    JsonDocument, JsonValue, Limits, LinesReport, PatchKind, QueryReport, RedactReport,
+    RepairReport, ValidationReport, is_json_blank, jsonl, patch, redact, repair,
 };
 
 pub(crate) fn parse_checked(
@@ -100,6 +104,173 @@ pub(crate) fn handle_query_json(
         &cmd.options,
         limits.max_input_bytes.saturating_mul(QUERY_OUTPUT_FACTOR),
     )
+}
+
+/// Size check, BOM removal and blank check shared by every reader.
+fn prepare<'a>(input: &'a str, limits: &Limits) -> Result<&'a str, DomainError> {
+    limits.check_size(input.len() as u64)?;
+    let text = input.strip_prefix('\u{FEFF}').unwrap_or(input);
+    if is_json_blank(text) {
+        return Err(DomainError::EmptyInput);
+    }
+    Ok(text)
+}
+
+/// Task 1128: parses every JSON Lines record (docs/SPEC.md §4.14). The first
+/// failing record fails the whole input, so there is never partial output. Empty input
+/// (after an optional BOM) is a dataset of zero records, so the blank-input check of
+/// [`prepare`] does not apply; whitespace-only input is a blank record (`jsonl::records`).
+pub(crate) fn parse_lines(
+    input: &str,
+    parser: &dyn JsonParser,
+    limits: &Limits,
+) -> Result<Vec<JsonValue>, DomainError> {
+    limits.check_size(input.len() as u64)?;
+    let text = input.strip_prefix('\u{FEFF}').unwrap_or(input);
+    jsonl::records(text)?
+        .iter()
+        .map(|record| {
+            parser
+                .parse(record.text, limits)
+                .map(JsonDocument::into_value)
+                .map_err(|e| jsonl::locate(e, record))
+        })
+        .collect()
+}
+
+/// Task 1128: validates or minifies JSON Lines record by record.
+pub(crate) fn handle_lines(
+    cmd: &LinesJson,
+    parser: &dyn JsonParser,
+    serializer: &dyn JsonSerializer,
+    limits: &Limits,
+) -> Result<CommandOutput, DomainError> {
+    let values = parse_lines(&cmd.input, parser, limits)?;
+    Ok(match cmd.action {
+        LinesAction::Validate => CommandOutput::Lines(LinesReport {
+            records: values.len(),
+        }),
+        LinesAction::Minify { sort_keys } => CommandOutput::Text(
+            values
+                .iter()
+                .map(|v| serializer.compact(v, sort_keys))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+    })
+}
+
+/// Tasks 1128, 1132, 1133: reads `input` in format `from` into a value.
+pub(crate) fn import_value(
+    input: &str,
+    from: InputFormat,
+    options: &ImportOptions,
+    parser: &dyn JsonParser,
+    importers: &[Box<dyn FormatImporter>],
+    limits: &Limits,
+) -> Result<JsonValue, DomainError> {
+    match from {
+        InputFormat::Json => parse_checked(input, parser, limits).map(JsonDocument::into_value),
+        InputFormat::JsonLines => parse_lines(input, parser, limits).map(JsonValue::Array),
+        other => {
+            let importer = importers
+                .iter()
+                .find(|i| i.source() == other)
+                .ok_or_else(|| DomainError::InvalidOption {
+                    option: "from".into(),
+                    value: other.as_str().into(),
+                    reason: "this input format is not available in this build".into(),
+                })?;
+            let text = prepare(input, limits)?;
+            importer.import(text, options, limits)
+        }
+    }
+}
+
+/// ADR 0017: imports and writes pretty JSON.
+pub(crate) fn handle_import(
+    cmd: &ImportJson,
+    parser: &dyn JsonParser,
+    serializer: &dyn JsonSerializer,
+    importers: &[Box<dyn FormatImporter>],
+    limits: &Limits,
+) -> Result<String, DomainError> {
+    let value = import_value(
+        &cmd.input,
+        cmd.from,
+        &cmd.options,
+        parser,
+        importers,
+        limits,
+    )?;
+    Ok(serializer.pretty(&value, &cmd.format))
+}
+
+/// Task 1129: valid input is returned byte-identical; otherwise the
+/// conservative rewrite must satisfy the strict parser, or its error is
+/// reported at the matching position of the original input.
+pub(crate) fn handle_repair(
+    cmd: &RepairJson,
+    parser: &dyn JsonParser,
+    limits: &Limits,
+) -> Result<RepairReport, DomainError> {
+    let original = match parse_checked(&cmd.input, parser, limits) {
+        Ok(_) => {
+            return Ok(RepairReport {
+                text: cmd.input.clone(),
+                repairs: Vec::new(),
+            });
+        }
+        Err(e)
+            if e.category() != ErrorCategory::InvalidInput
+                || matches!(
+                    e,
+                    DomainError::EmptyInput | DomainError::InvalidEncoding { .. }
+                ) =>
+        {
+            return Err(e);
+        }
+        Err(e) => e,
+    };
+    let rewrite = repair::rewrite(&cmd.input)?;
+    if rewrite.repairs.is_empty() {
+        return Err(original);
+    }
+    match parser.parse(&rewrite.text, limits) {
+        Ok(_) => Ok(RepairReport {
+            text: rewrite.text,
+            repairs: rewrite.repairs,
+        }),
+        Err(e) => Err(rewrite.locate(&cmd.input, e)),
+    }
+}
+
+/// Task 1131: parses, replaces the matched locations, writes pretty JSON.
+pub(crate) fn handle_redact(
+    cmd: &RedactJson,
+    parser: &dyn JsonParser,
+    serializer: &dyn JsonSerializer,
+    limits: &Limits,
+) -> Result<RedactReport, DomainError> {
+    let mut value = parse_checked(&cmd.input, parser, limits)?.into_value();
+    let redacted = redact::redact(&mut value, &cmd.options)?;
+    Ok(RedactReport {
+        text: serializer.pretty(&value, &cmd.options.format),
+        redacted,
+    })
+}
+
+/// Task 1130: applies a JSON Patch or Merge Patch to parsed documents.
+pub(crate) fn handle_patch(
+    doc: &JsonDocument,
+    patch_doc: &JsonDocument,
+    kind: PatchKind,
+    format: &FormatOptions,
+    serializer: &dyn JsonSerializer,
+    limits: &Limits,
+) -> Result<String, DomainError> {
+    let result = patch::apply(doc.value(), patch_doc.value(), kind, limits.max_depth)?;
+    Ok(serializer.pretty(&result, format))
 }
 
 #[cfg(test)]

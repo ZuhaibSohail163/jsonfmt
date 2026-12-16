@@ -421,11 +421,22 @@ fn menu_entries_follow_the_state() {
     };
     assert_eq!(
         names(MenuId::Convert),
-        ["JSON to XML", "JSON to CSV", "JSON to YAML"]
+        [
+            "JSON to XML",
+            "JSON to CSV",
+            "JSON to YAML",
+            "JSON to JSON Lines"
+        ]
     );
     assert_eq!(
         names(MenuId::Generate),
-        ["JSON to TypeScript", "JSON Schema"]
+        [
+            "JSON to TypeScript",
+            "JSON Schema",
+            "JSON to C#",
+            "JSON to Python",
+            "JSON to Rust"
+        ]
     );
 }
 
@@ -452,6 +463,17 @@ fn status_facts_describe_the_input() {
     assert_eq!(facts[2], "17 bytes");
     app.update(Message::IndentSelected(IndentStyle::Tab));
     assert!(status::facts(&app).contains(&"Tabs".to_string()));
+    // The last fact names the format the active tool reads, not always JSON.
+    for (tool, format) in [
+        (ToolId::FromCsv, "CSV"),
+        (ToolId::FromYaml, "YAML"),
+        (ToolId::JsonLines, "JSON Lines"),
+        (ToolId::Repair, "JSON"),
+        (ToolId::Formatter, "JSON"),
+    ] {
+        app.update(Message::SelectTool(tool));
+        assert_eq!(status::facts(&app).last().unwrap(), format, "{tool:?}");
+    }
     // Narrow windows keep the essentials only.
     app.update(Message::WindowResized(iced::Size::new(700.0, 500.0)));
     assert_eq!(status::facts(&app).len(), 3);

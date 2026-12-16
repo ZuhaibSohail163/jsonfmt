@@ -4,7 +4,7 @@
 //! operation. Only tools the engine implements are listed; there are no placeholders for
 //! future tools.
 
-use jsonfmt_core::OutputFormat;
+use jsonfmt_core::{InputFormat, OutputFormat};
 
 use crate::ui::icons::Icon;
 use crate::worker::Operation;
@@ -37,11 +37,21 @@ pub enum ToolId {
     TreeViewer,
     JsonPath,
     Diff,
+    JsonLines,
+    Repair,
+    Patch,
+    Redact,
     ToXml,
     ToCsv,
     ToYaml,
+    ToJsonLines,
+    FromCsv,
+    FromYaml,
     ToTypeScript,
     ToJsonSchema,
+    ToCSharp,
+    ToPython,
+    ToRust,
 }
 
 /// The action a tool is about; the toolbar emphasizes it.
@@ -55,6 +65,14 @@ pub enum Focus {
     Query,
     Compare,
     Tree,
+    /// JSON Lines: validate, minify, or read as a JSON array.
+    Lines,
+    /// Read another format (the input) as JSON.
+    Import(InputFormat),
+    /// Apply a JSON Patch or Merge Patch from a second document.
+    Patch,
+    /// Replace sensitive values.
+    Redact,
 }
 
 impl Focus {
@@ -63,6 +81,23 @@ impl Focus {
         match self {
             Self::Convert(f) | Self::Generate(f) => Some(f),
             _ => None,
+        }
+    }
+
+    /// The input format the tool reads as JSON, if it is an import tool.
+    pub fn source(self) -> Option<InputFormat> {
+        match self {
+            Self::Import(f) => Some(f),
+            _ => None,
+        }
+    }
+
+    /// The format the tool reads its input as: what the status bar names.
+    pub fn input_format(self) -> InputFormat {
+        match self {
+            Self::Lines => InputFormat::JsonLines,
+            Self::Import(f) => f,
+            _ => InputFormat::Json,
         }
     }
 }
@@ -79,7 +114,7 @@ pub struct Tool {
     pub keywords: &'static [&'static str],
 }
 
-pub const TOOLS: [Tool; 11] = [
+pub const TOOLS: [Tool; 21] = [
     Tool {
         id: ToolId::Formatter,
         category: Category::Json,
@@ -135,6 +170,49 @@ pub const TOOLS: [Tool; 11] = [
         keywords: &["compare", "difference", "changes"],
     },
     Tool {
+        id: ToolId::JsonLines,
+        category: Category::Json,
+        name: "JSON Lines",
+        description: "Validate or minify JSON Lines (NDJSON), or read them as a JSON array.",
+        icon: Icon::TextView,
+        focus: Focus::Lines,
+        keywords: &["jsonl", "ndjson", "lines", "records", "log"],
+    },
+    Tool {
+        id: ToolId::Repair,
+        category: Category::Json,
+        name: "JSON Repair",
+        description: "Fix trailing commas, comments, single quotes and unquoted keys.",
+        icon: Icon::Format,
+        focus: Focus::Run(Operation::Repair),
+        keywords: &["fix", "repair", "comma", "comment", "quote", "lenient"],
+    },
+    Tool {
+        id: ToolId::Patch,
+        category: Category::Json,
+        name: "JSON Patch",
+        description: "Apply a JSON Patch (RFC 6902) or Merge Patch (RFC 7396) to the input.",
+        icon: Icon::FileDiff,
+        focus: Focus::Patch,
+        keywords: &["patch", "merge", "rfc 6902", "rfc 7396", "apply"],
+    },
+    Tool {
+        id: ToolId::Redact,
+        category: Category::Json,
+        name: "JSON Redact",
+        description: "Replace the values of sensitive keys or JSONPath matches.",
+        icon: Icon::CircleX,
+        focus: Focus::Redact,
+        keywords: &[
+            "redact",
+            "mask",
+            "secret",
+            "password",
+            "privacy",
+            "anonymize",
+        ],
+    },
+    Tool {
         id: ToolId::ToXml,
         category: Category::Converters,
         name: "JSON to XML",
@@ -162,6 +240,33 @@ pub const TOOLS: [Tool; 11] = [
         keywords: &["convert", "yaml", "yml"],
     },
     Tool {
+        id: ToolId::ToJsonLines,
+        category: Category::Converters,
+        name: "JSON to JSON Lines",
+        description: "Write each element of a top-level array as one JSON Lines record.",
+        icon: Icon::TextView,
+        focus: Focus::Convert(OutputFormat::JsonLines),
+        keywords: &["convert", "jsonl", "ndjson", "lines"],
+    },
+    Tool {
+        id: ToolId::FromCsv,
+        category: Category::Converters,
+        name: "CSV to JSON",
+        description: "Read CSV as a JSON array of records.",
+        icon: Icon::Sheet,
+        focus: Focus::Import(InputFormat::Csv),
+        keywords: &["import", "convert", "csv", "spreadsheet", "table"],
+    },
+    Tool {
+        id: ToolId::FromYaml,
+        category: Category::Converters,
+        name: "YAML to JSON",
+        description: "Read one YAML document as JSON.",
+        icon: Icon::FileText,
+        focus: Focus::Import(InputFormat::Yaml),
+        keywords: &["import", "convert", "yaml", "yml"],
+    },
+    Tool {
         id: ToolId::ToTypeScript,
         category: Category::Generators,
         name: "JSON to TypeScript",
@@ -178,6 +283,35 @@ pub const TOOLS: [Tool; 11] = [
         icon: Icon::Layers,
         focus: Focus::Generate(OutputFormat::JsonSchema),
         keywords: &["generate", "schema", "draft 2020-12"],
+    },
+    Tool {
+        id: ToolId::ToCSharp,
+        category: Category::Generators,
+        name: "JSON to C#",
+        description: "Generate C# records for System.Text.Json from a JSON sample.",
+        icon: Icon::FileCode,
+        focus: Focus::Generate(OutputFormat::CSharp),
+        keywords: &[
+            "generate", "csharp", "c#", "cs", "dotnet", ".net", "types", "record",
+        ],
+    },
+    Tool {
+        id: ToolId::ToPython,
+        category: Category::Generators,
+        name: "JSON to Python",
+        description: "Generate Python TypedDict classes from a JSON sample.",
+        icon: Icon::FileCode,
+        focus: Focus::Generate(OutputFormat::Python),
+        keywords: &["generate", "python", "py", "typeddict", "types"],
+    },
+    Tool {
+        id: ToolId::ToRust,
+        category: Category::Generators,
+        name: "JSON to Rust",
+        description: "Generate Rust structs for serde from a JSON sample.",
+        icon: Icon::FileCode,
+        focus: Focus::Generate(OutputFormat::Rust),
+        keywords: &["generate", "rust", "rs", "serde", "struct", "types"],
     },
 ];
 
@@ -206,7 +340,14 @@ impl Tool {
                 sort_keys: true,
                 ..none
             },
+            // Repair keeps the input's own layout.
             Focus::Run(_) | Focus::Tree => none,
+            // Minify (sort keys) and the JSON array (indentation and sort keys).
+            Focus::Lines | Focus::Import(_) | Focus::Patch | Focus::Redact => Options {
+                indent: true,
+                sort_keys: true,
+                ..none
+            },
             Focus::Query => Options {
                 show_paths: true,
                 ..none
@@ -214,6 +355,11 @@ impl Tool {
             // The JSON Patch rendering is indented.
             Focus::Compare => Options {
                 indent: true,
+                ..none
+            },
+            // JSON Lines records are compact.
+            Focus::Convert(OutputFormat::JsonLines) => Options {
+                sort_keys: true,
                 ..none
             },
             // CSV has no indentation; only CSV has formula cells.
@@ -301,7 +447,20 @@ mod tests {
             assert!(supported.contains(t), "{t:?}");
         }
         for t in TOOLS.iter().filter(|t| t.category != Category::Json) {
-            assert!(t.focus.target().is_some(), "{}", t.name);
+            assert!(
+                t.focus.target().is_some() || t.focus.source().is_some(),
+                "{}",
+                t.name
+            );
+        }
+        // Every input format the engine imports has a tool (JSON Lines: the JSON Lines tool).
+        let sources: Vec<InputFormat> = TOOLS.iter().filter_map(|t| t.focus.source()).collect();
+        for source in jsonfmt_core::AppContext::new().supported_sources() {
+            match source {
+                InputFormat::Json => {}
+                InputFormat::JsonLines => assert!(TOOLS.iter().any(|t| t.focus == Focus::Lines)),
+                other => assert!(sources.contains(&other), "{other:?}"),
+            }
         }
     }
 
@@ -310,11 +469,29 @@ mod tests {
         let names = |q: &str| search(q).map(|t| t.name).collect::<Vec<_>>();
         assert_eq!(names("").len(), TOOLS.len());
         assert_eq!(names("   ").len(), TOOLS.len());
-        assert_eq!(names("yaml"), ["JSON to YAML"]);
-        assert_eq!(names("YAML"), ["JSON to YAML"], "case-insensitive");
+        assert_eq!(names("yaml"), ["JSON to YAML", "YAML to JSON"]);
+        assert_eq!(
+            names("YAML"),
+            ["JSON to YAML", "YAML to JSON"],
+            "case-insensitive"
+        );
+        assert_eq!(names("ndjson"), ["JSON Lines", "JSON to JSON Lines"]);
+        assert_eq!(names("c#"), ["JSON to C#"]);
+        assert_eq!(names("serde"), ["JSON to Rust"]);
+        assert_eq!(names("password"), ["JSON Redact"]);
+        assert_eq!(names("rfc 6902"), ["JSON Patch"]);
         assert_eq!(names("pretty"), ["JSON Formatter"], "keyword");
         assert_eq!(names("compare"), ["JSON Diff"]);
-        assert_eq!(names("generators"), ["JSON to TypeScript", "JSON Schema"]);
+        assert_eq!(
+            names("generators"),
+            [
+                "JSON to TypeScript",
+                "JSON Schema",
+                "JSON to C#",
+                "JSON to Python",
+                "JSON to Rust"
+            ]
+        );
         assert_eq!(
             names("json schema"),
             ["JSON Schema"],
@@ -339,9 +516,20 @@ mod tests {
             ToolId::ToYaml,
             ToolId::ToTypeScript,
             ToolId::ToJsonSchema,
+            ToolId::ToCSharp,
+            ToolId::ToPython,
+            ToolId::ToRust,
+            ToolId::FromCsv,
+            ToolId::FromYaml,
+            ToolId::JsonLines,
+            ToolId::Patch,
+            ToolId::Redact,
         ] {
             assert!(o(id).indent && o(id).sort_keys, "{id:?}");
         }
+        // JSON Lines records are compact; repair keeps the input layout.
+        assert!(!o(ToolId::ToJsonLines).indent && o(ToolId::ToJsonLines).sort_keys);
+        assert_eq!(o(ToolId::Repair), Options::default());
         assert_eq!(
             o(ToolId::Minify),
             Options {

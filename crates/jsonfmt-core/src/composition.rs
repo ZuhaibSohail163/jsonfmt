@@ -8,8 +8,9 @@ use crate::domain::Limits;
 use crate::domain::update::ReleaseChannel;
 use crate::infrastructure::update::GithubReleaseSource;
 use crate::infrastructure::{
-    CsvConverter, JsonSchemaGenerator, JsonWriter, SerdeJsonParser, TypeScriptGenerator,
-    XmlConverter, YamlConverter,
+    CSharpGenerator, CsvConverter, CsvImporter, JsonLinesConverter, JsonSchemaGenerator,
+    JsonWriter, PythonGenerator, RustGenerator, SerdeJsonParser, TypeScriptGenerator, XmlConverter,
+    YamlConverter, YamlImporter,
 };
 
 impl AppContext {
@@ -29,16 +30,21 @@ impl AppContext {
 
     /// Production wiring with custom limits (used by tests of the limits).
     pub fn with_limits(limits: Limits) -> Self {
-        Self::from_parts(
+        Self::from_ports(
             Box::new(SerdeJsonParser),
             Box::new(JsonWriter),
             vec![
                 Box::new(XmlConverter),
                 Box::new(CsvConverter),
                 Box::new(YamlConverter),
+                Box::new(JsonLinesConverter),
                 Box::new(TypeScriptGenerator),
                 Box::new(JsonSchemaGenerator),
+                Box::new(CSharpGenerator),
+                Box::new(PythonGenerator),
+                Box::new(RustGenerator),
             ],
+            vec![Box::new(CsvImporter), Box::new(YamlImporter)],
             limits,
         )
     }

@@ -135,8 +135,8 @@ Installers and release packaging are separate; see [BUILD.md](../BUILD.md).
 | CLI ↔ core parity | `cargo test -p jsonfmt-cli --test parity` |
 | Update checking (never uses the internet) | `cargo test -p jsonfmt-core update` and `cargo test -p jsonfmt-cli --test update`. Tests use local mock servers. **Debug builds only** read `JSONFMT_UPDATE_URL` (a `http://127.0.0.1:<port>/…` test server) and `JSONFMT_UPDATE_TIMEOUT_MS`; release builds ignore both, so the CLI update tests skip themselves under `--release` |
 | Show `println!` output | append `-- --nocapture` |
-| Ignored (opt-in) tests | `cargo test-all -- --ignored`. Two exist, both needing external tools: the TypeScript compile check (`--test generation`, needs [Deno](https://deno.com) on PATH) and the JSONPath compliance suite (`--test jsonpath_cts`, needs `JSONFMT_CTS=path/to/cts.json`, see the file header) |
-| Generated TypeScript compiles | `cargo test -p jsonfmt-core --test generation -- --ignored` (needs `deno`) |
+| Ignored (opt-in) tests | `cargo test-all -- --ignored`. Five exist, all needing external tools: four compile checks in `--test generation` (TypeScript: [Deno](https://deno.com); C#: the .NET SDK 8 or later; Python: 3.11 or later, plus mypy if installed; Rust: serde and serde_json in the local cargo registry cache, no network) and the JSONPath compliance suite (`--test jsonpath_cts`, needs `JSONFMT_CTS=path/to/cts.json`, see the file header) |
+| Generated types compile | `cargo test -p jsonfmt-core --test generation -- --ignored` (all four; filter with a test name, e.g. `csharp`, to run one). A missing tool fails that test with a message naming it |
 | JSONPath Compliance Test Suite | `JSONFMT_CTS=cts.json cargo test -p jsonfmt-core --test jsonpath_cts -- --ignored --nocapture` |
 | More property-test cases | `PROPTEST_CASES=2048 cargo test -p jsonfmt-core --test properties` (PowerShell: `$env:PROPTEST_CASES=2048`) |
 | Regenerate golden files after an intended output change | `UPDATE_GOLDEN=1 cargo test -p jsonfmt-core --test engine golden`, then review `git diff fixtures/expected` |

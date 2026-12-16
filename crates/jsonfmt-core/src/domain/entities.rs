@@ -193,24 +193,41 @@ pub enum OutputFormat {
     Csv,
     /// YAML 1.2 (docs/SPEC.md §4.4).
     Yaml,
+    /// JSON Lines: each element of a top-level array on its own line
+    /// (docs/SPEC.md §4.9).
+    JsonLines,
     /// TypeScript declarations inferred from the document as a sample
     /// (docs/SPEC.md §4.5).
     TypeScript,
     /// JSON Schema (draft 2020-12) inferred from the document as a sample
     /// (docs/SPEC.md §4.6).
     JsonSchema,
+    /// C# records for System.Text.Json (.NET 8) inferred from the document as
+    /// a sample (docs/SPEC.md §4.10).
+    CSharp,
+    /// Python `TypedDict` classes (Python 3.11+) inferred from the document
+    /// as a sample (docs/SPEC.md §4.10).
+    Python,
+    /// Rust structs for serde inferred from the document as a sample
+    /// (docs/SPEC.md §4.10).
+    Rust,
 }
 
 impl OutputFormat {
-    /// Every conversion target shipped in this build. The GUI and the CLI both
-    /// derive their format lists from this (via `AppContext::supported_targets`),
-    /// so a format can never be offered by one interface and not the other.
-    pub const ALL: [OutputFormat; 5] = [
+    /// Every conversion target shipped in this build, in declaration (and
+    /// display) order. The GUI and the CLI both derive their format lists from
+    /// this (via `AppContext::supported_targets`), so a format can never be
+    /// offered by one interface and not the other.
+    pub const ALL: [OutputFormat; 9] = [
         OutputFormat::Xml,
         OutputFormat::Csv,
         OutputFormat::Yaml,
+        OutputFormat::JsonLines,
         OutputFormat::TypeScript,
         OutputFormat::JsonSchema,
+        OutputFormat::CSharp,
+        OutputFormat::Python,
+        OutputFormat::Rust,
     ];
 
     /// Lowercase identifier used by the CLI (`--to xml`).
@@ -219,8 +236,12 @@ impl OutputFormat {
             Self::Xml => "xml",
             Self::Csv => "csv",
             Self::Yaml => "yaml",
+            Self::JsonLines => "jsonl",
             Self::TypeScript => "typescript",
             Self::JsonSchema => "json-schema",
+            Self::CSharp => "csharp",
+            Self::Python => "python",
+            Self::Rust => "rust",
         }
     }
 
@@ -230,8 +251,12 @@ impl OutputFormat {
             Self::Xml => "XML",
             Self::Csv => "CSV",
             Self::Yaml => "YAML",
+            Self::JsonLines => "JSON Lines",
             Self::TypeScript => "TypeScript",
             Self::JsonSchema => "JSON Schema",
+            Self::CSharp => "C#",
+            Self::Python => "Python",
+            Self::Rust => "Rust",
         }
     }
 
@@ -241,15 +266,22 @@ impl OutputFormat {
             Self::Xml => "xml",
             Self::Csv => "csv",
             Self::Yaml => "yaml",
+            Self::JsonLines => "jsonl",
             Self::TypeScript => "ts",
             Self::JsonSchema => "schema.json",
+            Self::CSharp => "cs",
+            Self::Python => "py",
+            Self::Rust => "rs",
         }
     }
 
     /// True for targets that generate types from the document treated as a
-    /// sample, rather than converting its data (docs/SPEC.md §4.5–4.6).
+    /// sample, rather than converting its data (docs/SPEC.md §4.5–4.6, §4.10).
     pub fn is_type_generator(self) -> bool {
-        matches!(self, Self::TypeScript | Self::JsonSchema)
+        matches!(
+            self,
+            Self::TypeScript | Self::JsonSchema | Self::CSharp | Self::Python | Self::Rust
+        )
     }
 }
 
@@ -269,6 +301,10 @@ impl FromStr for OutputFormat {
             "yaml" | "yml" => Ok(Self::Yaml),
             "typescript" | "ts" => Ok(Self::TypeScript),
             "json-schema" | "jsonschema" | "schema" => Ok(Self::JsonSchema),
+            "jsonl" | "ndjson" | "jsonlines" => Ok(Self::JsonLines),
+            "csharp" | "cs" | "c#" => Ok(Self::CSharp),
+            "python" | "py" => Ok(Self::Python),
+            "rust" | "rs" => Ok(Self::Rust),
             _ => Err(DomainError::UnsupportedFormat {
                 name: s.to_string(),
             }),
@@ -339,6 +375,177 @@ pub struct ConvertOptions {
     pub sort_keys: bool,
     /// How CSV treats formula-like cells (ignored by XML and YAML).
     pub csv_formula_policy: CsvFormulaPolicy,
+}
+
+/// Formats a document can be read from (ADR 0017, docs/SPEC.md §5). JSON is
+/// parsed by the JSON parser port; JSON Lines is split into records, each
+/// parsed by the same port; CSV and YAML are read by a `FormatImporter`
+/// adapter into the JSON value model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub enum InputFormat {
+    /// One JSON value (RFC 8259).
+    #[default]
+    Json,
+    /// JSON Lines / NDJSON: one JSON value per line (docs/SPEC.md §4.14).
+    JsonLines,
+    /// RFC 4180 CSV (docs/SPEC.md §4.15).
+    Csv,
+    /// YAML 1.2, one document, core schema (docs/SPEC.md §4.16).
+    Yaml,
+}
+
+impl InputFormat {
+    /// Every input format, in the order shown to users.
+    pub const ALL: [InputFormat; 4] = [Self::Json, Self::JsonLines, Self::Csv, Self::Yaml];
+
+    /// Lowercase identifier used by the CLI (`--from csv`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::JsonLines => "jsonl",
+            Self::Csv => "csv",
+            Self::Yaml => "yaml",
+        }
+    }
+
+    /// Name for messages and the GUI.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Json => "JSON",
+            Self::JsonLines => "JSON Lines",
+            Self::Csv => "CSV",
+            Self::Yaml => "YAML",
+        }
+    }
+
+    /// The format a file name suggests, from its extension (ASCII
+    /// case-insensitive): `.jsonl`/`.ndjson`, `.csv`, `.yaml`/`.yml`;
+    /// anything else is JSON.
+    ///
+    /// ```
+    /// use jsonfmt_core::InputFormat;
+    /// assert_eq!(InputFormat::from_file_name("Events.NDJSON"), InputFormat::JsonLines);
+    /// assert_eq!(InputFormat::from_file_name("config.yml"), InputFormat::Yaml);
+    /// assert_eq!(InputFormat::from_file_name("data.json"), InputFormat::Json);
+    /// ```
+    pub fn from_file_name(name: &str) -> Self {
+        let lower = name.to_ascii_lowercase();
+        match lower.rsplit_once('.').map(|(_, ext)| ext) {
+            Some("jsonl" | "ndjson") => Self::JsonLines,
+            Some("csv") => Self::Csv,
+            Some("yaml" | "yml") => Self::Yaml,
+            _ => Self::Json,
+        }
+    }
+}
+
+impl fmt::Display for InputFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.display_name())
+    }
+}
+
+impl FromStr for InputFormat {
+    type Err = DomainError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "json" => Ok(Self::Json),
+            "jsonl" | "ndjson" | "jsonlines" => Ok(Self::JsonLines),
+            "csv" => Ok(Self::Csv),
+            "yaml" | "yml" => Ok(Self::Yaml),
+            _ => Err(DomainError::InvalidOption {
+                option: "from".into(),
+                value: s.to_string(),
+                reason: "expected one of: json, jsonl, csv, yaml".into(),
+            }),
+        }
+    }
+}
+
+/// CSV field delimiter for import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CsvDelimiter {
+    /// `,` (RFC 4180).
+    #[default]
+    Comma,
+    /// `;`, common where `,` is the decimal separator.
+    Semicolon,
+    /// A tab character (TSV).
+    Tab,
+}
+
+impl CsvDelimiter {
+    /// Every delimiter, in the order shown in the GUI.
+    pub const ALL: [CsvDelimiter; 3] = [Self::Comma, Self::Semicolon, Self::Tab];
+
+    /// The delimiter byte.
+    pub fn byte(self) -> u8 {
+        match self {
+            Self::Comma => b',',
+            Self::Semicolon => b';',
+            Self::Tab => b'\t',
+        }
+    }
+
+    /// Identifier used by the CLI (`--csv-delimiter semicolon`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Comma => "comma",
+            Self::Semicolon => "semicolon",
+            Self::Tab => "tab",
+        }
+    }
+}
+
+impl fmt::Display for CsvDelimiter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for CsvDelimiter {
+    type Err = DomainError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_ascii_lowercase().as_str() {
+            "comma" | "," => Ok(Self::Comma),
+            "semicolon" | ";" => Ok(Self::Semicolon),
+            "tab" | "\t" | "\\t" => Ok(Self::Tab),
+            _ => Err(DomainError::InvalidOption {
+                option: "csv-delimiter".into(),
+                value: s.to_string(),
+                reason: "expected one of: comma, semicolon, tab".into(),
+            }),
+        }
+    }
+}
+
+/// How CSV input becomes JSON (docs/SPEC.md §4.15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CsvImportOptions {
+    /// The first row is data, not a header. Columns are then named
+    /// `column1`, `column2`, ... By default the first row names the columns.
+    pub no_header: bool,
+    /// Turn cells that are exactly a JSON number, `true`, `false` or empty into
+    /// numbers, booleans and `null`. Off by default: every cell is a string.
+    pub infer_types: bool,
+    /// Field delimiter.
+    pub delimiter: CsvDelimiter,
+}
+
+/// Options for reading non-JSON input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ImportOptions {
+    /// CSV rules (ignored for other formats).
+    pub csv: CsvImportOptions,
+}
+
+/// Result of validating JSON Lines input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinesReport {
+    /// Number of records (lines holding a value); at least 1.
+    pub records: usize,
 }
 
 /// Result of a successful validation.

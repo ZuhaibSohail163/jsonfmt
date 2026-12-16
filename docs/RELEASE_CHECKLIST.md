@@ -448,6 +448,46 @@ committed key.
 Backup, rotation, revocation and compromise: [BUILD.md](../BUILD.md#release-signing-key-adr-0013)
 and [packaging/release-signing/README.md](../packaging/release-signing/README.md).
 
+## v0.3.0 preparation (Task 1138; nothing bumped, tagged or published)
+
+Prepared on 2026-12-16 on `feature/v0.3.0-development`. **The version is still 0.2.1.** Each step
+below needs the maintainer's approval at the time, and Gates 1–4 are not approved by this
+preparation.
+
+**Files a version bump to 0.3.0 touches** (found with `git grep 0.2.1`; the remaining hits are
+history, such as "from 0.2.1 the names…", or test data, and stay unchanged):
+
+| File | Change |
+|---|---|
+| `Cargo.toml` | `[workspace.package] version = "0.3.0"` and the `jsonfmt-core` dependency `version = "0.3.0"` |
+| `Cargo.lock` | the three workspace packages, via `cargo update --workspace --offline`; review that only those three lines change |
+| `CHANGELOG.md` | `## [Unreleased]` → `## [0.3.0] - YYYY-MM-DD`, replacing the "Planned as … (not released …)" sentence; add a `[0.3.0]:` release link like the existing `[0.2.0]:` one |
+| `README.md` | "Latest release" line, the direct-download table and its links (after publication only) |
+| `docs/GUI.md` | the sidebar sketch shows `v0.2.1` in the About footer |
+| `docs/MANUAL_QA.md` | A41 ("SyntaxDesk 0.2.1") and B7 (file version 0.2.1.0) |
+| `docs/IMPLEMENTATION_STATUS.md` | history line and the 1138 row |
+
+Derived automatically from `CARGO_PKG_VERSION`, so they need no edit: `jsonfmt --version`,
+`jsonfmt-gui --version`, the About dialog, the Windows file version resource (`build.rs`), the
+packager metadata and the asset names in `release.yml`. The upgrade test in `ci.yml` keeps
+v0.2.1 as its baseline, because that is the latest *published* release.
+
+**Draft release notes:** the `[Unreleased]` section of CHANGELOG.md, rendered by
+`scripts/release-notes.sh` once it is renamed to `[0.3.0]`.
+
+**Before a candidate tag** (in addition to Gates 1–2):
+
+- ☐ PR from `feature/v0.3.0-development` reviewed and merged; CI push run on `main` green
+  (8 required jobs). This branch has not been run on GitHub; the Linux and macOS results so
+  far are assumed, not observed.
+- ☐ ADR 0017 and ADR 0018 accepted, or changed as requested.
+- ☐ BENCHMARKS.md on Linux and macOS (Task 1076). Decide the CSV-import memory bound.
+- ☐ MANUAL_QA.md sections A and D on Windows, macOS and Linux (1121–1125, 1128–1137).
+- ☐ Gate 4: the signing decision for 1054/1055 (or an approved waiver, as for v0.2.1). **Open.**
+- ☑ 1117's placement: deferred to v0.4.0 (maintainer decision 2026-12-17; IMPLEMENTATION_STATUS.md).
+- ☐ Upgrade evidence from v0.2.1 (1047, 1087; section B18/B19), only on disposable VMs or
+  isolated user profiles, never on a machine with a real installation.
+
 ## v0.2.1-rc.1: creating and validating the first signed candidate
 
 Prerequisites: Gate 1 green on `main` with the v0.2.1 changes, **including
