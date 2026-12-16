@@ -1,6 +1,17 @@
-# CI quality gates (Tasks 1006, 1069, 1072, 1085, 1091).
-# Every PR and every push to main must pass all jobs; make them required
-# status checks in the branch protection rule for `main` (docs/RELEASE_CHECKLIST.md).
+# CI quality gates (Tasks 1006, 1069, 1072, 1085, 1091; execution conditions: Task 1127).
+# The required status checks of `main` (docs/RELEASE_CHECKLIST.md, Gate 0) are the jobs
+# lint, test (3 OS), headless, release-scripts, msrv and supply-chain: they run on EVERY
+# pull request and push, with no path filter, so they always report and never stay pending.
+#
+# When the other jobs run (Task 1127; docs/DEVELOPMENT.md §8):
+#   - pushes to main, the weekly run and "Run workflow": every job, so main is fully checked
+#     before any release (a release tag requires a green CI push run on main, release-tag.sh);
+#   - pull requests: the installer and desktop-package jobs only when the PR changes files that
+#     can affect packaging (scripts/ci-changes.sh; when unsure it runs them), and only after
+#     fmt + clippy passed; coverage not on pull requests;
+#   - the JSONPath Compliance Test Suite (pinned revision and SHA-256) weekly and by hand only,
+#     so a network problem upstream can never fail a push to main.
+# Skipped jobs are reported as skipped; `ci-ok` fails when any job failed or was cancelled.
 #
 # Actions are pinned to full commit SHAs (tag in the trailing comment).
 # Dependabot (.github/dependabot.yml) proposes updates to these pins.
@@ -11,13 +22,17 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1" # weekly full run on main (Mondays 03:17 UTC): yanked crates, runner changes
 
 permissions:
   contents: read
 
+# Superseded pull-request runs are cancelled; runs on main (push, weekly, manual) always finish,
+# so every commit on main gets a complete result.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -36,6 +51,8 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }} # pull requests restore, main saves
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Rustdoc (broken links and doc warnings fail the build)
@@ -62,6 +79,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }} # pull requests restore, main saves
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked
       # Release-script helpers on the platforms whose release jobs use them: Windows
@@ -87,6 +106,23 @@ jobs:
         if: runner.os == 'macOS'
         run: bash scripts/test-install.sh
 
+  changes:
+    # Whether this run needs the packaging jobs (scripts/ci-changes.sh). Not a required check.
+    name: changes (packaging jobs needed?)
+    runs-on: ubuntu-24.04
+    outputs:
+      packaging: ${{ steps.filter.outputs.packaging }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the pull request's base commit is needed for the diff
+          persist-credentials: false
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: bash scripts/ci-changes.sh
+
   installer-windows:
     # The Windows installer on a disposable runner (packaging/nsis/README.md, ADR 0016): a fresh
     # install, and the upgrade from the published JSON Formatter v0.2.1 (old app removed, one
@@ -94,6 +130,8 @@ jobs:
     # nothing is published: the only upload is a review artifact with screenshots and extracted
     # icons. Read-only token (workflow `permissions`), no secrets, no signing key.
     name: installer (Windows)
+    needs: [lint, changes]
+    if: needs.changes.outputs.packaging == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,6 +139,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }} # pull requests restore, main saves
       - name: Build the test installer
         shell: bash
         run: |
@@ -154,12 +194,14 @@ jobs:
     # change (ADR 0016): bundle id and .icns on macOS; Debian package name, desktop-file id and
     # icons on Linux. Test builds only: nothing is signed, uploaded or published, and the
     # release workflows are not involved. Placeholder third-party notices.
+    # Linux: jobs packages-linux and packages-linux-host below (as release.yml, task 1126).
     name: packages (${{ matrix.target }})
+    needs: [lint, changes]
+    if: needs.changes.outputs.packaging == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, formats: deb }
           - { os: macos-15, target: aarch64-apple-darwin, formats: app }
           - { os: macos-15-intel, target: x86_64-apple-darwin, formats: app }
     runs-on: ${{ matrix.os }}
@@ -171,14 +213,13 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Linux GUI build dependencies
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev xvfb libxkbcommon-x11-0 libx11-xcb1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }} # pull requests restore, main saves
       - name: Build and package (release.yml steps, unsigned)
         run: |
           version="$(cargo metadata --no-deps --format-version 1 --locked | sed -n 's/.*"name":"jsonfmt-gui","version":"\([^"]*\)".*/\1/p')"
@@ -187,22 +228,94 @@ jobs:
           echo '<p>Test build; see the release for third-party notices.</p>' > THIRD-PARTY-NOTICES.html
           cargo build --workspace --release --locked --target "$TARGET"
           bash scripts/package-cli.sh "$TARGET" "target/$TARGET/release/jsonfmt" dist
-          if [[ "$TARGET" == *linux* ]]; then bash scripts/package-portable.sh "$TARGET" "target/$TARGET/release" dist; fi
           cargo install cargo-packager --locked --version "=0.11.8"
           out="$(pwd)/target/packager/$TARGET"
           cargo packager --release -p jsonfmt-gui --target "$TARGET" --formats "${{ matrix.formats }}" --out-dir "$out"
-          case "$TARGET" in
-            *linux*) m=("$out"/*.deb); [[ ${#m[@]} -eq 1 ]] || exit 1; cp "${m[0]}" "dist/jsonfmt-$version-linux-x64.deb" ;;
-            *darwin*) m=("$out"/*.app); [[ ${#m[@]} -eq 1 && -d "${m[0]}" ]] || { echo "::error::expected one .app: ${m[*]}"; exit 1; }
-                      bash scripts/package-dmg.sh "$TARGET" "${m[0]}" dist ;;
-          esac
+          m=("$out"/*.app); [[ ${#m[@]} -eq 1 && -d "${m[0]}" ]] || { echo "::error::expected one .app: ${m[*]}"; exit 1; }
+          bash scripts/package-dmg.sh "$TARGET" "${m[0]}" dist
+          ls -la dist
+      - name: Release verifier (contents, permissions, version, CLI smoke, GUI launch)
+        run: bash scripts/verify-release-assets.sh dist "$VERSION" --target "$TARGET" --run --gui
+      - name: Identifiers and icons (macOS .app and .dmg)
+        run: |
+          dmg="$(ls dist/*.dmg)"
+          mnt="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
+          trap 'hdiutil detach "$mnt" >/dev/null || true' EXIT
+          app="$mnt/SyntaxDesk.app"
+          test -d "$app"
+          plist="$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c Print "$plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = io.github.zuhaibsohail163.jsonfmt
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$plist")" = SyntaxDesk
+          icon="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$plist")"
+          icns="$app/Contents/Resources/${icon%.icns}.icns"
+          ls -la "$icns"
+          if cmp -s "$icns" assets/icons/icon.icns; then echo "the bundle icon is assets/icons/icon.icns"; else echo "::warning::the bundle icon differs from assets/icons/icon.icns"; fi
+          diskutil info "$mnt" | grep -i 'Volume Name'
+          diskutil info "$mnt" | grep -qi 'Volume Name: *SyntaxDesk'
+          test -x "$app/Contents/MacOS/jsonfmt" && "$app/Contents/MacOS/jsonfmt" --version
+
+  packages-linux:
+    # Linux desktop packages exactly as release.yml `build-linux` builds them (task 1126): in an
+    # ubuntu:22.04 container on an ubuntu-24.04 runner, glibc 2.35 floor enforced.
+    name: packages (x86_64-unknown-linux-gnu)
+    needs: [lint, changes]
+    if: needs.changes.outputs.packaging == 'true'
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:22.04
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Container prerequisites (git for checkout)
+        run: |
+          # Hard time limit per attempt and 3 attempts: a stalled mirror connection can hang apt.
+          for attempt in 1 2 3; do
+            timeout 300 apt-get -o Acquire::Retries=5 update -qq \
+              && DEBIAN_FRONTEND=noninteractive timeout 600 apt-get -o Acquire::Retries=5 install -y -qq git ca-certificates \
+              && break
+            [[ $attempt -lt 3 ]] || { echo "::error::installing git failed 3 times"; exit 1; }
+            echo "::warning::apt-get failed or timed out (attempt $attempt of 3)"; sleep 10
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build tools, GUI libraries and Xvfb (scripts/linux-build-deps.sh)
+        run: bash scripts/linux-build-deps.sh --container
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }} # pull requests restore, main saves
+      - name: Build and package (release.yml build-linux steps, unsigned)
+        id: build
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 --locked | sed -n 's/.*"name":"jsonfmt-gui","version":"\([^"]*\)".*/\1/p')"
+          [[ -n "$version" ]] || { echo "::error::no version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo '<p>Test build; see the release for third-party notices.</p>' > THIRD-PARTY-NOTICES.html
+          cargo build --workspace --release --locked --target "$TARGET"
+          bash scripts/check-glibc.sh 2.35 "target/$TARGET/release/jsonfmt" "target/$TARGET/release/jsonfmt-gui"
+          bash scripts/package-cli.sh "$TARGET" "target/$TARGET/release/jsonfmt" dist
+          bash scripts/package-portable.sh "$TARGET" "target/$TARGET/release" dist
+          cargo install cargo-packager --locked --version "=0.11.8"
+          out="$(pwd)/target/packager/$TARGET"
+          cargo packager --release -p jsonfmt-gui --target "$TARGET" --formats deb --out-dir "$out"
+          m=("$out"/*.deb); [[ ${#m[@]} -eq 1 ]] || { echo "::error::expected one .deb: ${m[*]}"; exit 1; }
+          cp "${m[0]}" "dist/jsonfmt-$version-linux-x64.deb"
           ls -la dist
       - name: Release verifier (contents, permissions, version, CLI smoke, GUI launch)
         env:
-          GUI_LAUNCH_WRAPPER: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
+          GUI_LAUNCH_WRAPPER: xvfb-run -a
         run: bash scripts/verify-release-assets.sh dist "$VERSION" --target "$TARGET" --run --gui
       - name: Identifiers and icons (Linux .deb)
-        if: runner.os == 'Linux'
         run: |
           deb="dist/jsonfmt-$VERSION-linux-x64.deb"
           test "$(dpkg-deb -f "$deb" Package)" = json-formatter
@@ -229,26 +342,37 @@ jobs:
           (xvfb-run -a jsonfmt-gui & pid=$!; sleep 8; kill -0 $pid && kill $pid)
           sudo apt-get remove -y json-formatter
           if command -v jsonfmt-gui; then echo "::error::jsonfmt-gui still installed"; exit 1; fi
-      - name: Identifiers and icons (macOS .app and .dmg)
-        if: runner.os == 'macOS'
-        run: |
-          dmg="$(ls dist/*.dmg)"
-          mnt="$(mktemp -d)"
-          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
-          trap 'hdiutil detach "$mnt" >/dev/null || true' EXIT
-          app="$mnt/SyntaxDesk.app"
-          test -d "$app"
-          plist="$app/Contents/Info.plist"
-          /usr/libexec/PlistBuddy -c Print "$plist"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = io.github.zuhaibsohail163.jsonfmt
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$plist")" = SyntaxDesk
-          icon="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$plist")"
-          icns="$app/Contents/Resources/${icon%.icns}.icns"
-          ls -la "$icns"
-          if cmp -s "$icns" assets/icons/icon.icns; then echo "the bundle icon is assets/icons/icon.icns"; else echo "::warning::the bundle icon differs from assets/icons/icon.icns"; fi
-          diskutil info "$mnt" | grep -i 'Volume Name'
-          diskutil info "$mnt" | grep -qi 'Volume Name: *SyntaxDesk'
-          test -x "$app/Contents/MacOS/jsonfmt" && "$app/Contents/MacOS/jsonfmt" --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-packages-linux
+          path: dist/*
+          retention-days: 3
+          if-no-files-found: error
+
+  packages-linux-host:
+    # The release's Linux checks that need the runner itself (release.yml linux-host-checks):
+    # the .deb in a clean ubuntu:22.04 container (Docker) and install.sh as a normal user.
+    name: packages (Linux runner checks, clean ubuntu:22.04 .deb and install.sh)
+    needs: [packages-linux]
+    runs-on: ubuntu-24.04
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+      VERSION: ${{ needs.packages-linux.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-packages-linux
+          path: dist
+      - name: Installer test (Linux .deb in a clean ubuntu:22.04 container; declared Depends only)
+        run: bash scripts/test-deb-clean.sh "dist/jsonfmt-$VERSION-linux-x64.deb"
+      - name: GUI libraries for install.sh's library check
+        run: bash scripts/linux-build-deps.sh
+      - name: Install script (end to end, install.sh; these packages)
+        run: bash scripts/test-install-e2e.sh dist "$VERSION" "$TARGET"
 
   headless:
     # The CLI must work with no display server and without the iced runtime (Task 1091).
@@ -260,6 +384,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }} # pull requests restore, main saves
       # Note: no GUI system libraries are installed in this job on purpose.
       - name: Build the CLI only
         run: cargo build -p jsonfmt-cli --locked --release
@@ -294,6 +420,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }} # pull requests restore, main saves
       - name: Shell syntax and ShellCheck (errors only)
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
@@ -302,6 +430,10 @@ jobs:
           shellcheck --severity=error --shell=sh install.sh
       - name: Release tag and draft checks (mocked GitHub API, no network)
         run: bash scripts/test-release-tag.sh
+      - name: CI path filter (scripts/ci-changes.sh)
+        run: bash scripts/test-ci-changes.sh
+      - name: CI result rules (scripts/ci-result.sh)
+        run: bash scripts/test-ci-result.sh
       - name: Release verification helpers (.deb listings, disk images, GUI start; fake tools)
         run: bash scripts/test-release-verify.sh
       - name: Install script and release signing (fake tools, throwaway keys, no network)
@@ -344,6 +476,8 @@ jobs:
         with:
           toolchain: "1.92"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }} # pull requests restore, main saves
       - run: cargo build --workspace --locked
 
   supply-chain:
@@ -361,6 +495,8 @@ jobs:
     # baseline is recorded in docs/TESTING.md. The lcov report is uploaded as
     # an artifact; nothing is published to external services.
     name: coverage (informational)
+    needs: lint
+    if: github.event_name != 'pull_request' # main, weekly and manual runs (task 1127)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -371,6 +507,8 @@ jobs:
           toolchain: stable
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }} # pull requests restore, main saves
       - run: cargo install cargo-llvm-cov --locked
       - run: cargo llvm-cov --workspace --locked --lcov --output-path lcov.info
       - run: cargo llvm-cov report --summary-only
@@ -378,3 +516,54 @@ jobs:
         with:
           name: coverage-lcov
           path: lcov.info
+
+  jsonpath-cts:
+    # The official JSONPath Compliance Test Suite at the pinned revision; the file must match
+    # the pinned SHA-256 (scripts/jsonpath-cts.sh). Weekly and by hand only (task 1127).
+    name: JSONPath compliance suite (pinned)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }} # pull requests restore, main saves
+      - run: bash scripts/jsonpath-cts.sh
+
+  ci-ok:
+    # One result for the whole run (scripts/ci-result.sh): every job must have the result this
+    # run expects. Intended skips pass (packaging jobs on a documentation-only pull request,
+    # coverage on pull requests, the compliance suite outside weekly and manual runs); failures,
+    # cancellations and unexpected skips (a job whose prerequisite failed) fail. Not a required
+    # check (making it one is a ruleset decision).
+    name: CI result
+    if: always()
+    needs: [lint, test, changes, installer-windows, packages, packages-linux, packages-linux-host, headless, release-scripts, msrv, supply-chain, coverage, jsonpath-cts]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every job has its expected result
+        env:
+          EVENT: ${{ github.event_name }}
+          CHANGES: ${{ needs.changes.result }}
+          PACKAGING: ${{ needs.changes.outputs.packaging }}
+        run: >-
+          bash scripts/ci-result.sh
+          lint=${{ needs.lint.result }}
+          test=${{ needs.test.result }}
+          changes=${{ needs.changes.result }}
+          installer-windows=${{ needs.installer-windows.result }}
+          packages=${{ needs.packages.result }}
+          packages-linux=${{ needs.packages-linux.result }}
+          packages-linux-host=${{ needs.packages-linux-host.result }}
+          headless=${{ needs.headless.result }}
+          release-scripts=${{ needs.release-scripts.result }}
+          msrv=${{ needs.msrv.result }}
+          supply-chain=${{ needs.supply-chain.result }}
+          coverage=${{ needs.coverage.result }}
+          jsonpath-cts=${{ needs.jsonpath-cts.result }}

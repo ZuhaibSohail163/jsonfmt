@@ -186,6 +186,41 @@ CI additionally runs the test matrix on Ubuntu, Windows and macOS, a headless Li
 an MSRV build and `cargo deny` (supply chain; install with `cargo install cargo-deny --locked`,
 run with `cargo deny check`).
 
+The **full mode** comes closer to CI (task 1127). It adds, after the four steps: the workspace
+tests with CI's `RUSTFLAGS=-D warnings` and `PROPTEST_CASES=2048` (in `target/full-check`, so
+the normal build cache stays valid), rustdoc with `-D warnings`, the MSRV build
+(`cargo +1.92`), `cargo deny --locked check`, the release and install script suites
+(`test-release-verify.sh`, `test-release-tag.sh`, `test-install.sh`, `test-release-signing.sh`;
+on Windows also `test-install.ps1` in PowerShell 7 and 5.1 and `test-installer-smoke-lib.ps1`)
+and, when `JSONFMT_CTS` names a downloaded `cts.json`, the JSONPath Compliance Test Suite at the
+pinned revision (`scripts/jsonpath-cts.sh` checks its SHA-256). A step whose tool is missing
+(the 1.92 toolchain, `cargo-deny`, Git Bash) is reported as **SKIPPED** and listed at the end,
+never counted as passed. It still checks only the local platform (below).
+
+```bash
+scripts/check.sh --full
+```
+```powershell
+pwsh scripts/check.ps1 -Full
+```
+
+### When CI jobs run (task 1127)
+
+| Jobs | Pull request | Push to `main`, weekly run (Mondays), "Run workflow" |
+|---|---|---|
+| Required checks: `fmt + clippy`, `test` (3 OS), `headless CLI smoke (Linux)`, `release scripts (Linux CLI archive)`, `MSRV (1.92) build`, `cargo-deny` | always | always |
+| `installer (Windows)`, `packages` (macOS ×2, Linux in an `ubuntu:22.04` container, Linux runner checks) | after `fmt + clippy` passed, unless **every** changed file is a document that never reaches a build or package (`scripts/ci-changes.sh`: the workbook, `BUILD.md`, `CLAUDE.md`, `CONTRIBUTING.md`, the `docs/` plan and design documents; not `README.md`, `LICENSE`, `CHANGELOG.md`, `docs/CLI.md` or `docs/GUI.md`, which are packaged or used by release scripts). Any source file (core library included), manifest, asset, script, workflow, build configuration, new or unknown file runs them, and so does a pull request whose changed files cannot be read | always (after `fmt + clippy`) |
+| `coverage (informational)` | no | always (after `fmt + clippy`) |
+| `JSONPath compliance suite (pinned)` | no | weekly and "Run workflow" only (it downloads the suite); also a required step of every `Release` run (`release.yml` `compliance`, before `assemble`) |
+| `CI result` (not a required check) | always (`scripts/ci-result.sh`): passes only when every job has its expected result; intended skips are the rows above, while a failure, a cancellation or an unexpected skip (for example a packaging job skipped because `fmt + clippy` or `changes` failed) fails it | always |
+
+The required checks have no condition and no path filter, so they always report. A skipped job
+shows as skipped, never as passed or pending. A release tag needs a green CI push run on `main`
+for its commit (`scripts/release-tag.sh ci-passed`), and runs on `main` include every packaging
+job, so nothing a pull request skipped reaches a release unchecked. The Rust build cache is saved
+only by runs on `main`; pull requests restore it. Superseded pull-request runs are cancelled;
+runs on `main` always finish.
+
 ### What the local gate does not prove
 
 The gate checks the code **for the platform it runs on**. On Windows, code behind
@@ -206,7 +241,9 @@ changes as **needing CI** before they count as verified: dependency and lockfile
 platform-specific code, workflow changes and packaging or installer scripts. For larger
 cross-platform work, open a draft pull request early and push at the end of each phase, so CI
 runs on all three platforms while the change is still small, instead of only at the end. CI
-cancels superseded runs on the same branch.
+cancels superseded runs of the same pull request. A pull request skips the packaging jobs
+when it changes documentation only; to run them anyway, use "Run workflow" on the
+branch.
 
 ## 9. Line endings (Git)
 

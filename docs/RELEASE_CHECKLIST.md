@@ -79,6 +79,12 @@ next release.
   native runner, installer test (Windows NSIS install/PATH/new shell/GUI/reinstall/uninstall;
   Linux `.deb` install + Xvfb GUI launch + removal; macOS `.dmg` mounted, app binaries run and
   GUI launched by the verifier).
+- ☐ From v0.3.0 (task 1127): the `compliance` job passed, which is the official JSONPath Compliance Test
+  Suite at the pinned revision, checked against its pinned SHA-256 (`scripts/jsonpath-cts.sh`,
+  the script of CI's weekly job). `assemble` needs it: with a known compliance failure there is
+  no unsigned set, the `Release` run is not successful, `release-sign.yml` neither signs nor
+  drafts, and a final tag has no validated candidate (`release-tag.sh rc-validated`). Updating
+  the pinned revision is a reviewed code change (`scripts/jsonpath-cts.sh`), never a step skip.
 - ☑ `assemble`: `SHA256SUMS` and `manifest.json` generated and `--complete` verification passed
   (exactly the 12 files in [BUILD.md](../BUILD.md#release-assets); from v0.2.1: 12 before
   signing, then 14 in `release-sign.yml`'s `draft` job with `SHA256SUMS.sig` verified against the committed public
@@ -566,7 +572,8 @@ repeated locally because the GitHub CLI is not installed here); Homebrew and Win
    submission (tasks 1049–1053, 1056); WinGet only after the signing decision (Contradictions
    §2 in IMPLEMENTATION_STATUS.md).
 5. Before 2027-04-17: move the Linux release build off `ubuntu-22.04` (see "Known limitations"
-   below) or decide a new glibc floor (D3).
+   below) or decide a new glibc floor (D3). *Implemented 2026-12-16 as task 1126 (container
+   build, floor unchanged); open until CI and a release dry run pass on GitHub.*
 6. Signing (tasks 1054, 1055) before v0.3.0, then remove the Gate 4 waiver; automatic update
    installation (1117) depends on it.
 7. Tooling, non-blocking: `verify-release-assets.sh` should report the extracted-file
@@ -643,7 +650,9 @@ Known limitations accepted for v0.2.0 (listed in the release notes):
 - The Linux release build runs on `ubuntu-22.04` to keep the glibc 2.35 floor. GitHub deprecated
   that runner on 2026-09-17 and retires it on 2027-04-17 (brownouts from 2027-03-23); the next
   release after that needs a new approach (for example an older-glibc container on
-  `ubuntu-24.04`) or a new floor (decision D3). `macos-15`/`macos-15-intel` are supported until
+  `ubuntu-24.04`) or a new floor (decision D3). *Update 2026-12-16 (task 1126, not yet run on
+  GitHub):* the Linux build now runs in an `ubuntu:22.04` container on `ubuntu-24.04`
+  (`release.yml` `build-linux` and `linux-host-checks`), with an automated glibc 2.35 check. `macos-15`/`macos-15-intel` are supported until
   2027-11-29; GitHub has said Intel macOS runners end with the macOS 15 image.
 
 ## Gate 4 waiver proposal for v0.2.0 (unsigned release)

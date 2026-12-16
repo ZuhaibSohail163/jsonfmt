@@ -16,6 +16,7 @@
 #   1. prepare   mode, version consistency, release-ref rules, notices, release notes
 #   2. build     per target: tests, binaries, archives, desktop packages, and
 #                verification of every asset on the runner that built it
+#      compliance  the pinned JSONPath Compliance Test Suite (must pass before assemble)
 #   3. assemble  SHA256SUMS + manifest.json, full verification of the 12-file unsigned set,
 #                provenance attestations for the 10 packages (RELEASE mode only), uploaded as
 #                the artifact "release-assets-unsigned"
@@ -25,6 +26,8 @@
 # Supported targets (decision D3): every target ships the desktop app plus the CLI.
 #   x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu (glibc 2.35+),
 #   aarch64-apple-darwin, x86_64-apple-darwin (macOS 11+)
+# Windows and macOS build in `build`; Linux in `build-linux` (an ubuntu:22.04 container, for the
+# glibc 2.35 floor) and `linux-host-checks` (the checks that need the runner itself).
 name: Release
 
 on:
@@ -135,8 +138,7 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, platform: win-x64, formats: nsis }
-          # Oldest supported glibc (2.35) for the Linux binaries.
-          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, platform: linux-x64, formats: deb }
+          # x86_64-unknown-linux-gnu: job `build-linux` below (glibc 2.35 build container).
           # macOS: cargo-packager builds the .app; scripts/package-dmg.sh signs it ad hoc and
           # builds the .dmg (ADR 0013).
           - { os: macos-15, target: aarch64-apple-darwin, platform: osx-arm64, formats: app }
@@ -161,12 +163,6 @@ jobs:
           name: release-inputs
           path: release-inputs
       - run: cp release-inputs/THIRD-PARTY-NOTICES.html .
-      # libxkbcommon-x11-0 and libx11-xcb1 are loaded at run time by winit's X11 backend
-      # (not linked, so ldd does not show them); without libxkbcommon-x11 the GUI panics
-      # at start (exit 101). Ubuntu desktops have both; the runner image may not.
-      - name: Linux GUI build dependencies
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libdbus-1-dev xvfb libxkbcommon-x11-0 libx11-xcb1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
         with:
           toolchain: stable
@@ -206,7 +202,6 @@ jobs:
           one() { local m=("$out"/$1); [[ ${#m[@]} -eq 1 && -f "${m[0]}" ]] || { echo "::error::expected one $1, found: ${m[*]}"; exit 1; }; cp "${m[0]}" "dist/$2"; }
           case "$TARGET" in
             *windows*) one '*-setup.exe' "jsonfmt-${VERSION}-${PLATFORM}-setup.exe" ;;
-            *linux*)   one '*.deb'       "jsonfmt-${VERSION}-${PLATFORM}.deb" ;;
             *darwin*)
               apps=("$out"/*.app)
               [[ ${#apps[@]} -eq 1 && -d "${apps[0]}" ]] || { echo "::error::expected one .app, found: ${apps[*]}"; exit 1; }
@@ -223,35 +218,12 @@ jobs:
         #   APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
       - name: Verify this target's assets (contents, permissions, extraction, version, CLI smoke, GUI launch)
-        env:
-          GUI_LAUNCH_WRAPPER: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
         run: bash scripts/verify-release-assets.sh dist "$VERSION" --target "$TARGET" --run --gui
 
       - name: Installer test (Windows NSIS; clean runner)
         if: runner.os == 'Windows'
         shell: pwsh
         run: scripts/smoke-installer-windows.ps1 -Installer "dist/jsonfmt-$env:VERSION-$env:PLATFORM-setup.exe"
-
-      - name: Installer test (Linux .deb; clean runner)
-        if: runner.os == 'Linux'
-        run: |
-          deb="./dist/jsonfmt-${VERSION}-${PLATFORM}.deb"
-          sudo apt-get install -y "$deb"
-          command -v jsonfmt && command -v jsonfmt-gui
-          RUN_WITHOUT_DISPLAY=1 bash scripts/smoke-cli.sh jsonfmt
-          code=0; RUST_BACKTRACE=1 xvfb-run -a timeout 10 jsonfmt-gui >gui.log 2>&1 || code=$?
-          if [[ $code -ne 124 ]]; then
-            echo "::error::installed GUI exited with $code before the timeout (101 = Rust panic)"
-            tail -60 gui.log; exit 1
-          fi
-          sudo apt-get remove -y "$(dpkg-deb -f "$deb" Package)"
-          if command -v jsonfmt; then echo "jsonfmt still installed after removal"; exit 1; fi
-      # The runner above has the GUI libraries (installed for the build), which would hide a
-      # missing Depends. Install the .deb again in a clean Ubuntu 22.04 container, where only its
-      # declared dependencies arrive: every runtime library must be present and the GUI must start.
-      - name: Installer test (Linux .deb in a clean ubuntu:22.04 container; declared Depends only)
-        if: runner.os == 'Linux'
-        run: bash scripts/test-deb-clean.sh "dist/jsonfmt-${VERSION}-${PLATFORM}.deb"
 
       # install.sh / install.ps1 against this target's real packages: signed with a throwaway
       # key (the release key signs only in release-sign.yml), app and CLI-only modes, upgrade, PATH entries,
@@ -270,9 +242,170 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Linux (task 1126): GitHub retires the ubuntu-22.04 runner on 2027-04-17. The Linux build now
+  # runs in an ubuntu:22.04 container on an ubuntu-24.04 runner, so the binaries still link
+  # against glibc 2.35, the supported floor (decision D3); scripts/check-glibc.sh fails the job
+  # if either binary needs a newer glibc. Same steps, asset names, package name and Depends as
+  # before. The container runs as root without Docker, so the two checks that need the runner
+  # itself (the clean-container .deb test needs Docker; install.sh refuses to run as root) are
+  # in `linux-host-checks`, on this job's packages.
+  build-linux:
+    name: build x86_64-unknown-linux-gnu
+    needs: prepare
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:22.04
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: x86_64-unknown-linux-gnu
+      INPUT_VERSION: ${{ needs.prepare.outputs.input }}
+      PLATFORM: linux-x64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # A bare ubuntu:22.04 image: git first (actions/checkout uses it), then the build tools,
+      # GUI libraries and Xvfb from scripts/linux-build-deps.sh (one list for CI and release).
+      - name: Container prerequisites (git for checkout)
+        run: |
+          # Hard time limit per attempt and 3 attempts: a stalled mirror connection can hang apt.
+          for attempt in 1 2 3; do
+            timeout 300 apt-get -o Acquire::Retries=5 update -qq \
+              && DEBIAN_FRONTEND=noninteractive timeout 600 apt-get -o Acquire::Retries=5 install -y -qq git ca-certificates \
+              && break
+            [[ $attempt -lt 3 ]] || { echo "::error::installing git failed 3 times"; exit 1; }
+            echo "::warning::apt-get failed or timed out (attempt $attempt of 3)"; sleep 10
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git token on disk for later steps
+      - name: Build tools, GUI libraries and Xvfb (scripts/linux-build-deps.sh)
+        run: bash scripts/linux-build-deps.sh --container
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-inputs
+          path: release-inputs
+      - run: cp release-inputs/THIRD-PARTY-NOTICES.html .
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-x86_64-unknown-linux-gnu-glibc2.35
+
+      - name: Tests (release profile, native target)
+        run: cargo test --workspace --locked --release --target "$TARGET"
+
+      - name: Build GUI and CLI
+        run: cargo build --workspace --release --locked --target "$TARGET"
+
+      - name: glibc floor (no symbol newer than GLIBC_2.35)
+        run: bash scripts/check-glibc.sh 2.35 "target/$TARGET/release/jsonfmt" "target/$TARGET/release/jsonfmt-gui"
+
+      - name: Binary version metadata
+        run: |
+          bash scripts/check-version.sh "$INPUT_VERSION" \
+            --bin "target/$TARGET/release/jsonfmt" --bin "target/$TARGET/release/jsonfmt-gui"
+
+      - name: Archives (CLI; portable GUI + CLI)
+        run: |
+          bash scripts/package-cli.sh "$TARGET" "target/$TARGET/release/jsonfmt" dist
+          bash scripts/package-portable.sh "$TARGET" "target/$TARGET/release" dist
+
+      - name: Desktop package (cargo-packager, .deb)
+        run: |
+          cargo install cargo-packager --locked --version "=0.11.8"
+          # Absolute: cargo-packager resolves a relative --out-dir against crates/jsonfmt-gui.
+          out="$(pwd)/target/packager/$TARGET"
+          rm -rf "$out"
+          cargo packager --release -p jsonfmt-gui --target "$TARGET" --formats deb --out-dir "$out"
+          m=("$out"/*.deb)
+          [[ ${#m[@]} -eq 1 && -f "${m[0]}" ]] || { echo "::error::expected one *.deb, found: ${m[*]}"; exit 1; }
+          cp "${m[0]}" "dist/jsonfmt-${VERSION}-${PLATFORM}.deb"
+          ls -la dist
+
+      - name: Verify this target's assets (contents, permissions, extraction, version, CLI smoke, GUI launch)
+        env:
+          GUI_LAUNCH_WRAPPER: xvfb-run -a
+        run: bash scripts/verify-release-assets.sh dist "$VERSION" --target "$TARGET" --run --gui
+
+      - name: Installer test (Linux .deb; build container with the GUI libraries)
+        run: |
+          deb="./dist/jsonfmt-${VERSION}-${PLATFORM}.deb"
+          sudo apt-get install -y "$deb"
+          command -v jsonfmt && command -v jsonfmt-gui
+          RUN_WITHOUT_DISPLAY=1 bash scripts/smoke-cli.sh jsonfmt
+          code=0; RUST_BACKTRACE=1 xvfb-run -a timeout 10 jsonfmt-gui >gui.log 2>&1 || code=$?
+          if [[ $code -ne 124 ]]; then
+            echo "::error::installed GUI exited with $code before the timeout (101 = Rust panic)"
+            tail -60 gui.log; exit 1
+          fi
+          sudo apt-get remove -y "$(dpkg-deb -f "$deb" Package)"
+          if command -v jsonfmt; then echo "jsonfmt still installed after removal"; exit 1; fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-x86_64-unknown-linux-gnu
+          path: dist/*
+          if-no-files-found: error
+
+  linux-host-checks:
+    name: Linux checks on the runner (clean ubuntu:22.04 .deb, install.sh end to end)
+    needs: [prepare, build-linux]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: x86_64-unknown-linux-gnu
+      PLATFORM: linux-x64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git token on disk for later steps
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-x86_64-unknown-linux-gnu
+          path: dist
+      # The build container has the GUI libraries, which would hide a missing Depends. Install
+      # the .deb again in a clean Ubuntu 22.04 container, where only its declared dependencies
+      # arrive: every runtime library must be present and the GUI must start.
+      - name: Installer test (Linux .deb in a clean ubuntu:22.04 container; declared Depends only)
+        run: bash scripts/test-deb-clean.sh "dist/jsonfmt-${VERSION}-${PLATFORM}.deb"
+      # install.sh refuses to run as root, so it runs here as the runner user, with the GUI
+      # libraries its library check expects (the set the build runner used to have).
+      - name: GUI libraries for install.sh's library check
+        run: bash scripts/linux-build-deps.sh
+      - name: Install script (end to end, install.sh; this target's packages)
+        run: bash scripts/test-install-e2e.sh dist "$VERSION" "$TARGET"
+
+  compliance:
+    # Pre-release requirement (task 1127): the official JSONPath Compliance Test Suite at the
+    # pinned revision, checked against its pinned SHA-256 (scripts/jsonpath-cts.sh, the script
+    # CI's weekly job runs). `assemble` needs this job, so a known compliance failure means no
+    # unsigned set and an unsuccessful Release run, which release-sign.yml never signs or
+    # drafts; a final tag also needs a successful run of its candidate (rc-validated).
+    name: JSONPath compliance suite (pinned, pre-release)
+    needs: prepare
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # no git token on disk for later steps
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+      - name: JSONPath Compliance Test Suite (pinned revision and SHA-256)
+        run: bash scripts/jsonpath-cts.sh
+
   assemble:
     name: checksums + full verification + provenance (unsigned set)
-    needs: [prepare, build]
+    needs: [prepare, build, build-linux, linux-host-checks, compliance]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
