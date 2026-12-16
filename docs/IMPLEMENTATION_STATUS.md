@@ -1,9 +1,9 @@
 # Implementation status
 
-Source of truth for scope: `JSON_Formatter_Revised_Project_Release_Plan.xlsx` (93 tasks; sheets
-"Project Release Plan-Grid view", "Release Dashboard", "Revision Notes"), plus the v0.2.0
-preparation tasks 1113–1116 (Phase 2) and 1094–1110 (Phase 3), which are tracked here and in the
-workbook. This file maps every task ID to its implementation and evidence. It is updated with
+Source of truth for scope: `JSON_Formatter_Revised_Project_Release_Plan.xlsx` (136 tasks
+since 2026-12-16; sheets "Project Release Plan-Grid view", "Release Dashboard", "Revision
+Notes"): the original 93, the v0.2.0 preparation tasks 1113–1116 (Phase 2) and 1094–1110
+(Phase 3), 1117–1120, and the SyntaxDesk v0.3.0 tasks 1121–1138. This file maps every task ID to its implementation and evidence. It is updated with
 each change. `jsonfmt-airtable.csv` is a historical export (imported in the scaffold commit
 `2df6134`) and is not kept in sync; the workbook is the current project plan.
 
@@ -14,8 +14,18 @@ release preparation and update support (`5432193`…`a348a6f`), merged in PR #6 
 checks green on `main` as reported by the maintainer, 2026-12-04) · release-candidate readiness
 pass (2026-12-04) · release pipeline fixes, PR #9 (`f6b9950`) and PR #10 (`d08946b`) ·
 **v0.2.0 published 2026-12-05** at `d08946b` · post-release reconciliation, PR #11
-(`95fd450`) · v0.2.1 installation scripts and release signing (tasks 1118–1120, ADR 0013;
-this update, 2026-12-05): **uncommitted**. Local verification: Windows 11 x64, Rust 1.99.1.
+(`95fd450`) · v0.2.1 installation scripts and release signing (tasks 1118–1120, ADR 0013),
+PR #12 (`3f711c1`) and PR #13 (`6261c24`) · **v0.2.1 published 2026-12-06** at `6261c24` ·
+SyntaxDesk modernization (tasks 1121–1125, items SD1–SD5), PR #14 (`cb1954c`, 2026-12-11) ·
+v0.3.0 plan reconciliation (tasks 1121–1138 added) on
+`feature/v0.3.0-development` (2026-12-16; not yet merged). Local verification: Windows 11 x64,
+Rust 1.99.1.
+
+**Verified baseline (2026-12-16, `main` at `cb1954c`):** full local gate 507 passed, 0 failed,
+2 ignored; `cargo deny --locked check` clean; JSONPath Compliance Test Suite (revision
+`9c3681e0822c4ac3c806c5c9b07c3737bc7d82be`, `cts.json` SHA-256
+`9041d15d892e65c6ded600581abed3c2fa988c3987e4dff91db90e5a2eede858`) 681 passed, 2 failed, 70
+skipped; CI run 48825489145 on `cb1954c` green (13/13 jobs).
 
 **Overall:** **v0.2.0 is released**: the first public release, tag `v0.2.0` →
 `d08946b053a789a1c6ba7758d85530bf5e2a9ec9`,
@@ -34,6 +44,13 @@ and Linux, disk images on both macOS architectures). Still open after the releas
   Linux build runner retirement (2027-04-17).
 
 CI on the release commit `d08946b` is green (run 47497171976).
+
+**v0.2.1 is released** (2026-12-06): tag `v0.2.1` → `6261c242fb2c595e655f98ced9edb17e053b4b84`,
+14 assets including `SHA256SUMS.sig`, which verifies against the committed release key
+(re-checked 2026-12-16). Evidence: RELEASE_CHECKLIST.md,
+["v0.2.1 release record"](RELEASE_CHECKLIST.md#v021-release-record-published-2026-12-06).
+Gate 3 manual tests remain outstanding for v0.2.1 as for v0.2.0. Neither waiver extends to
+v0.3.0.
 
 ## Status legend
 
@@ -55,11 +72,21 @@ CI on the release commit `d08946b` is green (run 47497171976).
 | v0.1.0-rc Packaging | 16 | 12 | 4 | 0 | 0 | 0 |
 | v0.1.0 Distribution | 13 | 5 | 1 | 1 | 6 | 0 |
 | v0.2.0 features (Phase 4, update support) | 6 | 3 | 0 | 3 | 0 | 0 |
-| v0.2.1 installation and signing | 3 | 0 | 0 | 2 | 1 | 0 |
-| v0.3.0 backlog | 1 | 0 | 0 | 0 | 0 | 1 |
+| v0.2.1 installation and signing | 3 | 1 | 0 | 2 | 0 | 0 |
+| v0.3.0 (workbook "jsonfmt v0.3.0 — Future") | 1 | 0 | 0 | 0 | 0 | 1 |
+| SyntaxDesk v0.3.0: modernization (1121–1125) | 5 | 0 | 1 | 4 | 0 | 0 |
+| SyntaxDesk v0.3.0: new tasks (1126–1138) | 13 | 0 | 0 | 0 | 0 | 13 |
 | Phase 2: repository standardization | 4 | 3 | 0 | 1 | 0 | 0 |
 | Phase 3: architecture, testing, documentation | 17 | 17 | 0 | 0 | 0 | 0 |
-| **Total** | **118** | **91** | **8** | **11** | **7** | **1** |
+| **Total** | **136** | **92** | **9** | **15** | **6** | **14** |
+
+Changes in the v0.3.0 plan reconciliation (2026-12-16): COMPLETE 1118 (v0.2.1 published and
+its signature verified); 1121–1125 added (the merged SyntaxDesk work: implementation done,
+verification pending, so NEEDS REVIEW, and PARTIAL for 1125, whose manual QA has not started);
+1126–1138 added as NOT STARTED; 1119 and 1120 stay NEEDS REVIEW. Totals were recounted from the
+status column of every task row below: the previous summary still counted 1118 as BLOCKED
+(its key blocker was resolved on 2026-12-06, when its row became NEEDS REVIEW), so the previous
+correct totals were 91 COMPLETE, 8 PARTIAL, 12 NEEDS REVIEW, 6 BLOCKED, 1 NOT STARTED.
 
 Changes at the v0.2.0 release (2026-12-05): COMPLETE 1004, 1006 (rulesets verified), 1045,
 1046, 1085, 1086, 1090 (release runs + independent re-verification), 1057 (v0.2.0 published);
@@ -194,7 +221,7 @@ JSONPath; jq syntax is not supported). Design decisions are in ADR 0011 (Propose
 | ID | Task | Implementation | Status | Missing / concerns | Verification |
 |---|---|---|---|---|---|
 | 1058 | JSON → TypeScript/Schema | `domain/generate/` (shared inference; separate TypeScript and draft 2020-12 renderers); `convert --to typescript\|json-schema`; GUI Convert picker; SPEC §4.5–4.6 | COMPLETE | types describe one sample (stated in the output) | unit + 4 integration + property tests; every schema meta-valid and accepting its sample (independent `jsonschema` crate); **`deno check` type-checks every generated file** and assigns each sample to its root type (opt-in test, run 2026-12-02); 14 new goldens; CLI and GUI parity |
-| 1059 | JSONPath query pane | `domain/query/` (RFC 9535 parser + bounded evaluator); `jsonfmt query [--paths]`; GUI JSONPath box; SPEC §4.7 | COMPLETE | `match()`/`search()` unsupported (no regex engine); GUI not clicked through by hand | RFC 9535 Table 2; **JSONPath Compliance Test Suite 672/672 applicable cases** (66 regex cases skipped); CLI black-box and parity; GUI state tests (trimming, invalid, stale) |
+| 1059 | JSONPath query pane | `domain/query/` (RFC 9535 parser + bounded evaluator); `jsonfmt query [--paths]`; GUI JSONPath box; SPEC §4.7 | COMPLETE | `match()`/`search()` unsupported (no regex engine); GUI not clicked through by hand. **Compliance defect found 2026-12-11** (2 suite cases, SD5.10): whitespace inside the brackets of a singular query in a filter is accepted; fix pending | RFC 9535 Table 2; **JSONPath Compliance Test Suite 672/672 applicable cases** (66 regex cases skipped) on 2026-12-02; 681 passed, 2 failed, 70 skipped against the suite of 2026-12-09 (revision `9c3681e`); CLI black-box and parity; GUI state tests (trimming, invalid, stale) |
 | 1060 | JSON diff view | `domain/diff.rs`; `AppContext::{parse, compare}`; `jsonfmt diff [--format json-patch]` (exit 6 when different); GUI *Compare with file/clipboard* with colored lines; SPEC §4.8 | COMPLETE | arrays compared by position (documented); GUI not clicked through by hand | unit tests; property test: applying the JSON Patch to the left document yields the right one (2,048 cases); CLI black-box (exit 0/6, errors name the file); GUI state tests |
 | 1061 | Tree view | GUI `tree.rs` (expansion state, 500-child chunks, viewport window) over `domain::outline`; Text/Tree switch | NEEDS REVIEW | not exercised by hand: expand/collapse and large-tree scrolling were not interactively verified (see "GUI interaction attempt" below); mouse-only (iced) | 7 tree tests incl. a 1,000,000-element document; GUI state tests (never modifies the input, stale rebuild); view smoke test (only the viewport's rows built) |
 | 1062 | Syntax highlighting | GUI `highlight.rs`: iced `Highlighter` over `domain::tokenize_line`, theme-dependent colors; input and JSON/diff outputs | NEEDS REVIEW | light theme not viewed on screen; selection/editing with highlighting not exercised by hand; a key whose `:` is on the next line is colored as a string | token classification tests; **WCAG AA contrast ≥ 4.5:1 test for every color in light and dark**; window captures on Windows show highlighting in the dark system theme in the input and, after a real (window-posted) click on Format, in the formatted output |
@@ -217,8 +244,10 @@ interaction, and the narrow layout. All of these are covered by automated state 
 New tasks (2026-12-05, maintainer request after macOS installation problems with v0.2.0),
 revised 2026-12-06 after the security and installation review. A packaging patch: no new app
 features; the only code change is the release asset names (update check and tests); the
-workspace version is 0.2.1. The work is **uncommitted**. Statuses stay unchanged in this
-revision: nothing below ran natively on macOS or Linux or in a release run.
+workspace version is 0.2.1. Merged in PR #12 and PR #13 and **published as v0.2.1 on
+2026-12-06**. Statuses updated 2026-12-16 from the release runs (RELEASE_CHECKLIST.md,
+["v0.2.1 release record"](RELEASE_CHECKLIST.md#v021-release-record-published-2026-12-06)):
+1118 COMPLETE; 1119 and 1120 stay NEEDS REVIEW until their manual checks on real machines.
 Release v0.2.1 (assignment of 1118–1120 in the plan workbook). Dependencies: 1118 on 1045,
 1086, 1090 (release pipeline, checksums, provenance); 1119 on 1118 (signature) and 1120 (macOS
 app); 1120 on 1044, 1045 (packaging, release pipeline). Work units (the workbook's estimate
@@ -226,17 +255,19 @@ units): 1118 = 2, 1119 = 3, 1120 = 2; v0.2.1 total 3 tasks / 7 units.
 
 | ID | Task | Implementation | Status | Missing / concerns | Verification |
 |---|---|---|---|---|---|
-| 1118 | Release signing key for `SHA256SUMS` | `scripts/release-signing-key.sh` (maintainer, once; refuses paths in the repository, also case-variant or via links, and in any Git working tree; never overwrites; owner-only permissions; removes a partial key), `scripts/sign-release.sh` (well-formed `SHA256SUMS` only; private temp file in `RUNNER_TEMP`, removed on every exit), `release-sign.yml` (ADR 0014; started by tag-push Release runs, runs from `main`) job `sign` in the **`release` environment** (reviewer, `main` only; receives only `SHA256SUMS`; secret only in the signing step) after `gate` (tag, commit on `main`) and `verify` (12 files, provenance pinned to tag and commit), `draft` (14-file verification); `checksums.sh` (manifest `platform`) / `verify-release-assets.sh` (`--complete [--unsigned]`: exact set, well-formed and duplicate-free `SHA256SUMS` listing exactly the 10 packages, manifest consistency, signature and attached key against the committed key); draft and publish re-verification; asset names `jsonfmt-<v>-<platform>…` (BUILD.md) | NEEDS REVIEW | key blocker resolved 2026-12-06: production key created by the maintainer (fingerprint `cafb5a516eaa3bf45702a07dc361bc1824189fa4cef64b1f5e8f8b3cac1280d6`), stored only as the `release` environment secret, plain file deleted and encrypted backup checked (maintainer-confirmed). Pending: commit of the public key and scripts to `main`; the first real signing on GitHub (`v0.2.1-rc.1` sign and draft jobs); the v0.2.1 repository settings (RELEASE_CHECKLIST.md Gate 0) | public key and both embedded copies checked 2026-12-06: identical, same fingerprint; `gh secret list --env release` shows `JSONFMT_RELEASE_SIGNING_KEY` (2026-12-06T05:48:42Z), `gh secret list` shows no repository secret; `test-release-signing.sh` 59/59 locally (Git Bash, 2026-12-06, with the production public key embedded); `update_assets` asset contract 3/3; CI `release scripts` step defined, not yet run; `release-sign.yml` never run; `test-release-tag.sh` 85/85 (13 `on-main`, 12 `ci-passed`, 13 `rc-validated` cases); read-only against the real API: `on-main` accepted the v0.2.0 commit, `ci-passed` accepted `d08946b` (CI run 47497171976, the Gate 1 evidence) and `95fd450` and refused PR commit `b82d70c` (no push run on `main`), `rc-validated` refused v0.2.0 (its candidate was never tagged); `release_workflows.rs` 8/8, and 9 deliberate weakenings (secret in `release.yml`, provenance without `--source-ref`, `pull_request` trigger, gate without `ci-passed`, prepare without `rc-validated`, extraction in `draft`, cache in `sign`, CODEOWNERS without `/scripts/`, drifted required-job list) each made it fail; the verify/sign/draft step scripts run locally on a synthetic 12/14-file set with a throwaway key: good set accepted, 9 tampering cases refused; `test-release-signing.sh` 59/59 incl. "an archive whose listing fails is never extracted" (symbolic-link case SKIPPED on Windows, runs on Linux/macOS CI) |
-| 1119 | Installation scripts (`install.sh`, `install.ps1`) | per-user app + CLI (default) or `--cli-only` on all 4 targets, signature → SHA-256 → archive entry check → `--version` before any change, fixed repository, latest stable release only (`/releases/latest`), receipt-based upgrade/uninstall that removes only managed files, failed upgrade keeps the old install, no duplicate PATH entries, interactive/unattended, macOS quarantine removal only for the installed app, only with consent and never implied by `--yes`; Linux: GUI library check with `apt`/`dnf` instructions, no `sudo`; Windows: body in a child scope, so `irm \| iex` leaves the caller's session unchanged and never closes it; docs/INSTALL.md | NEEDS REVIEW | not yet run natively on macOS or Linux, nor against real packages (release.yml end-to-end steps); the one-step `irm \| iex` form in a real interactive window (TESTING.md I7) | `test-install.sh` 87/87 (Git Bash with fake platform tools; also with dash as `sh`); `test-install.ps1` 53/53 in PowerShell 5.1 and 7, incl. 10 session-isolation checks (PATH-writing cycle runs on CI only); a deliberately broken isolation was caught by the tests; never run as a real installation on the maintainer's machine |
-| 1120 | macOS ad-hoc signed app and `.dmg` without licence prompt; Linux `.deb` run-time dependencies | `scripts/package-dmg.sh` (inside-out `codesign --sign -`, `hdiutil create` UDZO); `release.yml` builds `--formats app` then this script; verifier checks `codesign --verify --deep --strict`. `.deb` Depends (`crates/jsonfmt-gui/Cargo.toml`): libc6 (>= 2.35), libgcc-s1, the X11/xkbcommon/Wayland libraries loaded with `dlopen` (incl. libxkbcommon-x11-0, libx11-xcb1); `scripts/test-deb-clean.sh` in a clean `ubuntu:22.04` container | NEEDS REVIEW | needs a macOS run (release.yml) and a browser-downloaded copy on a real Mac (TESTING.md I7) to confirm "Open Anyway" instead of "damaged"; not notarized (accepted by the v0.2.1 Gate 4 waiver, approved 2026-12-06); the `.deb` Depends need the container test and a Wayland session | script syntax only (`bash -n`); no macOS or Linux available here; library list derived from the vendored winit/x11-dl/xkbcommon-dl sources and kept equal to `install.sh` by `test-install.sh` |
+| 1118 | Release signing key for `SHA256SUMS` | `scripts/release-signing-key.sh` (maintainer, once; refuses paths in the repository, also case-variant or via links, and in any Git working tree; never overwrites; owner-only permissions; removes a partial key), `scripts/sign-release.sh` (well-formed `SHA256SUMS` only; private temp file in `RUNNER_TEMP`, removed on every exit), `release-sign.yml` (ADR 0014; started by tag-push Release runs, runs from `main`) job `sign` in the **`release` environment** (reviewer, `main` only; receives only `SHA256SUMS`; secret only in the signing step) after `gate` (tag, commit on `main`) and `verify` (12 files, provenance pinned to tag and commit), `draft` (14-file verification); `checksums.sh` (manifest `platform`) / `verify-release-assets.sh` (`--complete [--unsigned]`: exact set, well-formed and duplicate-free `SHA256SUMS` listing exactly the 10 packages, manifest consistency, signature and attached key against the committed key); draft and publish re-verification; asset names `jsonfmt-<v>-<platform>…` (BUILD.md) | COMPLETE (2026-12-16) | production key created by the maintainer (fingerprint `cafb5a516eaa3bf45702a07dc361bc1824189fa4cef64b1f5e8f8b3cac1280d6`), stored only as the `release` environment secret, plain file deleted and encrypted backup checked (maintainer-confirmed). Resolved: public key and scripts on `main` (PR #12); real signing on GitHub (`Release signing` runs 47639204794 for `v0.2.1-rc.2` and 47642693514 for `v0.2.1`: gate, verify, sign, 14-file draft). Still open, tracked in RELEASE_CHECKLIST.md Gate 0 and not part of this task's acceptance criteria: the `release` environment reviewer list and the 0-approval rule on `main` | **v0.2.1 release (2026-12-16 re-check):** 14 assets published; `openssl dgst -sha256 -verify` of the published `SHA256SUMS.sig` → `Verified OK`; the published public key is byte-identical to the committed one; `Publish release` 47643306649 ✓. Earlier: public key and both embedded copies checked 2026-12-06: identical, same fingerprint; `gh secret list --env release` shows `JSONFMT_RELEASE_SIGNING_KEY` (2026-12-06T05:48:42Z), `gh secret list` shows no repository secret; `test-release-signing.sh` 59/59 locally (Git Bash, 2026-12-06, with the production public key embedded); `update_assets` asset contract 3/3; CI `release scripts` step defined, not yet run; `release-sign.yml` never run; `test-release-tag.sh` 85/85 (13 `on-main`, 12 `ci-passed`, 13 `rc-validated` cases); read-only against the real API: `on-main` accepted the v0.2.0 commit, `ci-passed` accepted `d08946b` (CI run 47497171976, the Gate 1 evidence) and `95fd450` and refused PR commit `b82d70c` (no push run on `main`), `rc-validated` refused v0.2.0 (its candidate was never tagged); `release_workflows.rs` 8/8, and 9 deliberate weakenings (secret in `release.yml`, provenance without `--source-ref`, `pull_request` trigger, gate without `ci-passed`, prepare without `rc-validated`, extraction in `draft`, cache in `sign`, CODEOWNERS without `/scripts/`, drifted required-job list) each made it fail; the verify/sign/draft step scripts run locally on a synthetic 12/14-file set with a throwaway key: good set accepted, 9 tampering cases refused; `test-release-signing.sh` 59/59 incl. "an archive whose listing fails is never extracted" (symbolic-link case SKIPPED on Windows, runs on Linux/macOS CI) |
+| 1119 | Installation scripts (`install.sh`, `install.ps1`) | per-user app + CLI (default) or `--cli-only` on all 4 targets, signature → SHA-256 → archive entry check → `--version` before any change, fixed repository, latest stable release only (`/releases/latest`), receipt-based upgrade/uninstall that removes only managed files, failed upgrade keeps the old install, no duplicate PATH entries, interactive/unattended, macOS quarantine removal only for the installed app, only with consent and never implied by `--yes`; Linux: GUI library check with `apt`/`dnf` instructions, no `sudo`; Windows: body in a child scope, so `irm \| iex` leaves the caller's session unchanged and never closes it; docs/INSTALL.md | NEEDS REVIEW | the one-step `irm \| iex` form in a real interactive window (TESTING.md I7); a real installation on a person's machine; an upgrade from an earlier signed release (first possible with the next release) | **v0.2.1 release run 47640778690:** the `install.sh` / `install.ps1` end-to-end steps passed natively on all four targets with that target's real packages (`v0.2.1-rc.1` failed this step on Windows, fixed in PR #13). Earlier: `test-install.sh` 87/87 (Git Bash with fake platform tools; also with dash as `sh`); `test-install.ps1` 53/53 in PowerShell 5.1 and 7, incl. 10 session-isolation checks (PATH-writing cycle runs on CI only); a deliberately broken isolation was caught by the tests; never run as a real installation on the maintainer's machine |
+| 1120 | macOS ad-hoc signed app and `.dmg` without licence prompt; Linux `.deb` run-time dependencies | `scripts/package-dmg.sh` (inside-out `codesign --sign -`, `hdiutil create` UDZO); `release.yml` builds `--formats app` then this script; verifier checks `codesign --verify --deep --strict`. `.deb` Depends (`crates/jsonfmt-gui/Cargo.toml`): libc6 (>= 2.35), libgcc-s1, the X11/xkbcommon/Wayland libraries loaded with `dlopen` (incl. libxkbcommon-x11-0, libx11-xcb1); `scripts/test-deb-clean.sh` in a clean `ubuntu:22.04` container | NEEDS REVIEW | a browser-downloaded copy on a real Mac (TESTING.md I7) to confirm "Open Anyway" instead of "damaged"; not notarized (accepted by the v0.2.1 Gate 4 waiver, approved 2026-12-06; the waiver does not extend to v0.3.0); the `.deb` in a real Wayland session | **v0.2.1 release run 47640778690:** both macOS builds passed asset verification on native runners (the verifier's `codesign --verify`, `.dmg` mount, CLI smoke and GUI start); the Linux build passed `scripts/test-deb-clean.sh` in a clean `ubuntu:22.04` container. Earlier: script syntax only (`bash -n`); no macOS or Linux available here; library list derived from the vendored winit/x11-dl/xkbcommon-dl sources and kept equal to `install.sh` by `test-install.sh` |
 
 ### v0.3.0: SyntaxDesk modernization, Phase 1 (design system and brand assets)
 
 Maintainer-approved plan of 2026-12-10: rename the desktop app to **SyntaxDesk** with a new
 shell following the reference design UI2, in five phases; internal identifiers, the CLI,
 package identifiers and release asset names stay. Branch `feature/syntaxdesk-ui-modernization`,
-**uncommitted**. Phase 1 only; Phases 2–5 (shell, tool migration, packaging and branding,
-release validation) await approval. IDs `SD1.x` are not yet in the plan workbook.
+merged to `main` in PR #14 (`cb1954c`, 2026-12-11) with Phases 1–5. In the plan workbook since
+2026-12-16 as tasks 1121–1125, one per phase
+([SyntaxDesk v0.3.0 plan](#syntaxdesk-v030-plan-tasks-11211138)); the `SDx.y` IDs below are
+their items.
 
 | ID | Task | Implementation | Status | Missing / concerns | Verification |
 |---|---|---|---|---|---|
@@ -247,7 +278,7 @@ release validation) await approval. IDs `SD1.x` are not yet in the plan workbook
 
 ### v0.3.0: SyntaxDesk modernization, Phase 2 (application shell)
 
-Approved 2026-12-11. **Uncommitted**, branch `feature/syntaxdesk-ui-modernization`. This phase
+Approved 2026-12-11; merged in PR #14 (`cb1954c`), plan task 1122. This phase
 does not make v0.3.0 releasable: versions, changelog, packaging names and icons are unchanged.
 Evidence common to all rows: full local gate `scripts/check.ps1` on Windows 11, 2026-12-11:
 **423 passed, 0 failed, 2 ignored** (Phase 1 baseline 391/0/2; the GUI crate 144 unit tests,
@@ -283,7 +314,7 @@ shortcuts of v0.2.x are unchanged.
 
 ### v0.3.0: SyntaxDesk modernization, Phase 3 (tool workspaces)
 
-Approved 2026-12-11. **Uncommitted**, branch `feature/syntaxdesk-ui-modernization`; not a
+Approved 2026-12-11; merged in PR #14 (`cb1954c`), plan task 1123; not a
 release (no version, changelog, tag or packaging change). Evidence common to all rows: full
 local gate `scripts/check.ps1` on Windows 11, 2026-12-11: **444 passed, 0 failed, 2 ignored**
 (Phase 2: 423/0/2; the GUI crate now has 165 unit tests, 21 new: 17 workspace transitions, 3
@@ -322,7 +353,8 @@ More menu.
 
 ### v0.3.0: SyntaxDesk modernization, Phase 4 (preferences, highlighting, installed branding)
 
-Approved 2026-12-11 (ADR 0016). Not committed; no version bump, tag or release.
+Approved 2026-12-11 (ADR 0016); merged in PR #14 (`cb1954c`), plan task 1124; no version bump,
+tag or release.
 
 | ID | Item | Implementation | Status | Missing / concerns | Verification |
 |---|---|---|---|---|---|
@@ -331,8 +363,8 @@ Approved 2026-12-11 (ADR 0016). Not committed; no version bump, tag or release.
 | SD4.3 | Preferences | `preferences.rs` (6 values, hand-written `key = value` subset, 16 KiB bound, tolerant reader, per-platform location); debounced (400 ms) off-thread saves with a generation gate; save before close; Reset to defaults; responsive collapse not persisted; Warning status level | COMPLETE | – | `preferences` unit tests (9) and `app/tests.rs` `persistence` (11); see TESTING.md |
 | SD4.4 | Production icons | `assets/icons/` regenerated from `assets/brand/` with `tools/icon-gen` (preview byte-identical to the approved one) | COMPLETE | – | file sizes and preview compared |
 | SD4.5 | Windows executable resources | `build.rs` + build-only `embed-resource` 3.0.12: icon, VERSIONINFO (ProductName/FileDescription SyntaxDesk, OriginalFilename `jsonfmt-gui.exe`, version from Cargo.toml) | COMPLETE | – | `tests/resources.rs` (every `icon.ico` image and the version strings are in the exe); `(Get-Item).VersionInfo` and the extracted icon checked by hand on Windows 11 |
-| SD4.6 | Packaging metadata | `product-name = "SyntaxDesk"`; Debian `package-name = "json-formatter"` pinned (the published v0.2.1 control file says `Package: json-formatter`; docs said `jsonfmt-gui`, corrected); desktop file stays `jsonfmt-gui.desktop`; installer icon; Homebrew cask `SyntaxDesk.app` (token unchanged, zap removes the preferences); WinGet PackageName SyntaxDesk + AppsAndFeaturesEntries (identifier unchanged); DMG volume SyntaxDesk | NEEDS REVIEW | macOS `.app`/DMG and Linux `.deb` not built here (Windows only) | `tests/resources.rs`; Windows installer built locally |
-| SD4.7 | Installer migration | NSIS template copied from cargo-packager 0.11.8 (`packaging/nsis/`, MIT) with 4 marked changes: remove a validated JSON Formatter v0.2.x install only after the new one is complete (every file and registry value written; Phase 5 gate), shortcuts without explicit AppUserModelID, uninstaller icon | NEEDS REVIEW | **not run on any machine yet**: needs the CI job `installer-windows` (added, not triggered) or a disposable VM | `makensis` compiles it; `scripts/test-installer-migration-windows.ps1` (upgrade, unexpected folder/publisher, failing old uninstaller, reinstall, uninstall keeps preferences) |
+| SD4.6 | Packaging metadata | `product-name = "SyntaxDesk"`; Debian `package-name = "json-formatter"` pinned (the published v0.2.1 control file says `Package: json-formatter`; docs said `jsonfmt-gui`, corrected); desktop file stays `jsonfmt-gui.desktop`; installer icon; Homebrew cask `SyntaxDesk.app` (token unchanged, zap removes the preferences); WinGet PackageName SyntaxDesk + AppsAndFeaturesEntries (identifier unchanged); DMG volume SyntaxDesk | COMPLETE (CI, 2026-12-16) | observed on desktops only through MANUAL_QA.md B/C (not started) | `tests/resources.rs`; Windows installer built locally; CI run 48825489145: `packages` built and verified the Linux `.deb` and both macOS `.app`/`.dmg` with identifier and icon checks |
+| SD4.7 | Installer migration | NSIS template copied from cargo-packager 0.11.8 (`packaging/nsis/`, MIT) with 4 marked changes: remove a validated JSON Formatter v0.2.x install only after the new one is complete (every file and registry value written; Phase 5 gate), shortcuts without explicit AppUserModelID, uninstaller icon | COMPLETE (CI, 2026-12-16) | run only on a GitHub Windows Server runner, not on a person's machine (MANUAL_QA.md B) | CI run 48825489145 `installer (Windows)`: migration test passed (upgrade from the signed v0.2.1 setup, reinstall, uninstall keeps settings, three "left alone" cases, incomplete install, failing old uninstaller); `makensis` compiles it; `scripts/test-installer-migration-windows.ps1` (upgrade, unexpected folder/publisher, failing old uninstaller, reinstall, uninstall keeps preferences) |
 | SD4.8 | Scripts and updater | `install.ps1` knows both folders and finds the installed version's folder; `install.sh` installs `SyntaxDesk.app`, falls back to `JSON Formatter.app` for v0.2.x images, removes the old bundle it installed; updater steps say SyntaxDesk; smoke and e2e scripts use the new folder | COMPLETE | e2e scripts run only in the release workflow | `test-install.ps1` 54/54 in PowerShell 7 and 5.1; `test-install.sh` 94/94 (new rename tests); core update tests |
 | SD4.9 | Branding texts | `jsonfmt-gui --help` header, update-dialog refusal, docs, README, INSTALL, TROUBLESHOOTING, CLI.md, PRIVACY | COMPLETE | `jsonfmt-gui --version`, `jsonfmt --version`, the update headline "JSON Formatter X is up to date" and the release title are unchanged (compatibility / release decision) | launch test pins `--version` and the help header |
 | SD4.10 | Screenshots and verification | `assets/design/screenshots/phase4/` (01–09 rendered by `shell_screenshots --phase4`; 10 the dev build's own window with its title-bar icon) | NEEDS REVIEW | installed-application branding (Start menu, taskbar, pinning, Alt+Tab, Explorer, Installed apps, installer and uninstaller UI, macOS, Linux) **not observed**: no disposable machine; manual click-through of the new controls **not performed** (no desktop-automation tool in this session), so those behaviours rest on state and view tests only | images reviewed |
@@ -383,27 +415,33 @@ maintainer's installed application.
 
 ### v0.3.0: SyntaxDesk modernization, Phase 5 (validation and refinement)
 
-Approved 2026-12-11. Not committed; no version bump, tag or release. **Milestone status:
-implementation complete with validation pending** (the pending items need GitHub CI runs of
-this branch or a disposable machine; see SD5.3, SD5.5–SD5.8).
+Approved 2026-12-11; merged in PR #14 (`cb1954c`), plan task 1125; no version bump, tag or
+release. **Milestone status: implementation complete; automated validation passed; manual
+validation pending.** CI run 48825489145 (push to `main`, `cb1954c`, 2026-12-11; checked
+2026-12-16) passed all 13 jobs, including `installer (Windows)` (installer test, migration
+test: all 10 scenarios, branding evidence) and `packages` on Linux, macOS arm64 and macOS x64.
+Its artifact `installer-windows-branding-evidence` holds the captured screenshots; they still
+need a person's review (two were looked at on 2026-12-16: the desktop shortcut and the running
+app's title bar and taskbar show the SyntaxDesk logo, and no JSON Formatter shortcut). Manual
+QA (SD5.8) has not started.
 
 | ID | Item | Implementation | Status | Missing / concerns | Verification |
 |---|---|---|---|---|---|
 | SD5.1 | Dependency advisories | serde_json 1.0.154 → 1.0.157 (RUSTSEC-2026-0649, -0650, -0659; the affected `raw_value` feature and `bool`-keyed maps are not used); serde/serde_core/serde_derive 1.0.229 (yanked) → 1.0.230; ttf-parser (unmaintained, RUSTSEC-2026-0192) replaced by `skrifa` 0.42 in the GUI's icon-font tests (dev-only; already in the lock file through iced); jsonschema 0.64.1 → 0.65.0 (dev-only; 0.64.1 no longer compiled against serde_json 1.0.157's `arbitrary_precision`) | COMPLETE | ttf-parser remains a transitive dependency of iced (outside the `unmaintained = "workspace"` scope); narrow `cargo update -p … --precise` only | `cargo deny --locked check`: advisories, bans, licenses, sources ok; full gate |
 | SD5.2 | Branding texts | update headline "SyntaxDesk X is up to date", release title "SyntaxDesk vX", CLI.md intro, release-notes macOS line; the release key label, `--version` outputs, identifiers and historical texts unchanged on purpose | COMPLETE | – | core, CLI unit and `tests/update.rs` pin the headline |
-| SD5.3 | Installer migration hardening | the old installation is removed only when every file and registry value of the new one was written (NSIS silently "ignores" an unwritable file); otherwise a warning and the old one is kept. Migration test script: fresh install, `/NS`, unrelated installs kept, missing old uninstaller, incomplete install and recovery. CI job `installer-windows` uses the **signed published v0.2.1 setup** (verified against `SHA256SUMS.sig` with the repository key) | NEEDS REVIEW | **not yet run on GitHub** | NSIS error-flag behaviour reproduced locally with a minimal installer; installer compiles; script parses in PowerShell 5.1 |
+| SD5.3 | Installer migration hardening | the old installation is removed only when every file and registry value of the new one was written (NSIS silently "ignores" an unwritable file); otherwise a warning and the old one is kept. Migration test script: fresh install, `/NS`, unrelated installs kept, missing old uninstaller, incomplete install and recovery. CI job `installer-windows` uses the **signed published v0.2.1 setup** (verified against `SHA256SUMS.sig` with the repository key) | COMPLETE (CI, 2026-12-16) | – | CI run 48825489145: "incomplete new install: the old installation is kept, a later run finishes" and "old uninstaller fails: SyntaxDesk stays installed" passed; NSIS error-flag behaviour reproduced locally with a minimal installer; installer compiles; script parses in PowerShell 5.1 |
 | SD5.4 | Linux portable icon | the Linux portable archive ships `jsonfmt-gui.png` (256 px); `install.sh` points the desktop entry at it, falls back to `accessories-text-editor` for older archives; verifier expects it | COMPLETE (scripts) | not observed on a Linux desktop; desktop environments may cache icons until the next login | `test-install.sh` 99/99, `test-release-verify.sh` 39/39, archive built with stand-in binaries |
-| SD5.5 | Installed branding evidence | `scripts/capture-installed-branding-windows.ps1` (CI or `-DisposableMachine` only): installer page, saved icons, desktop, title bar and taskbar, Alt+Tab, Start menu, Explorer, Installed apps, Programs and Features, uninstaller page; artifact uploaded by `installer-windows` | NEEDS REVIEW | **no installed-application screenshot exists yet**; pinning, grouping (AUMID) and macOS/Linux need [MANUAL_QA.md](MANUAL_QA.md) section B/C | – |
-| SD5.6 | Cross-platform packages | CI job `packages` (Linux `.deb`, macOS arm64 and x64 `.app`/`.dmg`): release scripts, release verifier with GUI launch, identifier and icon checks, `.deb` install/remove | NEEDS REVIEW | **not yet run**; macOS and Linux results are unverified | – |
+| SD5.5 | Installed branding evidence | `scripts/capture-installed-branding-windows.ps1` (CI or `-DisposableMachine` only): installer page, saved icons, desktop, title bar and taskbar, Alt+Tab, Start menu, Explorer, Installed apps, Programs and Features, uninstaller page; artifact uploaded by `installer-windows` | NEEDS REVIEW | screenshots exist but await a person's review; Settings > Installed apps is "unsupported" on the Windows Server runner; pinning, grouping (AUMID) and macOS/Linux need [MANUAL_QA.md](MANUAL_QA.md) section B/C | CI run 48825489145, artifact `installer-windows-branding-evidence`: installer welcome and next page, desktop shortcut, title bar and taskbar (window title "Untitled — SyntaxDesk"), Alt+Tab, Start menu, Explorer, Programs and Features, uninstaller captured |
+| SD5.6 | Cross-platform packages | CI job `packages` (Linux `.deb`, macOS arm64 and x64 `.app`/`.dmg`): release scripts, release verifier with GUI launch, identifier and icon checks, `.deb` install/remove | COMPLETE (CI, 2026-12-16) | automated only: GUI start checked as "keeps running" on GitHub runners; desktops not observed (MANUAL_QA.md C) | CI run 48825489145: `packages` (Linux), (macOS arm64), (macOS x64) passed |
 | SD5.7 | UI review against UI2 | fixed: Ctrl+K hint in the empty search field; thin scrollbar on the collapsed rail (the default covered icons at 640×420). Line-number gutter and native title bar remain documented deviations | COMPLETE | – | `assets/design/screenshots/phase5/`; full gate |
 | SD5.8 | Manual QA | [MANUAL_QA.md](MANUAL_QA.md): A1–A41 (development build, isolated settings), B1–B19 (disposable Windows VM), C1–C4 (macOS, Linux) | NOT STARTED | needs a person at a desktop; OS theme change left to the maintainer | – |
 | SD5.9 | Settings review | `preferences.rs` and PRIVACY.md reviewed; only the 6 display preferences are stored; release builds read `%APPDATA%\SyntaxDesk\settings.toml` and launches without changes wrote nothing | COMPLETE | – | `preferences` and `persistence` tests; observed on this machine |
-| SD5.12 | First CI run (PR #14, run 48779599722, commit 566ffdf) | 7 of 13 jobs failed, from 4 causes, fixed afterwards: (1) `tests/resources.rs` helpers used only by the Windows test were dead code on Linux/macOS (`-D warnings`; broke fmt + clippy, test ubuntu/macOS, coverage) → `#[cfg(windows)]`; (2) `owned_ttf_parser` 0.25.1 was yanked upstream (also affects `main`) → 0.25.3; (3) the migration test installed v0.2.1 without `/D`, so after the custom-folder scenario the old installer reused that folder (it remembers it in `HKCU\Software\Zuhaib Sohail\JSON Formatter`) and the "unexpected publisher" check looked in the wrong folder; the installer behaved correctly → the test always passes `/D` and checks where v0.2.1 landed; (4) the `.deb` listing has no `./` prefix → the CI check accepts both | NEEDS REVIEW | fixes verified locally only (gate, cargo deny, script parse); needs a new CI run. Passed in this run: test (windows-latest), MSRV, headless CLI, release scripts, packages (both macOS); installer-windows passed fresh install, /NS, upgrade, reinstall, uninstall and the custom-folder scenario before stopping | `gh pr checks 14` |
-| SD5.13 | Second CI run (run 48789796314, commit c939b3f) and fixes | 6 jobs failed, from 2 causes. **(1)** fmt + clippy, test (ubuntu), MSRV, coverage and packages (Linux) all stopped at `error[E0616]: field 'face' of struct 'PreParsedSubtables' is private` in `ab_glyph` 0.2.32: the SD5.12 update of `owned_ttf_parser` to 0.25.3 needs `ab_glyph` 0.2.33 (compiled only on Linux: `iced` → `winit` → `sctk-adwaita` → `ab_glyph`; the Windows gate never builds it). Fix: `cargo update -p ab_glyph --precise 0.2.33`, the only `Cargo.lock` change. Isolated builds of `ab_glyph` + `owned_ttf_parser` on Windows (scratch crate, stable 1.99.1 and 1.92): 0.2.32 + 0.25.3 and 0.2.32 + 0.25.2 fail with E0616, 0.2.33 + 0.25.3 builds. **(2)** packages (macOS arm64): `hdiutil create -quiet` exited 1 with its message suppressed (cause unknown; the same script passed on x64 in this run and on arm64 in the previous one) → `package-dmg.sh` shows hdiutil's output and makes up to 3 attempts (10 s apart, partial image removed each time, a final failure still fails). Also: the branding step crashed at `ms-settings:` (no handler on Windows Server) and hid it with `continue-on-error`; its screenshots showed the default NSIS welcome artwork and a "JSON Formatter" desktop shortcut left over from the migration test (see SD5.14) | NEEDS REVIEW | fixes verified on Windows and in the isolated builds above; the Linux jobs and the macOS DMG need the next CI run | `scripts/test-release-verify.sh` (49, incl. 10 `package-dmg.sh` cases with fake tools); `cargo deny`; gate |
-| SD5.14 | Installer artwork, branding evidence, desktop-shortcut checks | **Artwork:** `tools/icon-gen` renders `assets/icons/installer-sidebar.bmp` (164×314) and `installer-header.bmp` (150×57), 24-bit, Midnight Dark background, the approved logo unchanged, "SyntaxDesk" in Segoe UI Semibold; cargo-packager `sidebar-image`/`header-image`; template change 5 `MUI_HEADERIMAGE_RIGHT`; preview `assets/design/installer-artwork-preview.png`. **Evidence script:** every section separate with bounded waits; results *captured / unsupported / failed* in `README.txt` and the job summary; the step fails only when essential evidence is missing (installer, desktop shortcut, running app, Explorer; Start menu where present); no `continue-on-error`; adds the installer's next page (header artwork) and lists desktop shortcuts present before installing. **Shortcut:** cause not yet determined from the evidence: the v0.2.1 uninstaller deletes `JSON Formatter.lnk` by name and continues past locked files, so neither a normal upgrade nor the failed-uninstaller scenario should leave it, and the v0.2.x executable has no icon, so a generic icon does not prove a missing target. The migration test now checks the desktop after every scenario: the v0.2.1 fixture created its shortcut; after a successful upgrade the old shortcut is gone, the SyntaxDesk one points to the new app, and two user shortcuts (another program; the old app under another name) survive; installations left alone keep their shortcut; the failed-uninstaller scenario logs what the old uninstaller left; every scenario must end with neither shortcut present. SyntaxDesk itself deletes no shortcuts | NEEDS REVIEW | the next `installer-windows` run identifies the shortcut's origin (an installer defect only if the successful-upgrade check fails); taskbar pinning/grouping and Settings > Installed apps remain unverified (Server runner) | installer built locally with the artwork; `resources.rs` `installer_artwork_is_configured_and_has_the_modern_ui_format`; icon-gen tests (8); scripts parse in PowerShell 5.1 and 7 |
-| SD5.15 | Third CI run (run 48811747116, commit 59dcce1) and fixes | 10 of 13 jobs passed, including every job SD5.13 fixed (the five `ab_glyph` jobs, macOS arm64 packages). 3 failed, each at a step that had not run before: **(1)** fmt + clippy, rustdoc: `/// … (https://lucide.dev/icons/<name>)` in `ui/icons.rs` is a bare URL plus an unclosed HTML tag under `RUSTDOCFLAGS=-D warnings`; the local gate does not run `cargo doc`, which reports the same two errors on Windows → `[Lucide icon library](https://lucide.dev/icons/)`. **(2)** installer (Windows), migration test, custom-folder scenario: the fixture check added in SD5.14 compared the shortcut target with `%TEMP%\…`, which is an 8.3 path on the runner (`RUNNER~1`), while Windows stores shortcut targets in long form; reproduced on Windows → `Expected-Target` expands the expected path (`Get-Item`) before the exact comparison, in all five legacy-shortcut checks. Not an installer defect. **(3)** packages (Linux): `tar -tzf … \| grep -q` under the job's `bash -eo pipefail`: grep exits at the first match, tar then fails with "stdout: write error" (exit 2); reproduced in Git Bash → the listing is written to a file, then searched | NEEDS REVIEW | fixes verified on Windows; the three jobs need the next CI run; the desktop-shortcut origin (SD5.14) is still open, because the migration test stopped before its later scenarios | `release_workflows.rs` `no_workflow_pipes_an_archive_listing_into_an_early_exiting_consumer` (fails on the old line); strict `cargo doc`; short-path shortcut check in PowerShell 5.1 and 7 |
+| SD5.12 | First CI run (PR #14, run 48779599722, commit 566ffdf) | 7 of 13 jobs failed, from 4 causes, fixed afterwards: (1) `tests/resources.rs` helpers used only by the Windows test were dead code on Linux/macOS (`-D warnings`; broke fmt + clippy, test ubuntu/macOS, coverage) → `#[cfg(windows)]`; (2) `owned_ttf_parser` 0.25.1 was yanked upstream (also affects `main`) → 0.25.3; (3) the migration test installed v0.2.1 without `/D`, so after the custom-folder scenario the old installer reused that folder (it remembers it in `HKCU\Software\Zuhaib Sohail\JSON Formatter`) and the "unexpected publisher" check looked in the wrong folder; the installer behaved correctly → the test always passes `/D` and checks where v0.2.1 landed; (4) the `.deb` listing has no `./` prefix → the CI check accepts both | COMPLETE (2026-12-16) | the fixes passed CI runs 48811747116 and 48825489145. Passed in this run: test (windows-latest), MSRV, headless CLI, release scripts, packages (both macOS); installer-windows passed fresh install, /NS, upgrade, reinstall, uninstall and the custom-folder scenario before stopping | `gh pr checks 14` |
+| SD5.13 | Second CI run (run 48789796314, commit c939b3f) and fixes | 6 jobs failed, from 2 causes. **(1)** fmt + clippy, test (ubuntu), MSRV, coverage and packages (Linux) all stopped at `error[E0616]: field 'face' of struct 'PreParsedSubtables' is private` in `ab_glyph` 0.2.32: the SD5.12 update of `owned_ttf_parser` to 0.25.3 needs `ab_glyph` 0.2.33 (compiled only on Linux: `iced` → `winit` → `sctk-adwaita` → `ab_glyph`; the Windows gate never builds it). Fix: `cargo update -p ab_glyph --precise 0.2.33`, the only `Cargo.lock` change. Isolated builds of `ab_glyph` + `owned_ttf_parser` on Windows (scratch crate, stable 1.99.1 and 1.92): 0.2.32 + 0.25.3 and 0.2.32 + 0.25.2 fail with E0616, 0.2.33 + 0.25.3 builds. **(2)** packages (macOS arm64): `hdiutil create -quiet` exited 1 with its message suppressed (cause unknown; the same script passed on x64 in this run and on arm64 in the previous one) → `package-dmg.sh` shows hdiutil's output and makes up to 3 attempts (10 s apart, partial image removed each time, a final failure still fails). Also: the branding step crashed at `ms-settings:` (no handler on Windows Server) and hid it with `continue-on-error`; its screenshots showed the default NSIS welcome artwork and a "JSON Formatter" desktop shortcut left over from the migration test (see SD5.14) | COMPLETE (2026-12-16) | the five Linux jobs and the macOS arm64 DMG passed CI run 48811747116 and again 48825489145 | `scripts/test-release-verify.sh` (49, incl. 10 `package-dmg.sh` cases with fake tools); `cargo deny`; gate |
+| SD5.14 | Installer artwork, branding evidence, desktop-shortcut checks | **Artwork:** `tools/icon-gen` renders `assets/icons/installer-sidebar.bmp` (164×314) and `installer-header.bmp` (150×57), 24-bit, Midnight Dark background, the approved logo unchanged, "SyntaxDesk" in Segoe UI Semibold; cargo-packager `sidebar-image`/`header-image`; template change 5 `MUI_HEADERIMAGE_RIGHT`; preview `assets/design/installer-artwork-preview.png`. **Evidence script:** every section separate with bounded waits; results *captured / unsupported / failed* in `README.txt` and the job summary; the step fails only when essential evidence is missing (installer, desktop shortcut, running app, Explorer; Start menu where present); no `continue-on-error`; adds the installer's next page (header artwork) and lists desktop shortcuts present before installing. **Shortcut:** cause not yet determined from the evidence: the v0.2.1 uninstaller deletes `JSON Formatter.lnk` by name and continues past locked files, so neither a normal upgrade nor the failed-uninstaller scenario should leave it, and the v0.2.x executable has no icon, so a generic icon does not prove a missing target. The migration test now checks the desktop after every scenario: the v0.2.1 fixture created its shortcut; after a successful upgrade the old shortcut is gone, the SyntaxDesk one points to the new app, and two user shortcuts (another program; the old app under another name) survive; installations left alone keep their shortcut; the failed-uninstaller scenario logs what the old uninstaller left; every scenario must end with neither shortcut present. SyntaxDesk itself deletes no shortcuts | NEEDS REVIEW | shortcut: CI run 48825489145 ran every migration scenario with the desktop checks and passed (after the failed old uninstall no `JSON Formatter.lnk` remained), so the successful-upgrade path leaves no old shortcut; the artwork in the captured installer pages awaits a person's review; taskbar pinning/grouping and Settings > Installed apps remain unverified (Server runner) | installer built locally with the artwork; `resources.rs` `installer_artwork_is_configured_and_has_the_modern_ui_format`; icon-gen tests (8); scripts parse in PowerShell 5.1 and 7 |
+| SD5.15 | Third CI run (run 48811747116, commit 59dcce1) and fixes | 10 of 13 jobs passed, including every job SD5.13 fixed (the five `ab_glyph` jobs, macOS arm64 packages). 3 failed, each at a step that had not run before: **(1)** fmt + clippy, rustdoc: `/// … (https://lucide.dev/icons/<name>)` in `ui/icons.rs` is a bare URL plus an unclosed HTML tag under `RUSTDOCFLAGS=-D warnings`; the local gate does not run `cargo doc`, which reports the same two errors on Windows → `[Lucide icon library](https://lucide.dev/icons/)`. **(2)** installer (Windows), migration test, custom-folder scenario: the fixture check added in SD5.14 compared the shortcut target with `%TEMP%\…`, which is an 8.3 path on the runner (`RUNNER~1`), while Windows stores shortcut targets in long form; reproduced on Windows → `Expected-Target` expands the expected path (`Get-Item`) before the exact comparison, in all five legacy-shortcut checks. Not an installer defect. **(3)** packages (Linux): `tar -tzf … \| grep -q` under the job's `bash -eo pipefail`: grep exits at the first match, tar then fails with "stdout: write error" (exit 2); reproduced in Git Bash → the listing is written to a file, then searched | COMPLETE (2026-12-16) | the three jobs passed CI run 48825489145 (commit `b751c7a`, merged as `cb1954c`) | `release_workflows.rs` `no_workflow_pipes_an_archive_listing_into_an_early_exiting_consumer` (fails on the old line); strict `cargo doc`; short-path shortcut check in PowerShell 5.1 and 7 |
 | SD5.11 | Simplified update notification | the update dialog no longer renders release notes: *A new update is available* (installed and latest versions, Later / Update instructions / Open GitHub Releases), *You're up to date* (version, OK), titled failure states, *Checking…*; *Update instructions* per platform and installation from core `terminal_update` (install scripts only for their default locations and stable releases, package-manager commands, the `.deb` command, otherwise the existing download steps or the installation guide) with Copy command. Checking, comparison, eligibility, link checks, CLI output and `--json` unchanged; `UPDATE_GUIDE` is the one new address the app may open | COMPLETE (Windows-rendered) | the commands are documented mechanisms but were not executed in this review; macOS/Linux rendering not observed | core `terminal_update_names_only_documented_mechanisms`; GUI `view/tests.rs` `update_dialog` (7: versions and official link, release description never shown, up to date, instructions per method, failures and checking, About, both themes); `app/tests.rs` (instructions state, guide link); `effects.rs` link guard; `assets/design/screenshots/update-dialog/` |
-| SD5.10 | Ignored tests | `generation` TypeScript compile (needs Deno): **passed** 2026-12-11; `jsonpath_cts` against the current official suite (`cts.json` downloaded 2026-12-11, SHA-256 `9041d15d…eede858`): **681 passed, 2 failed, 70 skipped**. Both failures are upstream cases added since 2026-12-02: whitespace inside a singular-query segment in a filter (`$[?@[ 0 ] == 1]`, `$[?@['a' ] == 1]`) must be rejected; jsonfmt accepts it. Existing parser gap (JSONPath code unchanged in this milestone), not a regression: the unchanged `main` (6261c24) gives the same 681/2/70 with the same file (upstream blob `ed4f057`, last changed in upstream commit `9c3681e`, 2026-12-09) | NEEDS REVIEW | fix in the JSONPath parser as a separate task (out of the UI milestone's scope) | `JSONFMT_CTS=… cargo test -p jsonfmt-core --test jsonpath_cts -- --ignored` | `cargo test -p jsonfmt-core --test generation -- --ignored` |
+| SD5.10 | Ignored tests | `generation` TypeScript compile (needs Deno): **passed** 2026-12-11; `jsonpath_cts` against the current official suite (`cts.json` downloaded 2026-12-11, SHA-256 `9041d15d…eede858`): **681 passed, 2 failed, 70 skipped**. Both failures are upstream cases added since 2026-12-02: whitespace inside a singular-query segment in a filter (`$[?@[ 0 ] == 1]`, `$[?@['a' ] == 1]`) must be rejected; jsonfmt accepts it. Existing parser gap (JSONPath code unchanged in this milestone), not a regression: the unchanged `main` (6261c24) gives the same 681/2/70 with the same file (upstream blob `ed4f057`, last changed in upstream commit `9c3681e`, 2026-12-09) | NEEDS REVIEW | fix in the JSONPath parser under task 1059 (out of the UI milestone's scope) | `JSONFMT_CTS=… cargo test -p jsonfmt-core --test jsonpath_cts -- --ignored` | `cargo test -p jsonfmt-core --test generation -- --ignored` |
 
 **Phase 5 measurements (2026-12-11, Windows 11 x64, release builds, this machine; the visible
 window found by title, the first frame by `PrintWindow` showing more than a few colours):**
@@ -426,26 +464,77 @@ the app icon for its desktop entry. The update dialog is simpler: it shows the i
 the GitHub release page and gives the update command or steps for your installation; the full
 release notes stay on GitHub.
 
+### SyntaxDesk v0.3.0 plan (tasks 1121–1138)
+
+Added to the plan workbook on 2026-12-16 (release "SyntaxDesk v0.3.0"; earlier releases keep
+their "jsonfmt …" names). 1121–1125 record the **merged** modernization, one task per phase,
+with the `SDx.y` items above as their evidence; their estimates (3 units each, 15 in all) are
+**historical effort already spent**. 1126–1138 are **new, not started**; their estimates (32
+units) are remaining effort. Existing IDs continue where the work already had one: the JSONPath
+compliance defect is 1059, large-document performance 1040, benchmarks 1076, install and upgrade
+evidence 1047 and 1087, manual QA the existing TESTING.md/MANUAL_QA.md items. Every new feature
+task also has these acceptance criteria: SPEC.md/CLI.md/GUI.md updated; unit, integration,
+golden and property tests; CLI black-box and CLI/GUI parity tests; GUI state and view tests;
+architecture tests and `cargo deny` clean; full gate and CI green; screenshots of new UI only;
+MANUAL_QA.md rows added. Decisions marked *pending* are not approved.
+
+| ID | Task | Implementation | Status | Missing / concerns | Verification |
+|---|---|---|---|---|---|
+| 1121 | SyntaxDesk: design system and brand assets (Phase 1) | SD1.1–SD1.4, ADR 0015, docs/DESIGN_SYSTEM.md; merged in PR #14 | NEEDS REVIEW | SD1.1–SD1.4 rendering on macOS/Linux not observed; manual QA (SD5.8) | token, icon and generator tests in the gate; CI run 48825489145 |
+| 1122 | SyntaxDesk: application shell (Phase 2) | SD2.1–SD2.9 | NEEDS REVIEW | interactive checks by hand (menus, divider, live resize, OS theme change) | shell, view and shortcut tests; screenshots |
+| 1123 | SyntaxDesk: tool workspaces (Phase 3) | SD3.1–SD3.10 | NEEDS REVIEW | interactive checks by hand | workspace tests; screenshots |
+| 1124 | SyntaxDesk: preferences, highlighting and installed branding (Phase 4) | SD4.1–SD4.10, ADR 0016 | NEEDS REVIEW | SD4.10: installed branding reviewed by a person, macOS and Linux desktops | CI run 48825489145 (installer, migration, packages) |
+| 1125 | SyntaxDesk: validation and refinement (Phase 5) | SD5.1–SD5.15 | PARTIAL | SD5.8 manual QA (MANUAL_QA.md A1–A41, B1–B19, C1–C4) not started; SD5.5/SD5.14 screenshots await review; SD5.10 depends on the 1059 fix | CI run 48825489145, 13/13 jobs |
+| 1126 | Linux release build compatibility | move the Linux release build off `ubuntu-22.04` (runner retirement 2027-04-17) without raising the glibc floor | NOT STARTED | build approach (container vs. other) pending approval; depends on 1085, 1120 | AC: both Linux binaries use no `GLIBC_` symbol newer than 2.35 (new automated check); the `.deb` passes `scripts/test-deb-clean.sh` in `ubuntu:22.04`; asset names, Depends and package `json-formatter` unchanged; release dry run and CI `packages` green; no job left on `ubuntu-22.04` |
+| 1127 | CI reliability and optimization | the milestone agreed 2026-12-11 (below) | NOT STARTED | ruleset and required-check changes need the maintainer; depends on 1006, 1106 | AC: every required check still reports; no ruleset change; expensive jobs path-filtered on PRs but always on `main`, weekly and before releases; a weekly run includes the CTS at the pinned revision and checksum; a local full-check mode exists |
+| 1128 | JSON Lines / NDJSON | validate, format/minify per record, convert JSONL ↔ array | NOT STARTED | CLI shape and ADR 0017 pending | AC: per-record validation with line numbers; exact JSONL ↔ array conversion; minify per record; CRLF and a final newline accepted; limits apply; a 10 MB input meets the thresholds |
+| 1129 | Conservative JSON repair | an approved closed list of repairs | NOT STARTED | the list of repairs pending approval; depends on 1022 | AC: only the approved repairs; each reported with line and column, never content; output passes the strict parser; idempotent; valid input byte-identical; unrepairable input is invalid input with a location; duplicate keys (D6) stay errors |
+| 1130 | Apply JSON Patch (RFC 6902) and JSON Merge Patch (RFC 7396) | core apply functions, CLI and GUI entry | NOT STARTED | CLI contract pending; depends on 1060 | AC: RFC 6902 and RFC 7396 appendix examples; atomic application; a failed operation names its index; numbers compared via `domain/number.rs`; property test that applying the diff's JSON Patch reproduces the target (replaces the test helper in `tests/properties.rs`) |
+| 1131 | Sensitive data redaction | redact values by key name or JSONPath | NOT STARTED | rule syntax pending; depends on 1059 and its compliance fix | AC: matches at any depth, including subtrees; JSONPath via 1059; count-only report; no original value in the output (property test); rules never persisted; documented as best-effort |
+| 1132 | Import architecture and CSV → JSON | import direction in the engine, first importer CSV | NOT STARTED | ADR 0017 (import architecture) and the CSV dependency decision pending; depends on 1067 | AC: ADR 0017 accepted; RFC 4180 with header, type and delimiter options; duplicate headers and ragged rows are errors with a row number; round trip of flat string records |
+| 1133 | YAML → JSON | second importer | NOT STARTED | YAML dependency (ADR 0018) and the multi-document rule pending; depends on 1132 | AC: YAML 1.2 core schema; exact number text; bounded aliases; custom tags, complex keys and `.nan`/`.inf` are conversion errors; multi-document rule per decision; round-trip property test |
+| 1134 | C# type generator | like the TypeScript generator | NOT STARTED | naming conventions pending; depends on 1058 | AC: deterministic output with the TypeScript generator's inference and header; opt-in `dotnet build` check; reserved words and non-identifier keys handled |
+| 1135 | Python type generator | like 1134 | NOT STARTED | target form (dataclasses, TypedDict, …) pending; depends on 1058 | AC: as 1134, with an opt-in `py_compile` + `mypy` check |
+| 1136 | Rust type generator | like 1134 | NOT STARTED | conventions (serde attributes) pending; depends on 1058 | AC: as 1134, with an opt-in `cargo check` |
+| 1137 | Find and Replace | spike first (iced 0.14 `text_editor` selection and scrolling) | NOT STARTED | feasibility and shortcuts pending the spike; Replace may be dropped after it; depends on 1037, 1075 | AC: spike go/no-go recorded; Cmd/Ctrl+F; match case; next/previous; match count; preview limitation labelled; Esc closes; no existing shortcut changed; Replace only in the editable input (≤ 2 MiB); Replace All asks for confirmation and says it cannot be undone; input marked unsaved and results stale |
+| 1138 | Publish SyntaxDesk v0.3.0 | version 0.3.0, release candidate, release | NOT STARTED | Gate 4 signing decision (no waiver approved for v0.3.0); 1117's proposed move to v0.4.0 pending; depends on every v0.3.0 task and on 1047, 1087 | AC: version 0.3.0; CHANGELOG `[0.3.0]` including SyntaxDesk; candidate through `release.yml`; Gates 1–4 with evidence; published through the existing approval step (upgrade evidence belongs to 1047 and 1087) |
+
+Dependencies of 1121–1125: 1121 on 1045 (released app), 1122 on 1121, 1123 on 1122, 1124 on
+1123, 1125 on 1124. Priorities: 1126 and 1138 high; 1133–1136 low; the others medium.
+
+**Pending decisions (not approved; recorded, not acted on):** 1117 stays in v0.3.0 with a
+proposed move to v0.4.0; signing and notarization (1054, 1055) and whether v0.3.0 needs a
+Gate 4 waiver; Homebrew and WinGet publication (1049–1053); CSV and YAML dependencies; CLI
+contracts of 1128–1133; ADR 0017 and ADR 0018; generator conventions (1134–1136); Find/Replace
+feasibility and shortcuts (1137). Acceptance-criteria conflicts found in the reconciliation,
+left unchanged until the maintainer decides: 1063 mentions release notes, which SD5.11 removed
+from the update dialog; 1117 requires 1054/1055 while ADR 0012 also allows an identity built
+into the program; 1047, 1087 and RELEASE_CHECKLIST post-release item 9 share the same upgrade
+evidence; 1040's 10 MB criterion cannot be met without a virtualized viewer; 1075 is limited by
+the toolkit.
+
 ### v0.3.0 backlog
 
 | ID | Task | Implementation | Status | Missing / concerns | Verification |
 |---|---|---|---|---|---|
-| 1117 | Authenticated automatic update installation | New task (2026-12-03, D20): download, verify **origin** (not only `SHA256SUMS`), stage, replace or hand over to the platform installer, roll back. Design constraints in ADR 0012 §5 | NOT STARTED | needs signed releases (Authenticode / notarization, or a minisign/Sigstore identity built into the program), per-platform replacement of a running executable, and must never touch dpkg/Homebrew/WinGet files | – |
+| 1117 | Authenticated automatic update installation | New task (2026-12-03, D20): download, verify **origin** (not only `SHA256SUMS`), stage, replace or hand over to the platform installer, roll back. Design constraints in ADR 0012 §5 | NOT STARTED | needs signed releases (Authenticode / notarization, or a minisign/Sigstore identity built into the program), per-platform replacement of a running executable, and must never touch dpkg/Homebrew/WinGet files; a move to v0.4.0 is proposed, **not approved** (2026-12-16); its design needs approval before any work | – |
 
 Proposed improvements for v0.3.0, recorded at the v0.2.0 feature freeze (2026-12-04). They have
-no task IDs yet, are not part of the v0.2.0 scope, and are counted in no total:
+no task IDs yet, are not part of the v0.2.0 scope, and are counted in no total. Since the plan
+reconciliation of 2026-12-16 they continue under existing or new task IDs, as noted:
 
 - **Virtualized text viewer/editor for large documents:** load only the visible lines, so large
   inputs and outputs can be shown and scrolled completely. Today the iced editor loads its text
   on the UI thread (about 1.3 s per MiB of formatted JSON; BENCHMARKS.md), so v0.2.0 shows
-  1 MiB previews (decision at the freeze: keep 1 MiB, do not raise it).
+  1 MiB previews (decision at the freeze: keep 1 MiB, do not raise it). Tracked under 1040
+  (no custom virtualized editor in v0.3.0).
 - **Larger interactive previews** of large inputs and outputs, once the viewer above exists.
 - **Editor performance for large editable documents:** loading a 2 MiB editable input pauses
-  the window for about 3 s (measured); move or reduce that work.
+  the window for about 3 s (measured); move or reduce that work. Tracked under 1040.
 - **JSONPath compliance gap (before v0.3.0):** reject whitespace inside a singular-query
   segment in a filter (`$[?@[ 0 ] == 1]`, `$[?@['a' ] == 1]`), two upstream CTS cases that
-  fail on `main` and on this branch alike (SD5.10).
-- **CI reliability and optimization milestone** (agreed 2026-12-11, not started; no change to
+  fail on `main` and on this branch alike (SD5.10). Tracked under 1059.
+- **CI reliability and optimization milestone** (task 1127; agreed 2026-12-11, not started; no change to
   rulesets or required checks without the maintainer): keep every PR check that is required
   today; run `installer (Windows)` and `packages` on PRs that touch packaging, icons, installer
   scripts, `Cargo.lock` or the workflow, and always on `main`, weekly and before releases;
@@ -675,30 +764,27 @@ positive control matched all 5 samples.
 ## Handoff: next steps in order
 
 Steps 1–7 of the pre-release handoff (readiness commit, public repository, repository
-settings, Gate 4 waiver, candidate run, final build, publication) are done; the publication is
-recorded in RELEASE_CHECKLIST.md ("v0.2.0 release record"). Remaining, in order:
+settings, Gate 4 waiver, candidate run, final build, publication) are done for v0.2.0 and
+v0.2.1 (release records in RELEASE_CHECKLIST.md); the SyntaxDesk modernization is merged
+(PR #14). Remaining, in order (updated 2026-12-16; nothing below is approved unless it says so):
 
-1. **v0.2.1 (tasks 1118–1120):** review and commit the v0.2.1 changes and let CI pass on all
-   platforms (this includes the public key, created 2026-12-06 and stored as the `release`
-   environment secret); apply the v0.2.1 repository settings (RELEASE_CHECKLIST.md Gate 0);
-   the v0.2.1 Gate 4 waiver is approved (2026-12-06, release owner); then `0.2.1-rc.1`
-   (RELEASE_CHECKLIST.md, "v0.2.1-rc.1") with
-   TESTING.md I1–I7 on real machines, before the final 0.2.1 run and publication (separate
-   approvals).
-2. **Gate 3 with the published v0.2.0 packages** (not done before publication): TESTING.md
-   steps I1–I6, C1–C3 and 1–16 on Windows, macOS and Linux, recorded in a copy of
-   RC_TEST_RECORD.md; completes 1035–1037, 1061, 1062 and the manual parts of 1044, 1047, 1048
-   and 1063. A defect found there goes through the hotfix protocol (0.2.1).
-3. Benchmarks per OS (BENCHMARKS.md); confirm Dependabot alerts and D1–D12.
-4. `Packaging manifests` for 0.2.0 (separate approval) → Homebrew tap (1049, 1050, 1056) →
-   WinGet after the signing decision (1051–1053).
-5. Before 2027-04: move the Linux release build off `ubuntu-22.04` (runner retired 2027-04-17)
-   without raising the glibc 2.35 floor, or decide a new floor (changes D3).
-6. v0.3.0: signing (1054, 1055) and removing the waiver; task 1117 (automatic installation)
-   needs signed releases first (ADR 0012); Windows version resources for the executables
-   (recommendation in RELEASE_CHECKLIST.md); the v0.3.0 proposals above.
-7. Small non-blocking items: RELEASE_CHECKLIST.md, "Post-release tasks" 9 (7 and 8 are fixed in
-   the uncommitted 0.2.1 work).
+1. **Review the v0.3.0 foundation work** on `feature/v0.3.0-development` (plan
+   reconciliation 1121–1138) and decide the pending items in
+   [SyntaxDesk v0.3.0 plan](#syntaxdesk-v030-plan-tasks-11211138).
+2. **Gate 3 with the published packages** (not done for v0.2.0 or v0.2.1): TESTING.md steps
+   I1–I7, C1–C3 and 1–16 on Windows, macOS and Linux, recorded in a copy of RC_TEST_RECORD.md;
+   completes 1035–1037, 1061, 1062, 1119, 1120 and the manual parts of 1044, 1047, 1048 and
+   1063. SyntaxDesk manual QA: MANUAL_QA.md (SD5.8, task 1125).
+3. Apply the remaining v0.2.1 repository settings (RELEASE_CHECKLIST.md Gate 0).
+4. **1126** before 2027-04-17: move the Linux release build off `ubuntu-22.04` without raising
+   the glibc 2.35 floor (approach to be approved).
+5. **1127** CI reliability, then the v0.3.0 features 1128–1137 in the approved order.
+6. Benchmarks per OS (BENCHMARKS.md, 1076); confirm Dependabot alerts and D1–D12.
+7. Signing (1054, 1055) or a decision on Gate 4 for v0.3.0, then **1138** (publish SyntaxDesk
+   v0.3.0). Task 1117 needs signed releases first (ADR 0012); its move to v0.4.0 is proposed.
+8. Homebrew tap (1049, 1050, 1056) and WinGet after the signing decision (1051–1053), separate
+   approval.
+9. Small non-blocking item: RELEASE_CHECKLIST.md, "Post-release tasks" 9 (first true upgrade).
 
 ## Suggested commits
 

@@ -34,17 +34,23 @@ next release.
   2026-12-06T05:48:42Z) and `gh secret list` lists no repository secret. Confirmed by the
   maintainer (not checkable from here): the encrypted offline backup matches the same
   fingerprint and the plain private-key file is deleted.
-- ☐ Public key and the two install scripts committed to `main` (with the v0.2.1 changes;
-  `release-sign.yml` compares the signing key against the committed public key).
-- ☐ Signing on GitHub verified: the `sign` job of the first candidate run (`v0.2.1-rc.1`)
-  signs with the environment secret and the `draft` job verifies `SHA256SUMS.sig` against the
-  committed key. Pending until the candidate runs.
+- ☑ Public key and the two install scripts committed to `main` (with the v0.2.1 changes;
+  `release-sign.yml` compares the signing key against the committed public key). *Evidence:*
+  merged in PR #12; the v0.2.1 release was built from `6261c24` on `main`.
+- ☑ Signing on GitHub verified: the `sign` job signs with the environment secret and the
+  `draft` job verifies `SHA256SUMS.sig` against the committed key. *Evidence:* `Release
+  signing` runs 47639204794 (`v0.2.1-rc.2`) and 47642693514 (`v0.2.1`) succeeded; the published
+  `SHA256SUMS.sig` was re-verified on 2026-12-16 (see the
+  [v0.2.1 release record](#v021-release-record-published-2026-12-06)).
 - ☐ v0.2.1 settings (Repository settings below; found 2026-12-06, read-only): the `release`
   environment still lists `usman-jamil` as a required reviewer next to `ZuhaibSohail163`
   (decided: only `ZuhaibSohail163`); "Protect main" requires 0 approvals and no code-owner
   review while `usman-jamil` has write access, so changes to the signing code could reach
   `main` unreviewed; the "Create release tags" ruleset does not exist yet. Resolve before the
-  first candidate tag.
+  first candidate tag. *Re-read 2026-12-16 (read-only):* the "Create release tags" ruleset is
+  active and "Protect main" now requires code-owner review; still open: `usman-jamil` is a
+  required reviewer of the `release` environment (with write access), "Protect main" requires
+  0 approvals, and *Prevent self-review* is off.
 - ☐ Dependabot alerts enabled: not visible without admin access; confirm in *Settings →
   Advanced Security*. (Version updates are active: Dependabot runs on `main` 2026-12-05.)
 - ☐ Decisions in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md#decisions-to-confirm)
@@ -482,6 +488,26 @@ above (environment, rulesets); the key set up and its public half committed
    v0.2.1-rc.1 --repo ZuhaibSohail163/jsonfmt`, or *Edit → Delete*; the tag stays), and tag the
    new commit `v0.2.1-rc.2`. When the candidate is good, delete its draft and continue with
    step 7 of [Per release](#per-release) (final `v0.2.1` tag at the same commit).
+
+## v0.2.1 release record (published 2026-12-06)
+
+Recorded on 2026-12-16 from the public GitHub API, the workflow runs and the downloaded
+signature files (read-only; nothing was changed on GitHub).
+
+| Item | Result |
+|---|---|
+| Release | [v0.2.1](https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.1) "JSON Formatter v0.2.1", published 2026-12-06 11:22:02 UTC; marked *Latest* |
+| Tag and commit | `v0.2.1` → `6261c242fb2c595e655f98ced9edb17e053b4b84` (merge of PR #13 on `main`); release target is the same full SHA |
+| Assets | 14 = 10 packages + `SHA256SUMS` + `manifest.json` + `SHA256SUMS.sig` + `jsonfmt-release-signing.pub.pem`, with the new names (`jsonfmt-0.2.1-win-x64-setup.exe`, …; [BUILD.md](../BUILD.md#release-assets)) |
+| Signature | `openssl dgst -sha256 -verify jsonfmt-release-signing.pub.pem -signature SHA256SUMS.sig SHA256SUMS` → `Verified OK` (2026-12-16); the published public key is byte-identical to `packaging/release-signing/jsonfmt-release-signing.pub.pem`, fingerprint `cafb5a516eaa3bf45702a07dc361bc1824189fa4cef64b1f5e8f8b3cac1280d6`; `SHA256SUMS` lists the 10 packages |
+| Workflow runs | CI on `main` `6261c24`: 47636701278 ✓ · `Release` `v0.2.1-rc.1`: 47633318009 ✗ (fixed by PR #13) · `v0.2.1-rc.2`: 47637227261 ✓, signing 47639204794 ✓ · `Release` `v0.2.1`: 47640778690 ✓ (all four native builds, incl. the Windows NSIS and Linux `.deb` installer tests, the clean `ubuntu:22.04` `.deb` test and the `install.sh`/`install.ps1` end-to-end tests with this target's packages) · `Release signing` 47642693514 ✓ (gate, provenance, sign, 14-file draft) · `Publish release` 47643306649 ✓ |
+| Left behind | the drafts `v0.2.1-rc.2` and `v0.2.0-rc.1` still exist (not deleted; housekeeping needs approval) |
+
+**Not done (outstanding):** Gate 3 manual tests on every OS (TESTING.md I1–I7, C1–C3, 1–16),
+including the one-step `irm | iex` form in a real interactive window and "Open Anyway" for a
+browser-downloaded app on a real Mac (I7); an install-script upgrade from an earlier signed
+release (first possible with the next release); the update check from installed packages
+reporting a newer version. Tasks 1119 and 1120 therefore stay NEEDS REVIEW.
 
 ## v0.2.0 release record (published 2026-12-05)
 
