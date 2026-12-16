@@ -1,7 +1,9 @@
 //! Parser for RFC 9535 JSONPath queries (grammar in RFC 9535 §2 and
 //! Appendix A). Produces the syntax tree in [`super::ast`]. The parser is
 //! strict: leading or trailing whitespace, non-singular queries in
-//! comparisons, and ill-typed function calls are errors, as the RFC requires.
+//! comparisons (including whitespace inside the brackets of a compared query,
+//! such as `@[ 0 ]`), and ill-typed function calls are errors, as the RFC
+//! requires.
 //!
 //! Deviations, all reported as errors rather than guessed: the `match()` and
 //! `search()` functions (they need an RFC 9485 I-Regexp engine) and unknown
@@ -37,7 +39,7 @@ pub(crate) fn parse(text: &str) -> Result<Query, DomainError> {
         return Err(p.error("a query must start with $"));
     }
     p.pos += 1;
-    let segments = p.segments()?;
+    let (segments, _) = p.segments()?;
     if p.pos < p.chars.len() {
         let blanks_end = p.pos
             + p.chars[p.pos..]
@@ -144,17 +146,27 @@ impl Parser {
     }
 
     /// `*(S segment)`; blanks before a non-segment are left unconsumed.
-    fn segments(&mut self) -> Result<Vec<Segment>, DomainError> {
+    ///
+    /// Also tells whether every child segment in brackets was written without
+    /// blank space inside them, which a singular query requires (RFC 9535
+    /// §2.3.5.1: `name-segment = "[" name-selector "]"`, `index-segment =
+    /// "[" index-selector "]"`, unlike `bracketed-selection`, which allows S).
+    fn segments(&mut self) -> Result<(Vec<Segment>, bool), DomainError> {
         let mut segments = Vec::new();
+        let mut brackets_without_blanks = true;
         loop {
             let save = self.pos;
             self.skip_blank();
             match self.peek() {
-                Some('[') => segments.push(Segment::Child(self.bracketed()?)),
+                Some('[') => {
+                    let (selectors, without_blanks) = self.bracketed()?;
+                    brackets_without_blanks &= without_blanks;
+                    segments.push(Segment::Child(selectors));
+                }
                 Some('.') if self.peek_at(1) == Some('.') => {
                     self.pos += 2;
                     let selectors = match self.peek() {
-                        Some('[') => self.bracketed()?,
+                        Some('[') => self.bracketed()?.0,
                         Some('*') => {
                             self.pos += 1;
                             vec![Selector::Wildcard]
@@ -182,7 +194,7 @@ impl Parser {
                 }
                 _ => {
                     self.pos = save;
-                    return Ok(segments);
+                    return Ok((segments, brackets_without_blanks));
                 }
             }
         }
@@ -196,15 +208,17 @@ impl Parser {
         self.chars[start..self.pos].iter().collect()
     }
 
-    /// `"[" S selector *(S "," S selector) S "]"`
-    fn bracketed(&mut self) -> Result<Vec<Selector>, DomainError> {
+    /// `"[" S selector *(S "," S selector) S "]"`, and whether there was no
+    /// blank space directly inside the brackets or around the commas.
+    fn bracketed(&mut self) -> Result<(Vec<Selector>, bool), DomainError> {
         self.enter()?;
         self.expect('[', "[")?;
         let mut selectors = Vec::new();
+        let mut without_blanks = true;
         loop {
-            self.skip_blank();
+            without_blanks &= !self.skip_any_blank();
             selectors.push(self.selector()?);
-            self.skip_blank();
+            without_blanks &= !self.skip_any_blank();
             if self.eat(',') {
                 continue;
             }
@@ -212,7 +226,14 @@ impl Parser {
             break;
         }
         self.leave();
-        Ok(selectors)
+        Ok((selectors, without_blanks))
+    }
+
+    /// Like [`Self::skip_blank`]; returns whether anything was skipped.
+    fn skip_any_blank(&mut self) -> bool {
+        let start = self.pos;
+        self.skip_blank();
+        self.pos != start
     }
 
     fn selector(&mut self) -> Result<Selector, DomainError> {
@@ -508,6 +529,12 @@ impl Parser {
         match operand {
             Operand::Comparable(c) => Ok(c),
             Operand::Test(LogicalExpr::Exists(q)) if q.is_singular() => Ok(Comparable::Query(q)),
+            Operand::Test(LogicalExpr::Exists(q)) if q.has_only_name_and_index_segments() => {
+                Err(self.error_at(
+                    at,
+                    "a compared query must not have whitespace inside its brackets (write @[0], not @[ 0 ])",
+                ))
+            }
             Operand::Test(_) => Err(self.error_at(
                 at,
                 "only singular queries (names and indexes only, like @.a[0]) can be compared",
@@ -560,8 +587,12 @@ impl Parser {
     fn filter_query(&mut self) -> Result<FilterQuery, DomainError> {
         let relative = self.peek() == Some('@');
         self.pos += 1;
-        let segments = self.segments()?;
-        Ok(FilterQuery { relative, segments })
+        let (segments, brackets_without_blanks) = self.segments()?;
+        Ok(FilterQuery {
+            relative,
+            segments,
+            brackets_without_blanks,
+        })
     }
 
     /// `(int / "-0") [frac] [exp]`, kept as exact JSON number text.
@@ -754,5 +785,95 @@ mod tests {
             panic!("{q:?}")
         };
         assert!(fq.relative && fq.is_singular());
+    }
+
+    /// RFC 9535 §2.3.5.1: the segments of a singular query allow no blank
+    /// space inside their brackets, unlike a bracketed selection. Regression
+    /// for two cases of the JSONPath Compliance Test Suite (task 1059).
+    #[test]
+    fn singular_queries_reject_whitespace_inside_brackets() {
+        for q in [
+            "$[?@[ 0 ] == 1]",  // compliance suite: singular index segment
+            "$[?@['a' ] == 1]", // compliance suite: singular name segment
+            "$[?@[0 ] == 1]",
+            "$[?@[ 0] == 1]",
+            "$[?@[\t0] == 1]",
+            "$[?@[\n'a'] == 1]",
+            "$[?@[\r\n'a'\r\n] == 1]",
+            "$[?@.a[ 0 ] == 1]",
+            "$[?@[ 'a' ].b == 1]",
+            "$[?1 == @[ 0 ]]",
+            "$[?$[ 'a' ] == 1]",
+            "$[?@[0] == @[ 1 ]]",
+            "$[?length(@[ 'a' ]) == 1]",
+        ] {
+            let (_, message) = err(q);
+            assert!(
+                message.contains("whitespace inside its brackets"),
+                "{q}: {message}"
+            );
+        }
+        assert_eq!(err("$[?@[ 0 ] == 1]").0, 4);
+        assert_eq!(err("$[?1 == @['a' ]]").0, 9);
+        // Not singular for another reason: the existing message stays.
+        assert!(
+            err("$[?@[ 0, 1 ] == 1]")
+                .1
+                .contains("only singular queries")
+        );
+    }
+
+    /// Blank space stays valid wherever RFC 9535 allows it.
+    #[test]
+    fn whitespace_stays_valid_outside_singular_query_brackets() {
+        for q in [
+            "$[?@[0] == 1]",
+            "$[?@['a'] == 1]",
+            "$[?@[\"a\"] == 1]",
+            "$[?@['a b'] == 1]",
+            "$[?@['a'][0].b == 1]",
+            "$[?@ [0] == 1]",
+            "$[?@.a [0] == 1]",
+            "$[?@\t['a']\n[0] == 1]",
+            "$[ ?@[0]==1 ]",
+            "$[?  @[0]  ==  1  ]",
+            "$[?(@[0] == 1)]",
+            "$[?1 == $['a']]",
+            "$[?length(@['a']) == 1]",
+            // Not compared, so not required to be singular: blanks are allowed.
+            "$[ 0 ]",
+            "$[ 'a' , 0 ]",
+            "$ [ 0 ]",
+            "$..[ 0 ]",
+            "$[?@[ 0 ]]",
+            "$[?!@[ 'a' ]]",
+            "$[?@[ 0 ] && @[ 'a' ]]",
+            "$[?count(@[ 0 ]) == 1]",
+            "$[?value(@[ 'a' ]) == 1]",
+            "$[?@[ 0 : 1 ]]",
+        ] {
+            parse(q).unwrap_or_else(|e| panic!("{q}: {e}"));
+        }
+    }
+
+    #[test]
+    fn whitespace_inside_brackets_does_not_change_the_segments() {
+        let query = |q: &str| {
+            let parsed = parse(q).unwrap();
+            let Segment::Child(sel) = &parsed.segments[0] else {
+                panic!()
+            };
+            let Selector::Filter(LogicalExpr::Exists(fq)) = &sel[0] else {
+                panic!("{parsed:?}")
+            };
+            fq.clone()
+        };
+        let compact = query("$[?@['a'][0]]");
+        let spaced = query("$[?@[ 'a' ][ 0 ]]");
+        assert_eq!(compact.segments, spaced.segments);
+        assert!(compact.is_singular());
+        assert!(!spaced.is_singular());
+        assert!(spaced.has_only_name_and_index_segments());
+        assert!(query("$[?@ ['a'] [0]]").is_singular());
     }
 }

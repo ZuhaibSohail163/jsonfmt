@@ -308,7 +308,11 @@ path. **No match is not an error:** the result is `[]` with exit code 0.
 
 The CLI parses the query before reading any input, so an invalid query costs no I/O. The CLI
 is strict: whitespace around the query is an error, as RFC 9535 requires. The GUI trims it
-from the text box. Query expressions are only evaluated as data selectors. Nothing in a
+from the text box. Inside a query, whitespace is allowed where RFC 9535 allows it (between
+segments, inside brackets, around operators), with one exception the RFC also makes: a query
+compared in a filter must be a singular query, whose brackets hold no whitespace
+(`$[?@[0] == 1]` and `$[?@['a'] == 1]` are valid, `$[?@[ 0 ] == 1]` is an `InvalidQuery`;
+`$[?@[ 0 ]]`, an existence test, is valid). Query expressions are only evaluated as data selectors. Nothing in a
 query can execute code, read files or access the network.
 
 ### 4.8 Structural comparison (Task 1060)

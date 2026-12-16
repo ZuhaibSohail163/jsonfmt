@@ -45,11 +45,21 @@ pub(crate) enum LogicalExpr {
 pub(crate) struct FilterQuery {
     pub(crate) relative: bool,
     pub(crate) segments: Vec<Segment>,
+    /// No blank space inside the brackets of any child segment (`@[0]`, not
+    /// `@[ 0 ]`). Blanks between segments do not count.
+    pub(crate) brackets_without_blanks: bool,
 }
 
 impl FilterQuery {
-    /// Selects at most one node: only single name or index selectors.
+    /// An RFC 9535 `singular-query` (§2.3.5.1): it selects at most one node.
+    /// Every segment is a single name or index selector, written as
+    /// `.name`, `[name]` or `[index]` without blank space inside the brackets.
     pub(crate) fn is_singular(&self) -> bool {
+        self.brackets_without_blanks && self.has_only_name_and_index_segments()
+    }
+
+    /// Every segment is a child segment with one name or index selector.
+    pub(crate) fn has_only_name_and_index_segments(&self) -> bool {
         self.segments.iter().all(|s| {
             matches!(s, Segment::Child(sel)
                 if sel.len() == 1 && matches!(sel[0], Selector::Name(_) | Selector::Index(_)))

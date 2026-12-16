@@ -273,6 +273,25 @@ mod tests {
         assert_eq!(titles("$.store.book[?@.nothing == @.missing]").len(), 4);
     }
 
+    /// Whitespace that RFC 9535 allows inside brackets does not change results.
+    #[test]
+    fn whitespace_inside_brackets_selects_the_same_nodes() {
+        let root = doc(r#"[[1, 2], [3], {"a": 1}, {"a": [1]}, []]"#);
+        for (spaced, compact) in [
+            ("$[ 0 ]", "$[0]"),
+            ("$[ 0 , 2 ]", "$[0,2]"),
+            ("$[?@[ 0 ]]", "$[?@[0]]"),
+            ("$[?@[ 'a' ]]", "$[?@['a']]"),
+            ("$[?count(@[ 0 ]) == 1]", "$[?count(@[0]) == 1]"),
+            ("$[ ?@[0]==1 ]", "$[?@[0]==1]"),
+            ("$[?@ ['a'] == 1]", "$[?@['a']==1]"),
+        ] {
+            assert_eq!(values(spaced, &root), values(compact, &root), "{spaced}");
+        }
+        assert_eq!(values("$[?@[0] == 1]", &root), [doc("[1, 2]")]);
+        assert_eq!(values("$[?@['a'] == 1]", &root), [doc(r#"{"a": 1}"#)]);
+    }
+
     #[test]
     fn selectors_on_the_wrong_type_select_nothing() {
         let root = doc(r#"{"a": [1, 2], "o": {"0": "zero"}}"#);

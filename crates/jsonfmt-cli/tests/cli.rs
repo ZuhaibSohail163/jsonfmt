@@ -547,6 +547,7 @@ fn invalid_queries_are_usage_errors_and_read_no_input() {
         ("$[?@.price <]", "in a filter expression"),
         ("$[?match(@.title, 'S.*')]", "not supported"),
         ("$ ", "whitespace"),
+        ("$[?@[ 0 ] == 1]", "whitespace inside its brackets"), // RFC 9535 singular query
     ] {
         // stdin is a terminal-less null device: a valid query would try to read it.
         let o = jsonfmt(&["query", query, "does-not-exist.json"], None);

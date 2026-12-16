@@ -42,6 +42,14 @@ release). Merged so far:
   panel split between sessions (documents never), with *Reset to defaults* in Settings.
 - The Linux portable download includes the app icon for its desktop entry.
 
+### Fixed
+
+- `jsonfmt query` and the JSONPath tool now reject whitespace inside the brackets of a query
+  that is compared in a filter, as RFC 9535 requires: `$[?@[ 0 ] == 1]` is an invalid query
+  (write `$[?@[0] == 1]`). Whitespace elsewhere is still accepted. All cases of the JSONPath
+  Compliance Test Suite now pass, except the 70 for `match()` and `search()`, which are not
+  supported.
+
 ### Security
 
 - serde_json updated to 1.0.157 (RUSTSEC-2026-0649, -0650, -0659; the affected features are not
