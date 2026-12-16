@@ -13,6 +13,7 @@ mod ast;
 mod eval;
 mod parse;
 
+pub(crate) use eval::group_thousands;
 use eval::{Evaluator, Step};
 
 use crate::domain::json_path::push_normalized_name;
@@ -130,6 +131,39 @@ pub(crate) fn run_query(
         text: out,
         matches: nodes.len(),
     })
+}
+
+/// One step of a matched node's location, owned (see [`select_locations`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Location {
+    Name(String),
+    Index(usize),
+}
+
+/// The locations of every node `query` selects in `root`, in RFC 9535 order
+/// (duplicates possible). Used by redaction (Task 1131), which must change
+/// the selected nodes rather than render them.
+///
+/// # Errors
+///
+/// [`DomainError::QueryLimit`] as for [`run_query`].
+pub(crate) fn select_locations(
+    query: &JsonPathQuery,
+    root: &JsonValue,
+) -> Result<Vec<Vec<Location>>, DomainError> {
+    let nodes = Evaluator::new(root).run(&query.ast, true)?;
+    Ok(nodes
+        .iter()
+        .map(|node| {
+            node.steps()
+                .into_iter()
+                .map(|step| match step {
+                    Step::Name(n) => Location::Name(n.to_string()),
+                    Step::Index(i) => Location::Index(i),
+                })
+                .collect()
+        })
+        .collect())
 }
 
 /// Appends pretty JSON `text`, indenting its continuation lines by `prefix`.
@@ -271,6 +305,25 @@ mod tests {
         assert_eq!(titles("$.store.book[?@.price == 8.950].title").len(), 1);
         assert!(titles("$.store.book[?@.nothing == 1]").is_empty());
         assert_eq!(titles("$.store.book[?@.nothing == @.missing]").len(), 4);
+    }
+
+    /// Whitespace that RFC 9535 allows inside brackets does not change results.
+    #[test]
+    fn whitespace_inside_brackets_selects_the_same_nodes() {
+        let root = doc(r#"[[1, 2], [3], {"a": 1}, {"a": [1]}, []]"#);
+        for (spaced, compact) in [
+            ("$[ 0 ]", "$[0]"),
+            ("$[ 0 , 2 ]", "$[0,2]"),
+            ("$[?@[ 0 ]]", "$[?@[0]]"),
+            ("$[?@[ 'a' ]]", "$[?@['a']]"),
+            ("$[?count(@[ 0 ]) == 1]", "$[?count(@[0]) == 1]"),
+            ("$[ ?@[0]==1 ]", "$[?@[0]==1]"),
+            ("$[?@ ['a'] == 1]", "$[?@['a']==1]"),
+        ] {
+            assert_eq!(values(spaced, &root), values(compact, &root), "{spaced}");
+        }
+        assert_eq!(values("$[?@[0] == 1]", &root), [doc("[1, 2]")]);
+        assert_eq!(values("$[?@['a'] == 1]", &root), [doc(r#"{"a": 1}"#)]);
     }
 
     #[test]

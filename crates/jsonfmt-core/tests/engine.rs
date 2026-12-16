@@ -88,6 +88,22 @@ fn golden_outputs_for_every_valid_fixture() {
             &format!("{stem}.schema.json"),
             &convert(&input, OutputFormat::JsonSchema).unwrap(),
         );
+        // v0.3.0: C#, Python and Rust generation accepts every valid document
+        // (Tasks 1134–1136); JSON Lines needs a non-empty top-level array
+        // (Task 1128).
+        for (target, extension) in [
+            (OutputFormat::CSharp, "cs"),
+            (OutputFormat::Python, "py"),
+            (OutputFormat::Rust, "rs"),
+        ] {
+            check_golden(
+                &format!("{stem}.{extension}"),
+                &convert(&input, target).unwrap(),
+            );
+        }
+        if let Ok(lines) = convert(&input, OutputFormat::JsonLines) {
+            check_golden(&format!("{stem}.jsonl"), &lines);
+        }
     }
 }
 

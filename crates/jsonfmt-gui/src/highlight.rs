@@ -33,7 +33,7 @@ pub enum Language {
     Yaml,
     /// TypeScript declarations: keywords, types, member names, literals, comments.
     TypeScript,
-    /// No highlighting (CSV, plain text).
+    /// No highlighting (CSV, C#, Python, Rust, plain text).
     Plain,
 }
 
@@ -46,7 +46,13 @@ impl Language {
             OutputFormat::Yaml => Self::Yaml,
             OutputFormat::TypeScript => Self::TypeScript,
             OutputFormat::JsonSchema => Self::Json,
-            OutputFormat::Csv => Self::Plain,
+            // Every JSON Lines record is one line of JSON.
+            OutputFormat::JsonLines => Self::Json,
+            // No tokenizer for these languages yet: shown as plain text.
+            OutputFormat::Csv
+            | OutputFormat::CSharp
+            | OutputFormat::Python
+            | OutputFormat::Rust => Self::Plain,
         }
     }
 }
@@ -58,30 +64,58 @@ pub enum Highlight {
     Added,
     Removed,
     Changed,
+    /// A Find match (Task 1137).
+    Match,
+    /// The selected Find match.
+    CurrentMatch,
+}
+
+/// The highlighter's settings: the language and, while Find is open, what to mark.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    pub language: Language,
+    pub find: Option<FindMarks>,
+}
+
+impl From<Language> for Settings {
+    fn from(language: Language) -> Self {
+        Self {
+            language,
+            find: None,
+        }
+    }
+}
+
+/// The Find query to mark in every line, and the selected match as (line, start byte).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FindMarks {
+    pub query: String,
+    pub case_sensitive: bool,
+    pub current: Option<(usize, usize)>,
 }
 
 /// [`highlighter::Highlighter`] for [`Language`]s. JSON lines are independent
 /// (strings cannot span lines), so no state is carried between lines.
 #[derive(Debug)]
 pub struct Highlighter {
-    language: Language,
+    settings: Settings,
     current_line: usize,
 }
 
 impl highlighter::Highlighter for Highlighter {
-    type Settings = Language;
+    type Settings = Settings;
     type Highlight = Highlight;
     type Iterator<'a> = std::vec::IntoIter<(Range<usize>, Highlight)>;
 
-    fn new(settings: &Language) -> Self {
+    fn new(settings: &Settings) -> Self {
         Self {
-            language: *settings,
+            settings: settings.clone(),
             current_line: 0,
         }
     }
 
-    fn update(&mut self, new_settings: &Language) {
-        self.language = *new_settings;
+    fn update(&mut self, new_settings: &Settings) {
+        self.settings = new_settings.clone();
         self.current_line = 0;
     }
 
@@ -90,8 +124,13 @@ impl highlighter::Highlighter for Highlighter {
     }
 
     fn highlight_line(&mut self, line: &str) -> Self::Iterator<'_> {
+        let index = self.current_line;
         self.current_line += 1;
-        highlight_line(self.language, line).into_iter()
+        let ranges = highlight_line(self.settings.language, line);
+        match &self.settings.find {
+            Some(marks) => mark_matches(ranges, line, index, marks).into_iter(),
+            None => ranges.into_iter(),
+        }
     }
 
     fn current_line(&self) -> usize {
@@ -122,6 +161,93 @@ pub fn highlight_line(language: Language, line: &str) -> Vec<(Range<usize>, High
     }
 }
 
+/// The byte ranges of `query` in `line`, left to right and not overlapping. Without
+/// `case_sensitive`, letters match regardless of case (Unicode simple case folding by
+/// lower-casing each character). Matches never span lines.
+pub fn find_in_line(line: &str, query: &str, case_sensitive: bool) -> Vec<(usize, usize)> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    if case_sensitive {
+        return line
+            .match_indices(query)
+            .map(|(i, m)| (i, i + m.len()))
+            .collect();
+    }
+    let folded: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    let mut found = Vec::new();
+    let mut from = 0;
+    while from < line.len() {
+        if let Some(end) = match_at(&line[from..], &folded) {
+            found.push((from, from + end));
+            from += end.max(1);
+        } else {
+            from += line[from..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    found
+}
+
+/// The byte length of the prefix of `text` that equals `folded` when lower-cased.
+fn match_at(text: &str, folded: &[char]) -> Option<usize> {
+    let mut want = folded.iter();
+    let mut used = 0;
+    let mut pending = want.len();
+    for (i, c) in text.char_indices() {
+        if pending == 0 {
+            break;
+        }
+        for lower in c.to_lowercase() {
+            if want.next() != Some(&lower) {
+                return None;
+            }
+            pending -= 1;
+        }
+        used = i + c.len_utf8();
+    }
+    (pending == 0).then_some(used)
+}
+
+/// `ranges` with the Find matches of line `index` marked: a match replaces the token
+/// colors it overlaps.
+pub fn mark_matches(
+    ranges: Vec<(Range<usize>, Highlight)>,
+    line: &str,
+    index: usize,
+    marks: &FindMarks,
+) -> Vec<(Range<usize>, Highlight)> {
+    let found = find_in_line(line, &marks.query, marks.case_sensitive);
+    if found.is_empty() {
+        return ranges;
+    }
+    let mut out: Vec<(Range<usize>, Highlight)> = Vec::new();
+    for (range, class) in ranges {
+        let mut start = range.start;
+        for &(m_start, m_end) in &found {
+            if m_end <= start || m_start >= range.end {
+                continue;
+            }
+            if m_start > start {
+                out.push((start..m_start, class));
+            }
+            start = start.max(m_end);
+        }
+        if start < range.end {
+            out.push((start..range.end, class));
+        }
+    }
+    for (m_start, m_end) in found {
+        let class = if marks.current == Some((index, m_start)) {
+            Highlight::CurrentMatch
+        } else {
+            Highlight::Match
+        };
+        out.push((m_start..m_end, class));
+    }
+    out.sort_by_key(|(range, _)| range.start);
+    out
+}
+
 fn tokens(tokens: Vec<jsonfmt_core::domain::Token>) -> Vec<(Range<usize>, Highlight)> {
     tokens
         .into_iter()
@@ -130,11 +256,15 @@ fn tokens(tokens: Vec<jsonfmt_core::domain::Token>) -> Vec<(Range<usize>, Highli
 }
 
 /// `to_format` for `text_editor::highlight_with`: theme-dependent color; bold
-/// for invalid text so it does not rely on color alone.
+/// for invalid text and Find matches so they do not rely on color alone.
 pub fn format(highlight: &Highlight, theme: &Theme) -> Format<Font> {
     Format {
         color: Some(color(*highlight, theme.extended_palette().is_dark)),
-        font: matches!(highlight, Highlight::Token(TokenKind::Invalid)).then_some(Font {
+        font: matches!(
+            highlight,
+            Highlight::Token(TokenKind::Invalid) | Highlight::Match | Highlight::CurrentMatch
+        )
+        .then_some(Font {
             weight: Weight::Bold,
             ..Font::MONOSPACE
         }),
@@ -164,13 +294,18 @@ pub fn color(highlight: Highlight, dark: bool) -> Color {
         Added => (0x116329, 0x7EE787),
         Removed => (0x82071E, 0xFFA198),
         Changed => (0x7D4E00, 0xE3B341),
+        Match => (0x8A3B00, 0xFFA657),
+        // Told apart from the other matches by hue, because the editor draws its
+        // selection only while focused (not while typing in the Find box). Dark:
+        // the theme's `accent_text` (blue) against orange.
+        CurrentMatch => (0x5A32A3, 0x60A5FA),
     };
     rgb(if dark { dark_color } else { light })
 }
 
 /// Every highlight class, for the contrast and distinctness tests here and in `theme`.
 #[cfg(test)]
-pub(crate) const ALL: [Highlight; 14] = [
+pub(crate) const ALL: [Highlight; 16] = [
     Highlight::Token(TokenKind::Key),
     Highlight::Token(TokenKind::String),
     Highlight::Token(TokenKind::Number),
@@ -185,6 +320,8 @@ pub(crate) const ALL: [Highlight; 14] = [
     Highlight::Added,
     Highlight::Removed,
     Highlight::Changed,
+    Highlight::Match,
+    Highlight::CurrentMatch,
 ];
 
 #[cfg(test)]
@@ -223,6 +360,55 @@ mod tests {
         }
         assert!(Theme::Dark.extended_palette().is_dark);
         assert!(!Theme::Light.extended_palette().is_dark);
+    }
+
+    fn hue(c: Color) -> f32 {
+        let (r, g, b) = (c.r, c.g, c.b);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let d = max - min;
+        let h = if d == 0.0 {
+            0.0
+        } else if max == r {
+            ((g - b) / d).rem_euclid(6.0)
+        } else if max == g {
+            (b - r) / d + 2.0
+        } else {
+            (r - g) / d + 4.0
+        };
+        h * 60.0
+    }
+
+    /// Over `background`, as the editor draws a translucent selection.
+    fn blend(top: Color, background: Color) -> Color {
+        let mix = |t: f32, b: f32| t * top.a + b * (1.0 - top.a);
+        Color::from_rgb(
+            mix(top.r, background.r),
+            mix(top.g, background.g),
+            mix(top.b, background.b),
+        )
+    }
+
+    /// The selected Find match differs from the other matches in hue, not just in
+    /// shade (the dark theme had yellow next to orange, 16° apart), and stays readable
+    /// on the editor's selection when the editor has focus.
+    #[test]
+    fn the_current_match_stands_out_from_the_other_matches() {
+        for tokens in [crate::theme::CLOUD, crate::theme::MIDNIGHT] {
+            let (current, other) = (
+                color(Highlight::CurrentMatch, tokens.is_dark),
+                color(Highlight::Match, tokens.is_dark),
+            );
+            let apart = (hue(current) - hue(other)).abs();
+            let apart = apart.min(360.0 - apart);
+            assert!(apart >= 90.0, "{}: {apart:.0}°", tokens.name);
+            let selected = blend(tokens.selection, tokens.background);
+            let c = contrast(current, selected);
+            assert!(c >= 4.5, "{} on the selection: {c:.2}", tokens.name);
+        }
+        assert_eq!(
+            color(Highlight::CurrentMatch, true),
+            crate::theme::MIDNIGHT.accent_text
+        );
     }
 
     #[test]
@@ -275,6 +461,36 @@ mod tests {
     }
 
     #[test]
+    fn find_matches_replace_token_colors_and_are_bold() {
+        let marks = FindMarks {
+            query: "ab".into(),
+            case_sensitive: false,
+            current: Some((4, 9)),
+        };
+        let line = r#"{"ab": "xAB"}"#;
+        let marked = mark_matches(highlight_line(Language::Json, line), line, 4, &marks);
+        let classes: Vec<_> = marked.iter().map(|(r, h)| (r.clone(), *h)).collect();
+        assert!(classes.contains(&(2..4, Highlight::Match)), "{classes:?}");
+        assert!(
+            classes.contains(&(9..11, Highlight::CurrentMatch)),
+            "{classes:?}"
+        );
+        // No range overlaps another, and the line is still covered in order.
+        for pair in marked.windows(2) {
+            assert!(pair[0].0.end <= pair[1].0.start, "{marked:?}");
+        }
+        // Another line index has no current match.
+        let other = mark_matches(highlight_line(Language::Json, line), line, 5, &marks);
+        assert!(other.iter().all(|(_, h)| *h != Highlight::CurrentMatch));
+        for h in [Highlight::Match, Highlight::CurrentMatch] {
+            assert_eq!(
+                format(&h, &Theme::Dark).font.map(|f| f.weight),
+                Some(Weight::Bold)
+            );
+        }
+    }
+
+    #[test]
     fn invalid_text_is_bold_and_others_keep_the_font() {
         let invalid = format(&Highlight::Token(TokenKind::Invalid), &Theme::Light);
         assert_eq!(invalid.font.map(|f| f.weight), Some(Weight::Bold));
@@ -291,14 +507,14 @@ mod tests {
 
     #[test]
     fn highlighter_tracks_changed_lines() {
-        let mut h = Highlighter::new(&Language::Json);
+        let mut h = Highlighter::new(&Settings::from(Language::Json));
         for line in ["{", "  \"a\": 1", "}"] {
             let _ = h.highlight_line(line).count();
         }
         assert_eq!(h.current_line(), 3);
         h.change_line(1);
         assert_eq!(h.current_line(), 1, "re-highlight from the changed line");
-        h.update(&Language::Plain);
+        h.update(&Settings::from(Language::Plain));
         assert_eq!(h.current_line(), 0);
         assert_eq!(h.highlight_line("{\"a\":1}").count(), 0);
     }

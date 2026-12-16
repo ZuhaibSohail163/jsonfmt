@@ -10,7 +10,8 @@
 //!   most one member per type;
 //! * an object field is *optional* when some observed objects lack it;
 //! * a number position is an integer only if every observed number was written
-//!   without a fraction or exponent;
+//!   without a fraction or exponent; it is *wide* if one of those integers is
+//!   outside the signed 64-bit range (C# and Rust then use wider types);
 //! * the items of arrays that were always empty are [`Shape::Unknown`].
 //!
 //! Inference is a single pass over the value. Its recursion depth is bounded by
@@ -51,9 +52,11 @@ pub(crate) enum Shape {
     Unknown,
     Null,
     Boolean,
-    /// `integer` is true when every observed number had no fraction or exponent.
+    /// `integer` is true when every observed number had no fraction or exponent;
+    /// `wide` when some observed integer is outside the signed 64-bit range.
     Number {
         integer: bool,
+        wide: bool,
     },
     String,
     /// Element shape merged over all elements of all observed arrays.
@@ -134,7 +137,10 @@ impl Shape {
         match kind {
             Kind::Null => Self::Null,
             Kind::Boolean => Self::Boolean,
-            Kind::Number => Self::Number { integer: true },
+            Kind::Number => Self::Number {
+                integer: true,
+                wide: false,
+            },
             Kind::String => Self::String,
             Kind::Array => Self::Array(Box::new(Self::Unknown)),
             Kind::Object => Self::Object(ObjectShape::default()),
@@ -177,8 +183,10 @@ impl Shape {
     /// `self.kind()` must equal the kind of `value`.
     fn observe_same_kind(&mut self, value: &JsonValue) {
         match (self, value) {
-            (Self::Number { integer }, JsonValue::Number(n)) => {
-                *integer &= is_integer_text(&n.to_string());
+            (Self::Number { integer, wide }, JsonValue::Number(n)) => {
+                let is_integer = is_integer_text(&n.to_string());
+                *integer &= is_integer;
+                *wide |= is_integer && n.as_i64().is_none();
             }
             (Self::Array(item), JsonValue::Array(values)) => {
                 for v in values {
@@ -228,9 +236,45 @@ mod tests {
         assert_eq!(shape("null"), Shape::Null);
         assert_eq!(shape("true"), Shape::Boolean);
         assert_eq!(shape("\"x\""), Shape::String);
-        assert_eq!(shape("-3"), Shape::Number { integer: true });
-        assert_eq!(shape("3.0"), Shape::Number { integer: false });
-        assert_eq!(shape("1e3"), Shape::Number { integer: false });
+        assert_eq!(
+            shape("-3"),
+            Shape::Number {
+                integer: true,
+                wide: false
+            }
+        );
+        assert_eq!(
+            shape("3.0"),
+            Shape::Number {
+                integer: false,
+                wide: false
+            }
+        );
+        assert_eq!(
+            shape("1e3"),
+            Shape::Number {
+                integer: false,
+                wide: false
+            }
+        );
+    }
+
+    #[test]
+    fn integers_outside_i64_are_wide() {
+        assert_eq!(
+            shape("[1, 18446744073709551615]"),
+            Shape::Array(Box::new(Shape::Number {
+                integer: true,
+                wide: true
+            }))
+        );
+        assert_eq!(
+            shape("[-9223372036854775808, 1e30]"),
+            Shape::Array(Box::new(Shape::Number {
+                integer: false,
+                wide: false
+            }))
+        );
     }
 
     #[test]
@@ -238,13 +282,19 @@ mod tests {
         assert_eq!(shape("[]"), Shape::Array(Box::new(Shape::Unknown)));
         assert_eq!(
             shape("[1, 2.5]"),
-            Shape::Array(Box::new(Shape::Number { integer: false }))
+            Shape::Array(Box::new(Shape::Number {
+                integer: false,
+                wide: false
+            }))
         );
         assert_eq!(
             shape("[null, \"a\", 1]"),
             Shape::Array(Box::new(Shape::Union(vec![
                 Shape::String,
-                Shape::Number { integer: true },
+                Shape::Number {
+                    integer: true,
+                    wide: false
+                },
                 Shape::Null
             ])))
         );
@@ -252,7 +302,8 @@ mod tests {
         assert_eq!(
             shape("[[], [1]]"),
             Shape::Array(Box::new(Shape::Array(Box::new(Shape::Number {
-                integer: true
+                integer: true,
+                wide: false
             }))))
         );
     }

@@ -10,8 +10,9 @@ use crate::shortcuts;
 /// Every `jsonfmt` subcommand. The GUI refuses them all with the same
 /// message instead of treating the name as a file to open (unless a file of
 /// that name really exists). Kept in sync with the CLI by a test.
-const CLI_SUBCOMMANDS: [&str; 7] = [
-    "format", "minify", "validate", "convert", "query", "diff", "update",
+const CLI_SUBCOMMANDS: [&str; 10] = [
+    "format", "minify", "validate", "convert", "query", "diff", "repair", "patch", "redact",
+    "update",
 ];
 
 /// What `main` should do with the process arguments.

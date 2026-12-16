@@ -89,6 +89,43 @@ pub(crate) fn run_effect(app: &App, effect: Effect) -> Task<Message> {
                 },
             )
         }
+        Effect::PatchDialog => Task::perform(
+            rfd::AsyncFileDialog::new()
+                .set_title("Apply patch file")
+                .add_filter("JSON", &["json", "txt"])
+                .add_filter("All files", &["*"])
+                .pick_file(),
+            |handle| Message::ComparePicked(handle.map(|h| h.path().to_path_buf())),
+        ),
+        Effect::Patch {
+            id,
+            document,
+            patch,
+            patch_name,
+            kind,
+            format,
+        } => {
+            let ctx = app.ctx.clone();
+            Task::perform(
+                worker::off_thread(move || {
+                    worker::patch(&ctx, &document, &patch, &patch_name, kind, format)
+                }),
+                move |result| Message::JobFinished {
+                    id,
+                    result: settle(result, "patch").map(Arc::new),
+                },
+            )
+        }
+        Effect::Redact { id, options, input } => {
+            let ctx = app.ctx.clone();
+            Task::perform(
+                worker::off_thread(move || worker::redact(&ctx, options, input)),
+                move |result| Message::JobFinished {
+                    id,
+                    result: settle(result, "redaction").map(Arc::new),
+                },
+            )
+        }
         Effect::CompareDialog => Task::perform(
             rfd::AsyncFileDialog::new()
                 .set_title("Compare with JSON file")
@@ -114,6 +151,9 @@ pub(crate) fn run_effect(app: &App, effect: Effect) -> Task<Message> {
             rfd::AsyncFileDialog::new()
                 .set_title("Open JSON file")
                 .add_filter("JSON", &["json", "geojson", "jsonc", "txt"])
+                .add_filter("JSON Lines", &["jsonl", "ndjson"])
+                .add_filter("CSV", &["csv"])
+                .add_filter("YAML", &["yaml", "yml"])
                 .add_filter("All files", &["*"])
                 .pick_file(),
             |handle| Message::OpenPicked(handle.map(|h| h.path().to_path_buf())),
@@ -204,6 +244,7 @@ pub(crate) fn run_effect(app: &App, effect: Effect) -> Task<Message> {
         }
         Effect::Batch(effects) => Task::batch(effects.into_iter().map(|e| run_effect(app, e))),
         Effect::FocusSearch => iced::widget::operation::focus(crate::app::SEARCH_INPUT),
+        Effect::FocusFind => iced::widget::operation::focus(crate::app::FIND_INPUT),
         Effect::RequestClose => {
             window::latest().and_then(|id| Task::done(Message::CloseRequested(id)))
         }

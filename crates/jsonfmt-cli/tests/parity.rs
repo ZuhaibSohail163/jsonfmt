@@ -10,8 +10,9 @@ use std::process::Command;
 
 use jsonfmt_core::{
     AppContext, Command as CoreCommand, ConvertJson, ConvertOptions, CsvFormulaPolicy, FormatJson,
-    FormatOptions, IndentStyle, JsonPathQuery, MinifyJson, OutputFormat, QueryJson, QueryOptions,
-    with_trailing_newline,
+    FormatOptions, ImportJson, ImportOptions, IndentStyle, InputFormat, JsonPathQuery, LinesAction,
+    LinesJson, MinifyJson, OutputFormat, QueryJson, QueryOptions, RedactJson, RedactOptions,
+    RepairJson, with_trailing_newline,
 };
 
 fn fixtures() -> PathBuf {
@@ -122,6 +123,51 @@ fn cases() -> Vec<(Vec<String>, Builder)> {
             }),
         ));
     }
+    // v0.3.0 (Tasks 1128–1133): JSON Lines minify, JSON to JSON, repair, redact.
+    v.push((
+        vec!["minify".into(), "--jsonl".into()],
+        Box::new(|input| {
+            CoreCommand::Lines(LinesJson {
+                input,
+                action: LinesAction::Minify { sort_keys: false },
+            })
+        }),
+    ));
+    v.push((
+        vec![
+            "convert".into(),
+            "--to".into(),
+            "json".into(),
+            "--sort-keys".into(),
+        ],
+        Box::new(|input| {
+            CoreCommand::Import(ImportJson {
+                input,
+                from: InputFormat::Json,
+                options: ImportOptions::default(),
+                format: FormatOptions {
+                    sort_keys: true,
+                    ..Default::default()
+                },
+            })
+        }),
+    ));
+    v.push((
+        vec!["repair".into()],
+        Box::new(|input| CoreCommand::Repair(RepairJson { input })),
+    ));
+    v.push((
+        vec!["redact".into(), "--key".into(), "name".into()],
+        Box::new(|input| {
+            CoreCommand::Redact(RedactJson {
+                input,
+                options: RedactOptions {
+                    keys: vec!["name".into()],
+                    ..Default::default()
+                },
+            })
+        }),
+    ));
     v
 }
 

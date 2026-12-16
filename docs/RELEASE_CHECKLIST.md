@@ -34,17 +34,23 @@ next release.
   2026-12-06T05:48:42Z) and `gh secret list` lists no repository secret. Confirmed by the
   maintainer (not checkable from here): the encrypted offline backup matches the same
   fingerprint and the plain private-key file is deleted.
-- ☐ Public key and the two install scripts committed to `main` (with the v0.2.1 changes;
-  `release-sign.yml` compares the signing key against the committed public key).
-- ☐ Signing on GitHub verified: the `sign` job of the first candidate run (`v0.2.1-rc.1`)
-  signs with the environment secret and the `draft` job verifies `SHA256SUMS.sig` against the
-  committed key. Pending until the candidate runs.
+- ☑ Public key and the two install scripts committed to `main` (with the v0.2.1 changes;
+  `release-sign.yml` compares the signing key against the committed public key). *Evidence:*
+  merged in PR #12; the v0.2.1 release was built from `6261c24` on `main`.
+- ☑ Signing on GitHub verified: the `sign` job signs with the environment secret and the
+  `draft` job verifies `SHA256SUMS.sig` against the committed key. *Evidence:* `Release
+  signing` runs 47639204794 (`v0.2.1-rc.2`) and 47642693514 (`v0.2.1`) succeeded; the published
+  `SHA256SUMS.sig` was re-verified on 2026-12-16 (see the
+  [v0.2.1 release record](#v021-release-record-published-2026-12-06)).
 - ☐ v0.2.1 settings (Repository settings below; found 2026-12-06, read-only): the `release`
   environment still lists `usman-jamil` as a required reviewer next to `ZuhaibSohail163`
   (decided: only `ZuhaibSohail163`); "Protect main" requires 0 approvals and no code-owner
   review while `usman-jamil` has write access, so changes to the signing code could reach
   `main` unreviewed; the "Create release tags" ruleset does not exist yet. Resolve before the
-  first candidate tag.
+  first candidate tag. *Re-read 2026-12-16 (read-only):* the "Create release tags" ruleset is
+  active and "Protect main" now requires code-owner review; still open: `usman-jamil` is a
+  required reviewer of the `release` environment (with write access), "Protect main" requires
+  0 approvals, and *Prevent self-review* is off.
 - ☐ Dependabot alerts enabled: not visible without admin access; confirm in *Settings →
   Advanced Security*. (Version updates are active: Dependabot runs on `main` 2026-12-05.)
 - ☐ Decisions in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md#decisions-to-confirm)
@@ -73,6 +79,12 @@ next release.
   native runner, installer test (Windows NSIS install/PATH/new shell/GUI/reinstall/uninstall;
   Linux `.deb` install + Xvfb GUI launch + removal; macOS `.dmg` mounted, app binaries run and
   GUI launched by the verifier).
+- ☐ From v0.3.0 (task 1127): the `compliance` job passed, which is the official JSONPath Compliance Test
+  Suite at the pinned revision, checked against its pinned SHA-256 (`scripts/jsonpath-cts.sh`,
+  the script of CI's weekly job). `assemble` needs it: with a known compliance failure there is
+  no unsigned set, the `Release` run is not successful, `release-sign.yml` neither signs nor
+  drafts, and a final tag has no validated candidate (`release-tag.sh rc-validated`). Updating
+  the pinned revision is a reviewed code change (`scripts/jsonpath-cts.sh`), never a step skip.
 - ☑ `assemble`: `SHA256SUMS` and `manifest.json` generated and `--complete` verification passed
   (exactly the 12 files in [BUILD.md](../BUILD.md#release-assets); from v0.2.1: 12 before
   signing, then 14 in `release-sign.yml`'s `draft` job with `SHA256SUMS.sig` verified against the committed public
@@ -436,6 +448,46 @@ committed key.
 Backup, rotation, revocation and compromise: [BUILD.md](../BUILD.md#release-signing-key-adr-0013)
 and [packaging/release-signing/README.md](../packaging/release-signing/README.md).
 
+## v0.3.0 preparation (Task 1138; nothing bumped, tagged or published)
+
+Prepared on 2026-12-16 on `feature/v0.3.0-development`. **The version is still 0.2.1.** Each step
+below needs the maintainer's approval at the time, and Gates 1–4 are not approved by this
+preparation.
+
+**Files a version bump to 0.3.0 touches** (found with `git grep 0.2.1`; the remaining hits are
+history, such as "from 0.2.1 the names…", or test data, and stay unchanged):
+
+| File | Change |
+|---|---|
+| `Cargo.toml` | `[workspace.package] version = "0.3.0"` and the `jsonfmt-core` dependency `version = "0.3.0"` |
+| `Cargo.lock` | the three workspace packages, via `cargo update --workspace --offline`; review that only those three lines change |
+| `CHANGELOG.md` | `## [Unreleased]` → `## [0.3.0] - YYYY-MM-DD`, replacing the "Planned as … (not released …)" sentence; add a `[0.3.0]:` release link like the existing `[0.2.0]:` one |
+| `README.md` | "Latest release" line, the direct-download table and its links (after publication only) |
+| `docs/GUI.md` | the sidebar sketch shows `v0.2.1` in the About footer |
+| `docs/MANUAL_QA.md` | A41 ("SyntaxDesk 0.2.1") and B7 (file version 0.2.1.0) |
+| `docs/IMPLEMENTATION_STATUS.md` | history line and the 1138 row |
+
+Derived automatically from `CARGO_PKG_VERSION`, so they need no edit: `jsonfmt --version`,
+`jsonfmt-gui --version`, the About dialog, the Windows file version resource (`build.rs`), the
+packager metadata and the asset names in `release.yml`. The upgrade test in `ci.yml` keeps
+v0.2.1 as its baseline, because that is the latest *published* release.
+
+**Draft release notes:** the `[Unreleased]` section of CHANGELOG.md, rendered by
+`scripts/release-notes.sh` once it is renamed to `[0.3.0]`.
+
+**Before a candidate tag** (in addition to Gates 1–2):
+
+- ☐ PR from `feature/v0.3.0-development` reviewed and merged; CI push run on `main` green
+  (8 required jobs). This branch has not been run on GitHub; the Linux and macOS results so
+  far are assumed, not observed.
+- ☐ ADR 0017 and ADR 0018 accepted, or changed as requested.
+- ☐ BENCHMARKS.md on Linux and macOS (Task 1076). Decide the CSV-import memory bound.
+- ☐ MANUAL_QA.md sections A and D on Windows, macOS and Linux (1121–1125, 1128–1137).
+- ☐ Gate 4: the signing decision for 1054/1055 (or an approved waiver, as for v0.2.1). **Open.**
+- ☑ 1117's placement: deferred to v0.4.0 (maintainer decision 2026-12-17; IMPLEMENTATION_STATUS.md).
+- ☐ Upgrade evidence from v0.2.1 (1047, 1087; section B18/B19), only on disposable VMs or
+  isolated user profiles, never on a machine with a real installation.
+
 ## v0.2.1-rc.1: creating and validating the first signed candidate
 
 Prerequisites: Gate 1 green on `main` with the v0.2.1 changes, **including
@@ -482,6 +534,26 @@ above (environment, rulesets); the key set up and its public half committed
    v0.2.1-rc.1 --repo ZuhaibSohail163/jsonfmt`, or *Edit → Delete*; the tag stays), and tag the
    new commit `v0.2.1-rc.2`. When the candidate is good, delete its draft and continue with
    step 7 of [Per release](#per-release) (final `v0.2.1` tag at the same commit).
+
+## v0.2.1 release record (published 2026-12-06)
+
+Recorded on 2026-12-16 from the public GitHub API, the workflow runs and the downloaded
+signature files (read-only; nothing was changed on GitHub).
+
+| Item | Result |
+|---|---|
+| Release | [v0.2.1](https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.1) "JSON Formatter v0.2.1", published 2026-12-06 11:22:02 UTC; marked *Latest* |
+| Tag and commit | `v0.2.1` → `6261c242fb2c595e655f98ced9edb17e053b4b84` (merge of PR #13 on `main`); release target is the same full SHA |
+| Assets | 14 = 10 packages + `SHA256SUMS` + `manifest.json` + `SHA256SUMS.sig` + `jsonfmt-release-signing.pub.pem`, with the new names (`jsonfmt-0.2.1-win-x64-setup.exe`, …; [BUILD.md](../BUILD.md#release-assets)) |
+| Signature | `openssl dgst -sha256 -verify jsonfmt-release-signing.pub.pem -signature SHA256SUMS.sig SHA256SUMS` → `Verified OK` (2026-12-16); the published public key is byte-identical to `packaging/release-signing/jsonfmt-release-signing.pub.pem`, fingerprint `cafb5a516eaa3bf45702a07dc361bc1824189fa4cef64b1f5e8f8b3cac1280d6`; `SHA256SUMS` lists the 10 packages |
+| Workflow runs | CI on `main` `6261c24`: 47636701278 ✓ · `Release` `v0.2.1-rc.1`: 47633318009 ✗ (fixed by PR #13) · `v0.2.1-rc.2`: 47637227261 ✓, signing 47639204794 ✓ · `Release` `v0.2.1`: 47640778690 ✓ (all four native builds, incl. the Windows NSIS and Linux `.deb` installer tests, the clean `ubuntu:22.04` `.deb` test and the `install.sh`/`install.ps1` end-to-end tests with this target's packages) · `Release signing` 47642693514 ✓ (gate, provenance, sign, 14-file draft) · `Publish release` 47643306649 ✓ |
+| Left behind | the drafts `v0.2.1-rc.2` and `v0.2.0-rc.1` still exist (not deleted; housekeeping needs approval) |
+
+**Not done (outstanding):** Gate 3 manual tests on every OS (TESTING.md I1–I7, C1–C3, 1–16),
+including the one-step `irm | iex` form in a real interactive window and "Open Anyway" for a
+browser-downloaded app on a real Mac (I7); an install-script upgrade from an earlier signed
+release (first possible with the next release); the update check from installed packages
+reporting a newer version. Tasks 1119 and 1120 therefore stay NEEDS REVIEW.
 
 ## v0.2.0 release record (published 2026-12-05)
 
@@ -540,7 +612,8 @@ repeated locally because the GitHub CLI is not installed here); Homebrew and Win
    submission (tasks 1049–1053, 1056); WinGet only after the signing decision (Contradictions
    §2 in IMPLEMENTATION_STATUS.md).
 5. Before 2027-04-17: move the Linux release build off `ubuntu-22.04` (see "Known limitations"
-   below) or decide a new glibc floor (D3).
+   below) or decide a new glibc floor (D3). *Implemented 2026-12-16 as task 1126 (container
+   build, floor unchanged); open until CI and a release dry run pass on GitHub.*
 6. Signing (tasks 1054, 1055) before v0.3.0, then remove the Gate 4 waiver; automatic update
    installation (1117) depends on it.
 7. Tooling, non-blocking: `verify-release-assets.sh` should report the extracted-file
@@ -617,7 +690,9 @@ Known limitations accepted for v0.2.0 (listed in the release notes):
 - The Linux release build runs on `ubuntu-22.04` to keep the glibc 2.35 floor. GitHub deprecated
   that runner on 2026-09-17 and retires it on 2027-04-17 (brownouts from 2027-03-23); the next
   release after that needs a new approach (for example an older-glibc container on
-  `ubuntu-24.04`) or a new floor (decision D3). `macos-15`/`macos-15-intel` are supported until
+  `ubuntu-24.04`) or a new floor (decision D3). *Update 2026-12-16 (task 1126, not yet run on
+  GitHub):* the Linux build now runs in an `ubuntu:22.04` container on `ubuntu-24.04`
+  (`release.yml` `build-linux` and `linux-host-checks`), with an automated glibc 2.35 check. `macos-15`/`macos-15-intel` are supported until
   2027-11-29; GitHub has said Intel macOS runners end with the macOS 15 image.
 
 ## Gate 4 waiver proposal for v0.2.0 (unsigned release)

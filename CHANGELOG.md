@@ -7,7 +7,76 @@ versions were never released. The section of a version becomes the body of its G
 (`scripts/release-notes.sh`), so write it for users. Release process:
 [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).
 
-## [0.2.1]: unreleased
+## [Unreleased]
+
+Planned as **SyntaxDesk v0.3.0** (not released; version, tag and final notes follow at the
+release). Merged so far:
+
+### Changed
+
+- **JSON Formatter is now SyntaxDesk**, with a new icon in the app, installer, Start menu and
+  shortcuts. The `jsonfmt` command, package names and the update channel are unchanged.
+  Upgrading on Windows replaces a JSON Formatter v0.2.x installation: the new version is
+  installed first, and the old one is removed only if it is the expected, unmodified per-user
+  installation and the new one was written completely; otherwise the old installation is left
+  in place.
+- **New desktop layout:** an in-window menu bar, a searchable sidebar of tools grouped as JSON,
+  Converters and Generators (Cmd/Ctrl+K to search, Cmd/Ctrl+B to collapse), one workspace per
+  tool with its own toolbar and options, resizable input and output panels, and a status bar
+  with cursor position, line count, size, encoding and input format. The window adapts down to 640×420. All
+  operations and shortcuts of v0.2.x still work.
+- **Themes:** Midnight Dark and Cloud Light; *System* follows the operating system, also while
+  the app is running.
+- The JSON Validator shows a verdict with line and column; JSON Diff shows the differences or
+  the equivalent JSON Patch and copies or saves the one shown; the Tree Viewer builds its tree
+  on request.
+- Indentation can be any width from 1 to 16 spaces, or a tab, in the app (the CLI already
+  allowed this).
+- XML, YAML and TypeScript output are syntax-highlighted.
+- The update dialog is simpler: it shows the installed and latest versions, links to the GitHub
+  release page and gives the update command or steps for your installation.
+
+### Added
+
+- **JSON Lines / NDJSON**: `jsonfmt validate --jsonl`, `minify --jsonl`, `convert --to jsonl`
+  and `convert --to json` for `.jsonl` / `.ndjson` files, plus the JSON Lines and JSON to JSON
+  Lines tools in the app. Errors name the line of the bad record. An empty file is an empty
+  dataset (0 records): `[]` converts to it and back, also in the app; a lone line break is a
+  blank record.
+- **Import CSV and YAML as JSON**: `jsonfmt convert --to json data.csv` (header row, optional
+  `--csv-types`, comma, semicolon or tab) and `config.yaml` (one document, YAML 1.2), plus the
+  CSV to JSON and YAML to JSON tools. Ambiguous input, such as ragged rows, duplicate headers or
+  keys, custom tags, `.inf` or raw control characters, is an error that gives the line instead
+  of a guess.
+- **Repair**: `jsonfmt repair` and the JSON Repair tool fix trailing commas, comments, single
+  quotes and unquoted keys, and list each repair by line and column. Nothing else is changed,
+  valid JSON comes back byte for byte, and `--check` exits 6 when repairs are needed.
+- **Patch**: `jsonfmt patch DOC PATCH` applies an RFC 6902 JSON Patch (all or nothing) or, with
+  `--merge`, an RFC 7396 Merge Patch; the JSON Patch tool applies a patch file or the clipboard.
+- **Redact**: `jsonfmt redact --key password --path '$..token'` and the JSON Redact tool
+  replace sensitive values with `[REDACTED]` (or your text) and report only how many.
+- **More type generators**: C# records for System.Text.Json (.NET 8), Python 3.11+ `TypedDict`s
+  and Rust structs for serde (`--to csharp`, `python`, `rust`).
+- **Find and Replace** in the app's input: Cmd/Ctrl+F, Ctrl+H (Cmd+Option+F on macOS), Enter /
+  Shift+Enter between matches, and *Replace all* after a confirmation.
+- The app remembers theme, indentation, sort keys, CSV formula safety, the sidebar and the
+  panel split between sessions (documents never), with *Reset to defaults* in Settings.
+- The Linux portable download includes the app icon for its desktop entry.
+
+### Fixed
+
+- `jsonfmt query` and the JSONPath tool now reject whitespace inside the brackets of a query
+  that is compared in a filter, as RFC 9535 requires: `$[?@[ 0 ] == 1]` is an invalid query
+  (write `$[?@[0] == 1]`). Whitespace elsewhere is still accepted. All cases of the JSONPath
+  Compliance Test Suite now pass, except the 70 for `match()` and `search()`, which are not
+  supported.
+
+### Security
+
+- serde_json updated to 1.0.157 (RUSTSEC-2026-0649, -0650, -0659; the affected features are not
+  used by jsonfmt).
+
+## [0.2.1] - 2026-12-06
 
 > **Updating from 0.2.0 with `jsonfmt update` or *Help → Check for updates…*?** Version 0.2.0
 > looks for the old file names (`jsonfmt-gui-0.2.1-<target>…`), so it reports 0.2.1 correctly

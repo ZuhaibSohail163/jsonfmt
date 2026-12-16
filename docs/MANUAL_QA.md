@@ -119,3 +119,37 @@ alternative would need the app to set the same ID at start-up.
 | C2 | macOS app | Drag to Applications, start it | Logo in Finder, Dock, Cmd+Tab; About shows SyntaxDesk; `defaults read /Applications/SyntaxDesk.app/Contents/Info CFBundleIdentifier` prints `io.github.zuhaibsohail163.jsonfmt` | |
 | C3 | Linux `.deb` | `sudo apt install ./jsonfmt-<v>-linux-x64.deb` | Package `json-formatter`; menu entry "SyntaxDesk" with the logo; `/usr/share/applications/jsonfmt-gui.desktop` | |
 | C4 | Linux `install.sh` | `sh install.sh --version <v>` on a desktop session | Menu entry "SyntaxDesk" with the logo (`Icon=` points to `~/.local/share/jsonfmt/jsonfmt-gui.png`); some desktops need a log-out to refresh icons | |
+
+## D. v0.3.0 tools (Tasks 1128–1137)
+
+Development build as in section A, on each OS. Samples: `fixtures/valid/people.json`, and
+small files you type yourself (one line each is enough). Never use real data for redaction.
+
+| # | Area | Steps | Expected | Result |
+|---|---|---|---|---|
+| D1 | Sidebar | Expand JSON, Converters, Generators | New entries JSON Lines, JSON Repair, JSON Patch, JSON Redact; JSON to JSON Lines, CSV to JSON, YAML to JSON; JSON to C#, Python, Rust, each with an icon and tooltip; nothing else in the shell changed | |
+| D2 | Tool search | Cmd/Ctrl+K, type `ndjson`, then `serde`, then `redact` | JSON Lines, JSON to Rust and JSON Redact are found; Enter opens the first match | |
+| D3 | JSON Lines | Type `{"a":1}` Enter `{"a":2}` in the input, JSON Lines → Validate | "Valid JSON Lines (2 records)." | |
+| D4 | JSON Lines error | Add an empty line between the two records, Validate | Error naming line 2 (blank line); no output change | |
+| D5 | Open `.jsonl` / `.csv` / `.yaml` | File → Open a `.jsonl`, then a `.csv`, then a `.yaml` file (the dialog offers these filters) | Each selects its tool and the status says "… Showing JSON Lines / CSV to JSON / YAML to JSON." | |
+| D6 | CSV options | CSV to JSON with `a;b` / `1;x`: delimiter Semicolon, Detect types on, then Header row off | Objects `{"a": 1, "b": "x"}`; with Header row off, `column1`, `column2` | |
+| D7 | Repair | Input `{a: 'x', // c` Enter `}`; JSON Repair → Repair | Output `{"a": "x"…}` strict JSON; the status lists the repairs with line and column, never the text `x` | |
+| D8 | Use as input | After D7, edit the input, then *Use as input* | A confirmation asks first; after confirming, the input is the repaired JSON and the window title keeps the file name | |
+| D9 | Patch from file | Open `fixtures/valid/people.json`; JSON Patch → *Apply patch file…*, pick a file with `[{"op":"remove","path":"/0"}]` | Native dialog opens; the output is the array without its first element | |
+| D10 | Patch from clipboard | Copy `{"x":null}` with Merge Patch selected on an object input, *Apply from clipboard* | Member `x` removed; with JSON Patch selected the same text is an error naming the patch | |
+| D11 | Redact | People input, Keys `email`, Redact; then JSONPath `$[0].name` | Values replaced by `[REDACTED]`; the status shows only a count. Restart the app: the Keys field is empty | |
+| D12 | Generators | JSON to C#, Python, Rust → Generate; *Save output…* | Types shown; suggested names end `.cs`, `.py`, `.rs` | |
+| D13 | Find | Cmd/Ctrl+F in an input with several `name`; type `name` | Find bar above the input, focus in its field; "1 of N"; matches highlighted in bold color; the current one in a second color and scrolled into view | |
+| D14 | Next / previous | Enter, Enter, Shift+Enter in the Find field; the up and down buttons | Moves forward, forward, back; wraps at the ends | |
+| D15 | Replace | Ctrl+H (Windows/Linux) or Cmd+Option+F (macOS); Replace with `title`; *Replace* | Replace row shown; current match replaced and the next selected; the input is marked unsaved and the output "out of date" | |
+| D16 | Replace all | *Replace all* | Confirmation "Replace N matches in the input? This cannot be undone."; Cancel keeps the text; confirming replaces all | |
+| D17 | Esc | With the Find bar open and a job running, press Esc twice | First Esc closes the Find bar, the second cancels the job | |
+| D18 | Large input | Open the 2.3 MB file from A40; Cmd/Ctrl+F | Find is refused with a status message (read-only preview) | |
+| D19 | Existing shortcuts | Cmd/Ctrl+Shift+F/M/L/E, Cmd/Ctrl+K/B/O/S/N with the Find bar open | All work as before | |
+| D20 | Themes | Repeat D13 and D7 in Cloud Light and Midnight Dark | Highlights and new toolbars readable in both themes | |
+| D21 | JSON Lines empty dataset | JSON to JSON Lines on `[]`, Save output as `empty.jsonl`; then `jsonfmt validate empty.jsonl` | Empty output; the saved file is 0 bytes; the CLI prints "valid JSON Lines (0 records)". In the JSON Lines tool, Validate on an empty editor says "Valid JSON Lines (0 records)." and To JSON array gives `[]`; Format on an empty editor still says "Type, paste or open some JSON first." | |
+
+CLI counterparts (any OS, release build): `jsonfmt validate --jsonl`, `repair --check` (exit 0
+and 6), `patch` (atomic: a failing `test` writes nothing), `redact -k password` (stderr shows
+only a count), `convert --to json` on `.csv` and `.yaml`. The automated CLI tests cover these.
+Check them by hand only on Linux and macOS, where no person has run them yet.

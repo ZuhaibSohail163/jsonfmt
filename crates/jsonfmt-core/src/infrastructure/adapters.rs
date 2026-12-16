@@ -99,6 +99,65 @@ impl FormatConverter for JsonSchemaGenerator {
     }
 }
 
+/// [`FormatConverter`] for JSON → JSON Lines (docs/SPEC.md §4.9).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct JsonLinesConverter;
+
+impl FormatConverter for JsonLinesConverter {
+    fn target(&self) -> OutputFormat {
+        OutputFormat::JsonLines
+    }
+
+    fn convert(&self, value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError> {
+        convert::to_json_lines(value, options)
+    }
+}
+
+/// [`FormatConverter`] that generates C# records for System.Text.Json from
+/// the document as a sample (docs/SPEC.md §4.10).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CSharpGenerator;
+
+impl FormatConverter for CSharpGenerator {
+    fn target(&self) -> OutputFormat {
+        OutputFormat::CSharp
+    }
+
+    fn convert(&self, value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError> {
+        generate::to_csharp(value, options)
+    }
+}
+
+/// [`FormatConverter`] that generates Python `TypedDict` classes from the
+/// document as a sample (docs/SPEC.md §4.10).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PythonGenerator;
+
+impl FormatConverter for PythonGenerator {
+    fn target(&self) -> OutputFormat {
+        OutputFormat::Python
+    }
+
+    fn convert(&self, value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError> {
+        generate::to_python(value, options)
+    }
+}
+
+/// [`FormatConverter`] that generates Rust serde structs from the document
+/// as a sample (docs/SPEC.md §4.10).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RustGenerator;
+
+impl FormatConverter for RustGenerator {
+    fn target(&self) -> OutputFormat {
+        OutputFormat::Rust
+    }
+
+    fn convert(&self, value: &JsonValue, options: &ConvertOptions) -> Result<String, DomainError> {
+        generate::to_rust(value, options)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +169,10 @@ mod tests {
         assert_eq!(YamlConverter.target(), OutputFormat::Yaml);
         assert_eq!(TypeScriptGenerator.target(), OutputFormat::TypeScript);
         assert_eq!(JsonSchemaGenerator.target(), OutputFormat::JsonSchema);
+        assert_eq!(JsonLinesConverter.target(), OutputFormat::JsonLines);
+        assert_eq!(CSharpGenerator.target(), OutputFormat::CSharp);
+        assert_eq!(PythonGenerator.target(), OutputFormat::Python);
+        assert_eq!(RustGenerator.target(), OutputFormat::Rust);
     }
 
     #[test]

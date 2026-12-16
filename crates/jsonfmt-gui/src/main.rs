@@ -109,6 +109,9 @@ fn subscription(_app: &App) -> Subscription<Message> {
             keyboard::Event::KeyPressed { key, modifiers, .. } => {
                 Some(Message::KeyPressed(key, modifiers))
             }
+            keyboard::Event::ModifiersChanged(modifiers) => {
+                Some(Message::ModifiersChanged(modifiers))
+            }
             _ => None,
         }),
         window::close_requests().map(Message::CloseRequested),

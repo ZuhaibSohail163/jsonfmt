@@ -104,7 +104,7 @@ equal by `tests/update_assets.rs`), and the desktop packages start with `jsonfmt
 | Target | Platform | Runner (release.yml) | Desktop app + CLI | CLI only |
 |---|---|---|---|---|
 | `x86_64-pc-windows-msvc` (Windows 10/11 x64) | `win-x64` | `windows-latest` | `jsonfmt-<v>-win-x64-setup.exe`, `jsonfmt-<v>-win-x64-portable.zip` | `jsonfmt-cli-<v>-win-x64.zip` |
-| `x86_64-unknown-linux-gnu` (glibc 2.35+) | `linux-x64` | `ubuntu-22.04` | `jsonfmt-<v>-linux-x64.deb`, `jsonfmt-<v>-linux-x64-portable.tar.gz` | `jsonfmt-cli-<v>-linux-x64.tar.gz` |
+| `x86_64-unknown-linux-gnu` (glibc 2.35+) | `linux-x64` | `ubuntu-24.04` with an `ubuntu:22.04` build container (job `build-linux`; floor checked by `scripts/check-glibc.sh`) | `jsonfmt-<v>-linux-x64.deb`, `jsonfmt-<v>-linux-x64-portable.tar.gz` | `jsonfmt-cli-<v>-linux-x64.tar.gz` |
 | `aarch64-apple-darwin` (macOS 11+) | `osx-arm64` | `macos-15` | `jsonfmt-<v>-osx-arm64.dmg` | `jsonfmt-cli-<v>-osx-arm64.tar.gz` |
 | `x86_64-apple-darwin` (macOS 11+) | `osx-x64` | `macos-15-intel` (native) | `jsonfmt-<v>-osx-x64.dmg` | `jsonfmt-cli-<v>-osx-x64.tar.gz` |
 
@@ -173,8 +173,10 @@ public repositories. Add the target to the `build` matrix and to `CLI_ONLY_TARGE
 | `scripts/sign-release.sh <dir>` | signs `SHA256SUMS` with `JSONFMT_RELEASE_SIGNING_KEY` and adds the public key; refuses a key that is not the committed one |
 | `install.sh`, `install.ps1` (repository root) | user installation scripts ([docs/INSTALL.md](docs/INSTALL.md)) |
 | `scripts/test-install.sh`, `scripts/test-install.ps1`, `scripts/test-release-signing.sh` | regression tests for the installation scripts (fake platform tools, throwaway keys, no network; the real PATH is changed only on CI runners) and the signing tools; run by CI (`release scripts`, `test (macos-latest)`, `test (windows-latest)` in PowerShell 5.1 and 7) |
-| `scripts/test-install-e2e.sh`, `scripts/test-install-e2e.ps1` | `release.yml` build job: the installation scripts with this target's real packages (install, reinstall, tampered package, uninstall, CLI only; macOS: code signature and quarantine) |
-| `scripts/test-deb-clean.sh <package.deb>` | `release.yml` (Linux build job): installs the `.deb` in a clean `ubuntu:22.04` container with its declared dependencies only, checks linked and `dlopen` libraries, starts the GUI under Xvfb ([Linux runtime libraries](#linux-runtime-libraries)) |
+| `scripts/test-install-e2e.sh`, `scripts/test-install-e2e.ps1` | `release.yml` build jobs (Linux: `linux-host-checks`, as the runner user, since `install.sh` refuses root): the installation scripts with this target's real packages (install, reinstall, tampered package, uninstall, CLI only; macOS: code signature and quarantine) |
+| `scripts/check-glibc.sh <max> <binary>...` | `release.yml` `build-linux` and CI `packages (x86_64-unknown-linux-gnu)`: fails when either Linux binary references a `GLIBC_` symbol version newer than 2.35 (`objdump -T`); tested with a fake `objdump` in `test-release-verify.sh` |
+| `scripts/linux-build-deps.sh [--container]` | the Ubuntu packages of the Linux build and its checks (GUI build libraries, Xvfb, the `dlopen` libraries; `--container` adds the tools a bare `ubuntu:22.04` lacks), one list for `release.yml` and CI |
+| `scripts/test-deb-clean.sh <package.deb>` | `release.yml` (`linux-host-checks`, on the runner: it needs Docker): installs the `.deb` in a clean `ubuntu:22.04` container with its declared dependencies only, checks linked and `dlopen` libraries, starts the GUI under Xvfb ([Linux runtime libraries](#linux-runtime-libraries)) |
 | `scripts/installer-smoke-lib.ps1`, `scripts/test-installer-smoke-lib.ps1` | `Invoke-InNewShell` for `smoke-installer-windows.ps1` (returns exactly one exit code; the child's output goes to the log), and its 11 tests; run by the CI job `test (windows-latest)` |
 
 ### Verifying a download
@@ -204,7 +206,7 @@ Four separate stages. Ordinary pushes and pull requests never build, sign or pub
 | Stage | Where | Trigger | Secrets / environment | Publishes? |
 |---|---|---|---|---|
 | Normal CI | `.github/workflows/ci.yml` | PRs, pushes to `main` | none | no. The `release scripts` job packages and verifies the Linux CLI archive only |
-| Release build | `.github/workflows/release.yml` (`prepare`, `build`, `assemble`) | **pushing a release tag** `vX.Y.Z` / `vX.Y.Z-rc.N` at a commit on `main`; or "Run workflow" as a **dry run** | none | no: the unsigned assets are a workflow artifact (`release-assets-unsigned`) |
+| Release build | `.github/workflows/release.yml` (`prepare`, `build`, `build-linux`, `linux-host-checks`, `compliance`, `assemble`) | **pushing a release tag** `vX.Y.Z` / `vX.Y.Z-rc.N` at a commit on `main`; or "Run workflow" as a **dry run** | none | no: the unsigned assets are a workflow artifact (`release-assets-unsigned`) |
 | Signing + draft | `.github/workflows/release-sign.yml` (`gate`, `verify`, `sign`, `draft`), runs **from `main`** | GitHub starts it when a Release run completes; the `sign` job waits for **`release` environment approval** | `JSONFMT_RELEASE_SIGNING_KEY`, `sign` job only | no: a **draft** for the existing tag |
 | Publication | `.github/workflows/publish-release.yml`, or the web UI | **manual**, typed confirmation, `release` environment approval | `release` environment, no signing key | yes: this is the only public step |
 
@@ -229,7 +231,11 @@ its `main`-only branch rule; tag runs never get access to it.
    macOS the `.app` is signed ad hoc and packed by `scripts/package-dmg.sh`; the `.dmg` is
    mounted, its code signature verified, and the app's binaries are checked and run by the
    verifier. Last, `install.sh` / `install.ps1` are tested end to end with this target's
-   packages (signed with a throwaway key).
+   packages (signed with a throwaway key). Linux runs in `build-linux` (an `ubuntu:22.04`
+   container, glibc 2.35 floor checked by `scripts/check-glibc.sh`) and `linux-host-checks`
+   (clean-container `.deb` test, `install.sh` end to end), task 1126.
+   In parallel, `compliance`: the JSONPath Compliance Test Suite at the pinned revision and
+   SHA-256 (`scripts/jsonpath-cts.sh`, task 1127); `assemble` does not start without it.
 3. `assemble`: `SHA256SUMS` + `manifest.json`, then `verify-release-assets.sh --complete
    --unsigned --run --gui` (exactly the 12 unsigned files; Linux assets are run again). For tag
    pushes only, **build provenance attestations** (`actions/attest-build-provenance`, Sigstore)

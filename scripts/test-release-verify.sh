@@ -212,6 +212,43 @@ OUT="$(run_check "smoke" bash -c 'echo "SMOKE FAIL: csv conversion"; exit 1')"; 
 expect "run_check: failure fails" '^FAIL smoke'
 grep -q 'SMOKE FAIL: csv conversion' <<<"$OUT" && ok "run_check: …and shows the command's output" || nok "run_check output" "$OUT"
 
+echo "glibc floor (scripts/check-glibc.sh, fake objdump)"
+# The fake prints the dynamic symbol table of the file it is given: the file's own content.
+cat >"$work/objdump" <<'FAKE'
+#!/usr/bin/env bash
+[[ "$1" == -T ]] || exit 9
+[[ "$(cat "$2")" == unreadable ]] && { echo "objdump: $2: file format not recognized" >&2; exit 1; }
+cat "$2"
+FAKE
+chmod +x "$work/objdump"
+sym() { printf '0000000000000000      DF *UND*  0000000000000000 (%s) %s\n' "$1" "$2"; }
+{ sym GLIBC_2.2.5 memcpy; sym GLIBC_2.34 __libc_start_main; sym GLIBC_2.35 __rseq_offset; sym GLIBC_2.17 clock_gettime; } >"$work/ok.bin"
+{ sym GLIBC_2.2.5 memcpy; sym GLIBC_2.38 __isoc23_strtol; sym GLIBC_2.36 arc4random; } >"$work/new.bin"
+{ sym GLIBC_2.9 pipe2; sym GLIBC_2.10 accept4; } >"$work/minor.bin"
+sym GCC_3.0 _Unwind_Resume >"$work/none.bin"
+echo unreadable >"$work/bad.bin"
+glibc() { OUT="$(OBJDUMP="$work/objdump" bash scripts/check-glibc.sh "$@" 2>&1)"; CODE=$?; }
+glibc 2.35 "$work/ok.bin"
+[[ $CODE -eq 0 ]] && grep -q 'highest glibc symbol version 2.35' <<<"$OUT" && ok "glibc: up to the floor passes and reports the highest version (2.35)" || nok "glibc floor pass" "$OUT"
+glibc 2.35 "$work/new.bin"
+[[ $CODE -ne 0 ]] && grep -q 'needs glibc 2.38; newer than the 2.35 floor: 2.36 2.38' <<<"$OUT" && ok "glibc: a newer symbol fails and names every newer version" || nok "glibc newer" "$OUT"
+glibc 2.35 "$work/minor.bin"
+[[ $CODE -eq 0 ]] && grep -q 'version 2.10 ' <<<"$OUT" && ok "glibc: versions compare numerically (2.10 > 2.9, both <= 2.35)" || nok "glibc numeric compare" "$OUT"
+glibc 2.9 "$work/minor.bin"
+[[ $CODE -ne 0 ]] && ok "glibc: 2.10 is newer than a 2.9 floor (not a string comparison)" || nok "glibc 2.10 vs 2.9" "$OUT"
+glibc 2.35 "$work/none.bin"
+[[ $CODE -ne 0 ]] && grep -q 'no GLIBC_ symbol versions found' <<<"$OUT" && ok "glibc: no GLIBC_ reference at all fails (never a silent pass)" || nok "glibc none" "$OUT"
+glibc 2.35 "$work/bad.bin"
+[[ $CODE -ne 0 ]] && grep -q 'objdump -T failed' <<<"$OUT" && ok "glibc: an unreadable binary fails" || nok "glibc unreadable" "$OUT"
+glibc 2.35 "$work/ok.bin" "$work/new.bin"
+[[ $CODE -ne 0 ]] && grep -q '^ok .*ok.bin' <<<"$OUT" && grep -q '^FAIL .*new.bin' <<<"$OUT" && ok "glibc: every binary is checked; one failure fails the run" || nok "glibc several" "$OUT"
+glibc 2.35 "$work/missing.bin"
+[[ $CODE -ne 0 ]] && ok "glibc: a missing file fails" || nok "glibc missing" "$OUT"
+glibc 2.35
+[[ $CODE -eq 2 ]] && ok "glibc: no binary is a usage error" || nok "glibc usage" "code $CODE: $OUT"
+glibc 2.x "$work/ok.bin"
+[[ $CODE -eq 2 ]] && ok "glibc: an invalid floor is a usage error" || nok "glibc invalid floor" "code $CODE: $OUT"
+
 echo
 echo "release-verify tests: $passed passed, $failed failed, $skipped skipped"
 [[ "$failed" -eq 0 ]]

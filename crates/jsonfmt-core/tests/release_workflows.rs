@@ -464,3 +464,174 @@ fn no_workflow_pipes_an_archive_listing_into_an_early_exiting_consumer() {
         }
     }
 }
+
+/// Task 1126: the Linux binaries are built in an `ubuntu:22.04` container on an `ubuntu-24.04`
+/// runner (GitHub retires the `ubuntu-22.04` runner on 2027-04-17) and must not need a glibc
+/// newer than 2.35 (decision D3). The release and CI builds both enforce the floor, the checks
+/// that need the runner itself stay in place, and no job is left on the retiring runner.
+#[test]
+fn linux_builds_keep_the_glibc_2_35_floor_in_an_ubuntu_22_04_container() {
+    for name in ALL {
+        assert!(
+            !code(&workflow(name)).join("\n").contains("ubuntu-22.04"),
+            "{name}: no job may run on the retiring ubuntu-22.04 runner"
+        );
+    }
+    let release = workflow("release.yml");
+    let ci = workflow("ci.yml");
+    for (file, text, build, host) in [
+        ("release.yml", &release, "build-linux", "linux-host-checks"),
+        ("ci.yml", &ci, "packages-linux", "packages-linux-host"),
+    ] {
+        let job_text = job(text, build);
+        assert!(
+            job_text.contains("runs-on: ubuntu-24.04")
+                && job_text.contains("container:\n      image: ubuntu:22.04"),
+            "{file} {build}: builds in an ubuntu:22.04 container on ubuntu-24.04"
+        );
+        assert!(
+            job_text.contains("scripts/check-glibc.sh 2.35 \"target/$TARGET/release/jsonfmt\" \"target/$TARGET/release/jsonfmt-gui\""),
+            "{file} {build}: both binaries are checked against the glibc 2.35 floor"
+        );
+        assert!(
+            job_text.contains("--target \"$TARGET\" --run --gui")
+                && job_text.contains("GUI_LAUNCH_WRAPPER: xvfb-run -a"),
+            "{file} {build}: release verifier with CLI smoke and GUI launch"
+        );
+        let host_text = job(text, host);
+        assert!(
+            host_text.contains("runs-on: ubuntu-24.04")
+                && !host_text.contains("container:")
+                && host_text.contains("scripts/test-deb-clean.sh")
+                && host_text.contains("scripts/test-install-e2e.sh"),
+            "{file} {host}: clean-container .deb test and install.sh end to end on the runner"
+        );
+    }
+    let assemble = job(&release, "assemble");
+    assert!(
+        assemble.contains("needs: [prepare, build, build-linux, linux-host-checks, compliance]"),
+        "the release assets are assembled only after every Linux check and the compliance suite passed"
+    );
+    let build = job(&release, "build-linux");
+    for kept in [
+        "formats deb",
+        "jsonfmt-${VERSION}-${PLATFORM}.deb",
+        "name: dist-x86_64-unknown-linux-gnu",
+        "cargo test --workspace --locked --release --target \"$TARGET\"",
+        "sudo apt-get install -y \"$deb\"",
+    ] {
+        assert!(
+            build.contains(kept),
+            "release.yml build-linux keeps: {kept}"
+        );
+    }
+}
+
+/// Task 1127: the required status checks (REQUIRED_CI_JOBS in release-tag.sh) must report on
+/// every pull request and push. A job condition or a dependency on the path filter could skip
+/// them, and a workflow-level `paths` filter would leave them pending; neither is allowed.
+#[test]
+fn required_ci_jobs_always_run() {
+    let ci = workflow("ci.yml");
+    let on = triggers(&ci);
+    assert!(
+        on.contains("  pull_request:\n") && on.contains("  push:\n    branches: [main]"),
+        "CI runs on every pull request and every push to main"
+    );
+    assert!(
+        !on.contains("paths"),
+        "no workflow-level path filter: it would leave required checks pending"
+    );
+    for id in [
+        "lint",
+        "test",
+        "headless",
+        "release-scripts",
+        "msrv",
+        "supply-chain",
+    ] {
+        // Job-level keys only (4 spaces); step conditions such as `if: runner.os == …` are fine.
+        let text = job(&ci, id);
+        assert!(
+            !text
+                .lines()
+                .any(|l| l.starts_with("    if:") || l.starts_with("    needs:")),
+            "ci.yml {id}: a required job must run unconditionally"
+        );
+    }
+    let cts = job(&ci, "jsonpath-cts");
+    assert!(
+        cts.contains(
+            "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+        ) && cts.contains("bash scripts/jsonpath-cts.sh"),
+        "the pinned compliance suite runs weekly and by hand, never on pushes to main"
+    );
+    let script = repo_file("scripts/jsonpath-cts.sh");
+    assert!(
+        script.contains("CTS_REVISION=9c3681e0822c4ac3c806c5c9b07c3737bc7d82be")
+            && script.contains(
+                "CTS_SHA256=9041d15d892e65c6ded600581abed3c2fa988c3987e4dff91db90e5a2eede858"
+            ),
+        "the compliance suite is pinned by revision and SHA-256"
+    );
+    // Pre-release requirement: every Release run (tag or dry run) runs the same script, with no
+    // condition and no way to continue on failure, and `assemble` waits for it.
+    let release = workflow("release.yml");
+    let gate = job(&release, "compliance");
+    assert!(
+        gate.contains("bash scripts/jsonpath-cts.sh")
+            && !gate.contains("continue-on-error")
+            && !gate.lines().any(|l| l.starts_with("    if:")),
+        "release.yml runs the pinned compliance suite unconditionally"
+    );
+    assert!(
+        job(&release, "assemble").contains("compliance]"),
+        "no unsigned release set without a passing compliance suite"
+    );
+}
+
+/// Task 1127: `CI result` waits for every other CI job, and `scripts/ci-result.sh` knows exactly
+/// those jobs, so a job added later cannot be left out of the aggregate result (the script
+/// reports a missing or unknown job as a failure).
+#[test]
+fn the_ci_result_covers_every_ci_job() {
+    let ci = workflow("ci.yml");
+    let ids: Vec<&str> = ci
+        .lines()
+        .skip_while(|l| *l != "jobs:")
+        .filter_map(|l| l.strip_prefix("  ")?.strip_suffix(':'))
+        .filter(|id| !id.starts_with([' ', '#']) && *id != "ci-ok")
+        .collect();
+    assert!(ids.len() >= 13, "ci.yml jobs found: {ids:?}");
+    let aggregate = job(&ci, "ci-ok");
+    assert!(
+        aggregate.contains("if: always()"),
+        "CI result runs after failures too"
+    );
+    let needs = aggregate
+        .lines()
+        .find_map(|l| l.strip_prefix("    needs: ["))
+        .and_then(|l| l.strip_suffix(']'))
+        .expect("ci-ok needs list");
+    let mut needed: Vec<&str> = needs.split(", ").collect();
+    let mut all = ids.clone();
+    needed.sort_unstable();
+    all.sort_unstable();
+    assert_eq!(needed, all, "CI result needs every CI job");
+    let script = repo_file("scripts/ci-result.sh");
+    for id in &ids {
+        assert!(
+            aggregate.contains(&format!("{id}=${{{{ needs.{id}.result }}}}")),
+            "CI result passes the result of {id}"
+        );
+        assert!(
+            script
+                .lines()
+                .filter(|l| ["ALWAYS=(", "PACKAGING_JOBS=(", "ALL=("]
+                    .iter()
+                    .any(|p| l.starts_with(p)))
+                .any(|l| l.split(['(', ')', ' ']).any(|w| w == *id)),
+            "scripts/ci-result.sh lists {id}"
+        );
+    }
+}

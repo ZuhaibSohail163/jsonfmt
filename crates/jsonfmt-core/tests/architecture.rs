@@ -49,10 +49,11 @@ const APPROVED_NETWORK_STACK: [&str; 5] = [
     "rustls-webpki",
 ];
 /// JSON/format libraries the front ends must reach only through the core.
-const FORMAT_CRATES: [&str; 5] = [
+const FORMAT_CRATES: [&str; 6] = [
     "serde_json",
     "quick-xml",
     "csv",
+    "saphyr-parser",
     "serde_yaml_ng",
     "serde_yaml",
 ];

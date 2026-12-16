@@ -39,7 +39,7 @@ pub fn facts(app: &App) -> Vec<String> {
             IndentStyle::Spaces(n) => format!("Spaces: {n}"),
             IndentStyle::Tab => "Tabs".into(),
         });
-        facts.push("JSON".into());
+        facts.push(app.tool().focus.input_format().to_string());
     }
     facts
 }

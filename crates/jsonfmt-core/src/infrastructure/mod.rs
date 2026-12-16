@@ -5,6 +5,9 @@
 //!   port): serde_json, plus depth/duplicate-key checks and error mapping.
 //! * `JsonWriter`, `XmlConverter`, `CsvConverter`, `YamlConverter`: thin port
 //!   adapters over the pure algorithms in `domain`.
+//! * `CsvImporter` (csv crate) and `YamlImporter` (saphyr-parser): the
+//!   [`FormatImporter`](crate::application::ports::FormatImporter) port, reading
+//!   CSV and YAML into the JSON value model (ADR 0017).
 //! * [`fs`]: bounded reading of files/streams and atomic file writes, used
 //!   directly by the CLI and the GUI.
 //! * [`update`]: the HTTPS release source and installation detection for
@@ -14,11 +17,16 @@
 //! root or on any front end.
 
 mod adapters;
+mod csv_import;
 pub mod fs;
 mod json_parser;
 pub mod update;
+mod yaml_import;
 
 pub use adapters::{
-    CsvConverter, JsonSchemaGenerator, JsonWriter, TypeScriptGenerator, XmlConverter, YamlConverter,
+    CSharpGenerator, CsvConverter, JsonLinesConverter, JsonSchemaGenerator, JsonWriter,
+    PythonGenerator, RustGenerator, TypeScriptGenerator, XmlConverter, YamlConverter,
 };
+pub use csv_import::CsvImporter;
 pub use json_parser::SerdeJsonParser;
+pub use yaml_import::YamlImporter;

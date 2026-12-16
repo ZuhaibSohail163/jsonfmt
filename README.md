@@ -11,9 +11,11 @@ published as *JSON Formatter*. The commands `jsonfmt` and `jsonfmt-gui` keep the
 | Needs a display | yes | **no**: works over SSH, in containers and in CI |
 | Docs | [docs/GUI.md](docs/GUI.md) | [docs/CLI.md](docs/CLI.md) |
 
-**Latest release: [v0.2.0](https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.0)**
-(2026-12-05), the first public release and the first with pre-built packages (earlier versions
-were source-only). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+**Latest release: [v0.2.1](https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.1)**
+(2026-12-06), a packaging release with signed checksums and installation scripts. The first
+public release, with the first pre-built packages, was
+[v0.2.0](https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.0) (2026-12-05; earlier
+versions were source-only). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
@@ -22,12 +24,20 @@ were source-only). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - **Validate**: clear errors with line and column, e.g.
   `invalid JSON at line 3, column 1: trailing comma`, or for incomplete input
   `… the object opened at line 1, column 1 is not closed`.
-- **Convert**: JSON → XML, CSV (with spreadsheet formula-injection protection) or YAML.
-- **Generate types**: TypeScript declarations or a JSON Schema (draft 2020-12) inferred from a
-  sample document.
+- **Convert**: JSON → XML, CSV (with spreadsheet formula-injection protection), YAML or JSON
+  Lines, and JSON Lines, CSV or YAML → JSON (strict: ambiguous input is an error, not a guess).
+- **Generate types**: TypeScript declarations, a JSON Schema (draft 2020-12), C# records
+  (System.Text.Json), Python `TypedDict`s or Rust serde structs inferred from a sample document.
+- **JSON Lines / NDJSON**: validate and minify record by record, with errors on the right line.
 - **Query**: RFC 9535 JSONPath, e.g. `$.store.book[?@.price < 10].title`.
 - **Diff**: structural comparison of two documents (formatting and member order ignored), as
   readable text or RFC 6902 JSON Patch.
+- **Repair**: fixes trailing commas, comments, single quotes and unquoted keys, lists every
+  repair by line and column, and never guesses beyond that. Valid JSON comes back unchanged.
+- **Patch**: apply an RFC 6902 JSON Patch (atomic) or an RFC 7396 Merge Patch.
+- **Redact**: replace values by key name or JSONPath with `[REDACTED]`; only the count is
+  reported, never the values.
+- **Find and Replace** in the desktop app's input editor (Cmd/Ctrl+F, Ctrl+H or Cmd+Option+F).
 - **Tree view and syntax highlighting** (desktop app): a read-only expandable tree that stays
   fast on large documents, and colored JSON in the light and dark themes.
 - **Faithful**: numbers keep every digit (no float rounding), input key order is kept, and
@@ -83,20 +93,23 @@ install v0.2.1 and later only; v0.2.0 has no signed checksums.
 ### Manual download
 
 Download the package for your platform from the
-[v0.2.0 release page](https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.0) (newer
+[v0.2.1 release page](https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.1) (newer
 versions: [latest release](https://github.com/ZuhaibSohail163/jsonfmt/releases/latest)),
-together with [`SHA256SUMS`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/SHA256SUMS).
-Direct v0.2.0 downloads:
+together with [`SHA256SUMS`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.1/SHA256SUMS)
+and its signature [`SHA256SUMS.sig`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.1/SHA256SUMS.sig).
+Direct v0.2.1 downloads:
 
 | Platform | Desktop app + CLI | CLI only |
 |---|---|---|
-| Windows 10/11 x64 | [installer (`setup.exe`)](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-gui-0.2.0-x86_64-pc-windows-msvc-setup.exe) · [portable `.zip`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-gui-0.2.0-x86_64-pc-windows-msvc-portable.zip) | [`.zip`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-cli-0.2.0-x86_64-pc-windows-msvc.zip) |
-| Linux x86_64 | [`.deb`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-gui-0.2.0-x86_64-unknown-linux-gnu.deb) · [portable `.tar.gz`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-gui-0.2.0-x86_64-unknown-linux-gnu-portable.tar.gz) | [`.tar.gz`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-cli-0.2.0-x86_64-unknown-linux-gnu.tar.gz) |
-| macOS Apple Silicon | [`.dmg`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-gui-0.2.0-aarch64-apple-darwin.dmg) | [`.tar.gz`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-cli-0.2.0-aarch64-apple-darwin.tar.gz) |
-| macOS Intel | [`.dmg`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-gui-0.2.0-x86_64-apple-darwin.dmg) | [`.tar.gz`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/jsonfmt-cli-0.2.0-x86_64-apple-darwin.tar.gz) |
+| Windows 10/11 x64 | [installer (`setup.exe`)](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.1/jsonfmt-0.2.1-win-x64-setup.exe) · [portable `.zip`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.1/jsonfmt-0.2.1-win-x64-portable.zip) | [`.zip`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.1/jsonfmt-cli-0.2.1-win-x64.zip) |
+| Linux x86_64 | [`.deb`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.1/jsonfmt-0.2.1-linux-x64.deb) · [portable `.tar.gz`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.1/jsonfmt-0.2.1-linux-x64-portable.tar.gz) | [`.tar.gz`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.1/jsonfmt-cli-0.2.1-linux-x64.tar.gz) |
+| macOS Apple Silicon | [`.dmg`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.1/jsonfmt-0.2.1-osx-arm64.dmg) | [`.tar.gz`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.1/jsonfmt-cli-0.2.1-osx-arm64.tar.gz) |
+| macOS Intel | [`.dmg`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.1/jsonfmt-0.2.1-osx-x64.dmg) | [`.tar.gz`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.1/jsonfmt-cli-0.2.1-osx-x64.tar.gz) |
 
-[`manifest.json`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.0/manifest.json)
-lists every file with its size and SHA-256. From v0.2.1 file names are
+[`manifest.json`](https://github.com/ZuhaibSohail163/jsonfmt/releases/download/v0.2.1/manifest.json)
+lists every file with its size and SHA-256. v0.2.1 is published as *JSON Formatter*: its
+packages install "JSON Formatter", which the SyntaxDesk installer replaces from v0.3.0. Since
+v0.2.1 file names are
 `jsonfmt-<version>-<platform>…` (desktop app, always with the CLI included) and
 `jsonfmt-cli-<version>-<platform>…` (CLI only), with the platform `win-x64`, `linux-x64`,
 `osx-arm64` or `osx-x64`; v0.2.0 used the target triple instead (`jsonfmt-gui-0.2.0-x86_64-pc-windows-msvc…`).
@@ -176,11 +189,15 @@ jsonfmt convert --to yaml --sort-keys config.json
 jsonfmt convert --to typescript sample.json -o types.ts
 jsonfmt query '$.items[*].id' data.json
 jsonfmt diff old.json new.json                  # exit 0 = equal, 6 = different
+jsonfmt repair almost.json > fixed.json         # repairs listed on stderr
+jsonfmt patch doc.json changes.patch.json       # RFC 6902; --merge for RFC 7396
+jsonfmt redact -k password -k token data.json   # prints only a count to stderr
+jsonfmt convert --to json events.jsonl          # also .csv, .yaml
 jsonfmt update --check                          # newer release? (contacts GitHub)
 ```
 
 Exit codes: `0` ok · `1` invalid JSON · `2` usage · `3` I/O · `4` conversion · `5` limit ·
-`6` documents differ (`diff` only).
+`6` documents differ (`diff`) or repairs needed (`repair --check`).
 PowerShell examples, every option, and install locations are in [docs/CLI.md](docs/CLI.md);
 error messages are explained in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 

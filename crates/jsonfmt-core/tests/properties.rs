@@ -16,8 +16,9 @@ mod common;
 use common::*;
 use jsonfmt_core::{
     AppContext, ConvertJson, ConvertOptions, CsvFormulaPolicy, DiffFormat, DiffOptions, FormatJson,
-    FormatOptions, IndentStyle, JsonValue, MinifyJson, OutputFormat, ValidateJson,
-    infrastructure::fs::decode_input,
+    FormatOptions, ImportJson, ImportOptions, IndentStyle, InputFormat, JsonValue, LinesAction,
+    LinesJson, MinifyJson, OutputFormat, PatchKind, RedactJson, RedactOptions, RepairJson,
+    ValidateJson, infrastructure::fs::decode_input,
 };
 use proptest::prelude::*;
 
@@ -225,52 +226,6 @@ proptest! {
 
 // Invariants added in Phase 4 (Task 1060): structural diff.
 
-/// Minimal RFC 6902 applier (add/remove/replace) used to check that the
-/// JSON Patch output transforms the left document into the right one.
-fn apply_patch(doc: &mut JsonValue, patch: &JsonValue) {
-    for op in patch.as_array().unwrap() {
-        let pointer = op["path"].as_str().unwrap();
-        let steps: Vec<String> = if pointer.is_empty() {
-            Vec::new()
-        } else {
-            pointer[1..]
-                .split('/')
-                .map(|s| s.replace("~1", "/").replace("~0", "~"))
-                .collect()
-        };
-        if steps.is_empty() {
-            assert_eq!(op["op"], "replace");
-            *doc = op["value"].clone();
-            continue;
-        }
-        let (last, parents) = steps.split_last().unwrap();
-        let mut target = &mut *doc;
-        for s in parents {
-            target = match target {
-                JsonValue::Object(m) => m.get_mut(s).unwrap(),
-                JsonValue::Array(a) => &mut a[s.parse::<usize>().unwrap()],
-                _ => panic!("bad path {pointer}"),
-            };
-        }
-        match (op["op"].as_str().unwrap(), target) {
-            ("add" | "replace", JsonValue::Object(m)) => {
-                m.insert(last.clone(), op["value"].clone());
-            }
-            ("remove", JsonValue::Object(m)) => {
-                m.shift_remove(last).unwrap();
-            }
-            ("add", JsonValue::Array(a)) => a.insert(last.parse().unwrap(), op["value"].clone()),
-            ("replace", JsonValue::Array(a)) => {
-                a[last.parse::<usize>().unwrap()] = op["value"].clone()
-            }
-            ("remove", JsonValue::Array(a)) => {
-                a.remove(last.parse().unwrap());
-            }
-            (o, _) => panic!("unexpected op {o} at {pointer}"),
-        }
-    }
-}
-
 fn arb_document_pair() -> impl Strategy<Value = (JsonValue, JsonValue)> {
     // Independent documents, plus a mutated copy so that pairs are often similar.
     prop_oneof![
@@ -288,8 +243,9 @@ fn arb_document_pair() -> impl Strategy<Value = (JsonValue, JsonValue)> {
 }
 
 proptest! {
-    /// The JSON Patch rendering of a comparison turns the left document into
-    /// the right one; comparing a document with itself finds nothing; and
+    /// The JSON Patch rendering of a comparison, applied by the production
+    /// patch implementation (Task 1130), turns the left document into the
+    /// right one; comparing a document with itself finds nothing; and
     /// swapping the sides swaps added and removed counts.
     #[test]
     fn diff_patch_transforms_left_into_right((left, right) in arb_document_pair()) {
@@ -298,12 +254,151 @@ proptest! {
         let r = ctx.parse(&serde_json::to_string(&right).unwrap()).unwrap();
         let patch_options = DiffOptions { format: DiffFormat::JsonPatch, ..Default::default() };
         let report = ctx.compare(&l, &r, &patch_options);
-        let mut patched = l.value().clone();
-        apply_patch(&mut patched, &serde_json::from_str(&report.text).unwrap());
+        // Task 1130: the production RFC 6902 implementation applies the patch.
+        let patch = ctx.parse(&report.text).unwrap();
+        let patched = ctx.patch(&l, &patch, PatchKind::Json, &FormatOptions::default()).unwrap();
+        let patched: JsonValue = serde_json::from_str(&patched).unwrap();
         prop_assert!(semantically_equal(&patched, r.value()), "{}", report.text);
         prop_assert!(ctx.compare(&l, &l, &patch_options).is_identical());
         let back = ctx.compare(&r, &l, &patch_options);
         prop_assert_eq!((back.added, back.removed, back.changed), (report.removed, report.added, report.changed));
         prop_assert_eq!(report.is_identical(), semantically_equal(l.value(), r.value()));
+    }
+}
+
+// Invariants added for v0.3.0 (Tasks 1128, 1129, 1131, 1132, 1133).
+
+fn import(ctx: &AppContext, input: String, from: InputFormat) -> JsonValue {
+    let text = ctx
+        .import(&ImportJson {
+            input,
+            from,
+            options: ImportOptions::default(),
+            format: FormatOptions::default(),
+        })
+        .unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+/// Turns pretty JSON into almost-JSON: a trailing comma before every closing
+/// bracket and a line comment after every opening one. In pretty output a
+/// line ends with `[` or `{` only when it opens a container.
+fn break_pretty(pretty: &str) -> String {
+    let lines: Vec<&str> = pretty.lines().collect();
+    let mut out = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let mut l = line.to_string();
+        let opens = l.ends_with('[') || l.ends_with('{');
+        let next_closes = lines.get(i + 1).is_some_and(|n| {
+            let t = n.trim_start();
+            t.starts_with(']') || t.starts_with('}')
+        });
+        if next_closes && !opens {
+            l.push(',');
+        }
+        if opens {
+            l.push_str(" // note");
+        }
+        out.push(l);
+    }
+    out.join("\n")
+}
+
+proptest! {
+    /// Task 1128: array → JSON Lines → array is exact (LF or CRLF, with or
+    /// without a final newline), and minifying JSON Lines reproduces the lines.
+    #[test]
+    fn json_lines_round_trip(items in prop::collection::vec(arb_json(), 0..8), crlf in any::<bool>(), final_newline in any::<bool>()) {
+        let ctx = ctx();
+        let array = JsonValue::Array(items.clone());
+        let lines = ctx.convert(&ConvertJson {
+            input: serde_json::to_string(&array).unwrap(),
+            target: OutputFormat::JsonLines,
+            options: ConvertOptions::default(),
+        }).unwrap();
+        // Zero records are empty text; a lone line break would be a blank record.
+        prop_assert_eq!(if items.is_empty() { 0 } else { lines.split('\n').count() }, items.len());
+        let mut text = if crlf { lines.replace('\n', "\r\n") } else { lines.clone() };
+        if final_newline && !items.is_empty() {
+            text.push_str(if crlf { "\r\n" } else { "\n" });
+        }
+        let back = import(&ctx, text.clone(), InputFormat::JsonLines);
+        prop_assert!(semantically_equal(&back, &array));
+        let min = ctx.lines(&LinesJson { input: text, action: LinesAction::Minify { sort_keys: false } }).unwrap();
+        prop_assert_eq!(min.text(), Some(lines.as_str()));
+    }
+
+    /// Task 1129: valid JSON is returned byte-identical with no repairs;
+    /// repaired output passes the strict parser with the same value; repairing
+    /// the output again changes nothing.
+    #[test]
+    fn repair_is_conservative_and_idempotent(v in arb_json()) {
+        let ctx = ctx();
+        let valid = serde_json::to_string_pretty(&v).unwrap();
+        let same = ctx.repair(&RepairJson { input: valid.clone() }).unwrap();
+        prop_assert_eq!(&same.text, &valid);
+        prop_assert!(same.repairs.is_empty());
+        let broken = break_pretty(&valid);
+        let fixed = ctx.repair(&RepairJson { input: broken.clone() }).unwrap();
+        prop_assert!(ctx.validate(&ValidateJson { input: fixed.text.clone() }).is_ok(), "{}", fixed.text);
+        let back: JsonValue = serde_json::from_str(&fixed.text).unwrap();
+        prop_assert!(semantically_equal(&back, &v));
+        prop_assert_eq!(fixed.repairs.is_empty(), broken == valid);
+        let again = ctx.repair(&RepairJson { input: fixed.text.clone() }).unwrap();
+        prop_assert_eq!(&again.text, &fixed.text);
+        prop_assert!(again.repairs.is_empty());
+    }
+
+    /// Task 1131: no value under a redacted key survives anywhere in the
+    /// output, whatever the key's case and depth.
+    #[test]
+    fn redaction_never_shows_original_values(v in arb_json(), secrets in prop::collection::vec("[a-z]{12}", 1..4)) {
+        let mut doc = serde_json::json!({ "outer": v, "list": [] });
+        for (i, s) in secrets.iter().enumerate() {
+            doc["list"].as_array_mut().unwrap().push(serde_json::json!({
+                "PassWord": { "nested": format!("SECRET{s}") },
+                "i": i,
+            }));
+        }
+        doc["password"] = serde_json::json!(format!("SECRET{}", secrets[0]));
+        let report = ctx().redact(&RedactJson {
+            input: doc.to_string(),
+            options: RedactOptions { keys: vec!["password".into()], ..RedactOptions::default() },
+        }).unwrap();
+        prop_assert!(!report.text.contains("SECRET"), "{}", report.text);
+        prop_assert!(report.redacted > secrets.len());
+    }
+
+    /// Task 1133: the YAML converter's output reads back as the same value.
+    #[test]
+    fn yaml_import_round_trips_the_yaml_converter(v in arb_json()) {
+        let ctx = ctx();
+        let converted = ctx.convert(&ConvertJson {
+            input: serde_json::to_string(&v).unwrap(),
+            target: OutputFormat::Yaml,
+            options: ConvertOptions::default(),
+        });
+        if let Ok(yaml) = converted {
+            let back = import(&ctx, yaml.clone(), InputFormat::Yaml);
+            prop_assert!(semantically_equal(&back, &v), "{}", yaml);
+        }
+    }
+
+    /// Task 1132: flat string records survive JSON → CSV → JSON.
+    #[test]
+    fn csv_import_round_trips_flat_string_records(rows in prop::collection::vec(prop::collection::vec("[a-zA-Z0-9 ,;\"\n]{0,8}", 3), 1..6)) {
+        let ctx = ctx();
+        let records: Vec<JsonValue> = rows
+            .iter()
+            .map(|r| serde_json::json!({ "a": r[0], "b": r[1], "c": r[2] }))
+            .collect();
+        let array = JsonValue::Array(records);
+        let csv = ctx.convert(&ConvertJson {
+            input: array.to_string(),
+            target: OutputFormat::Csv,
+            options: ConvertOptions { csv_formula_policy: CsvFormulaPolicy::Off, ..ConvertOptions::default() },
+        }).unwrap();
+        let back = import(&ctx, csv.clone(), InputFormat::Csv);
+        prop_assert_eq!(back, array, "{}", csv);
     }
 }
