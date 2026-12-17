@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 3a23598364c9c1b5af70aace888edacc8b7e281a8fc3d6a8a2de62189de352a2 # shrinks to rows = [{"a": ""}]
+cc 0e1e7fa40f0e0cf8017d8a565eedb0864b85da77a6687747b18c30046d585d8a # shrinks to (left, right) = ({"]": null}, {"0": null, "]": null}) (CI run #50, windows-latest)

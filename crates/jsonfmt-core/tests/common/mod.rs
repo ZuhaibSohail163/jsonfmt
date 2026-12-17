@@ -49,6 +49,29 @@ pub fn semantically_equal(a: &JsonValue, b: &JsonValue) -> bool {
     }
 }
 
+/// [`semantically_equal`], except that object member order is not significant: objects
+/// are equal when they have the same member names with equal values. This is JSON
+/// equality as the diff defines it (SPEC.md §4.8); a JSON Patch `add` appends a new
+/// member, so a patched object can hold the same members in another order.
+pub fn equal_ignoring_member_order(a: &JsonValue, b: &JsonValue) -> bool {
+    match (a, b) {
+        (JsonValue::Array(x), JsonValue::Array(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .zip(y)
+                    .all(|(a, b)| equal_ignoring_member_order(a, b))
+        }
+        (JsonValue::Object(x), JsonValue::Object(y)) => {
+            x.len() == y.len()
+                && x.iter().all(|(k, va)| {
+                    y.get(k)
+                        .is_some_and(|vb| equal_ignoring_member_order(va, vb))
+                })
+        }
+        _ => semantically_equal(a, b),
+    }
+}
+
 /// Checks that `xml` is well-formed by reading every event with quick-xml.
 pub fn assert_well_formed_xml(xml: &str) {
     let mut reader = quick_xml::Reader::from_str(xml);
