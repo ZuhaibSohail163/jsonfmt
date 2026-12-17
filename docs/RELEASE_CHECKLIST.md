@@ -68,7 +68,7 @@ next release.
 - ☑ Version bumped in `Cargo.toml` (`[workspace.package] version`); `Cargo.lock` updated and
   committed (`scripts/check-version.sh` in `prepare`).
 
-## Gate 2: release candidate build (`Release` + `Release signing`, tag `vX.Y.Z-rc.N`)
+## Gate 2: release build (`Release` + `Release signing`, tag `vX.Y.Z`, or an optional candidate `vX.Y.Z-rc.N`)
 
 - ☑ `release.yml` succeeded: `prepare`, `build` for all four targets, `assemble` (from v0.2.1
   started by the tag push, followed by `release-sign.yml`: `gate`, `verify`, `sign`, `draft`;
@@ -83,7 +83,7 @@ next release.
   Suite at the pinned revision, checked against its pinned SHA-256 (`scripts/jsonpath-cts.sh`,
   the script of CI's weekly job). `assemble` needs it: with a known compliance failure there is
   no unsigned set, the `Release` run is not successful, `release-sign.yml` neither signs nor
-  drafts, and a final tag has no validated candidate (`release-tag.sh rc-validated`). Updating
+  drafts, for final tags and candidates alike. Updating
   the pinned revision is a reviewed code change (`scripts/jsonpath-cts.sh`), never a step skip.
 - ☑ `assemble`: `SHA256SUMS` and `manifest.json` generated and `--complete` verification passed
   (exactly the 12 files in [BUILD.md](../BUILD.md#release-assets); from v0.2.1: 12 before
@@ -95,7 +95,7 @@ next release.
   and portable archives hold both binaries. CLI archives hold only `jsonfmt`, LICENSE,
   README.md, CLI.md and THIRD-PARTY-NOTICES.html.
 
-## Gate 3: manual verification (per OS, with the candidate's downloaded packages)
+## Gate 3: manual verification (per OS, with the downloaded packages of the draft, or of the candidate if one is used)
 
 The procedure is [TESTING.md, "Manual GUI smoke test"](TESTING.md#manual-gui-smoke-test):
 installation steps I1–I6, CLI steps C1–C3 and desktop steps 1–16. Record every result in a
@@ -129,7 +129,8 @@ v0.2.0 packages** and record them; a defect found becomes a 0.2.1 hotfix
   (Task 1054); Windows binaries and installer have a valid Authenticode signature with the
   correct publisher (Task 1055). Until then: ⊘ waived only through a written, approved waiver
   (for v0.2.0: [approved waiver](#gate-4-waiver-proposal-for-v020-unsigned-release); for v0.2.1:
-  [approved waiver, 2026-12-06](#gate-4-waiver-proposal-for-v021-approved)), with the
+  [approved waiver, 2026-12-06](#gate-4-waiver-proposal-for-v021-approved); for v0.3.0:
+  [approved waiver, 2026-12-17](#gate-4-waiver-for-v030-approved)), with the
   unsigned-build notes in README, TROUBLESHOOTING and the release notes.
 
 ## Go / no-go
@@ -291,12 +292,15 @@ in the web UI. `R=ZuhaibSohail163/jsonfmt` below.
    event *push*, branch `main`; or `gh run list --workflow ci.yml --branch main --event push
    --repo $R --limit 3`). The release workflows refuse a commit whose own CI push run on `main`
    did not pass all eight required jobs (a green pull request is not enough).
-2. **Release candidate tag** (maintainer, on an up-to-date `main`, at the commit to release):
+2. **Release tag** (maintainer, on an up-to-date `main`, at the commit to release). A release
+   candidate is **optional** (ADR 0019): tag the final version directly, or first tag
+   `vX.Y.Z-rc.N` when a release is risky (a new pipeline, packaging or installer change) and you
+   want a pre-release draft to test before the version number is used up.
    ```bash
    git switch main && git pull --ff-only
    git log -1 --format='%H %s'                       # the commit to release
-   git tag -a v0.2.1-rc.1 -m "JSON Formatter v0.2.1-rc.1" <commit-sha>
-   git push origin v0.2.1-rc.1                       # starts "Release" on that commit
+   git tag -a v0.3.0 -m "SyntaxDesk v0.3.0" <commit-sha>      # or v0.3.0-rc.1 for a candidate
+   git push origin v0.3.0                            # starts "Release" on that commit
    ```
    There is no web-UI equivalent: GitHub's web UI creates a tag only by publishing a release,
    which must not happen here, and a draft made in the release form would also block the
@@ -305,43 +309,41 @@ in the web UI. `R=ZuhaibSohail163/jsonfmt` below.
    With the recommended "Create release tags" ruleset only an admin can push the tag.
 3. **Watch the build:** *Actions → Release* (the run named after the tag), or
    `gh run list --workflow release.yml --repo $R --limit 3` and `gh run watch <run-id> --repo $R`.
-   `prepare` refuses a tag that does not match the version, does not point at the commit or is
-   not on `main`. All of `prepare`, four `build` jobs and `assemble` must be green.
+   `prepare` refuses a tag that does not match the version, does not point at the commit, is
+   not on `main` or whose commit has no green CI push run on `main`. All of `prepare`, the
+   `build` jobs, `build-linux`, `linux-host-checks`, `compliance` and `assemble` must be green.
 4. **Approve signing:** when Release succeeds, GitHub starts **Release signing** from `main`.
-   Its `gate` and `verify` jobs check the run, the tag, the commit (on `main`, CI green, for a
-   final tag the candidate's commit), the files and the provenance of the 10 packages;
-   then `sign` waits for a `release` reviewer. Before approving, open the run and check
-   the summary (tag, commit, Release run id) and that `gate` and `verify` are green.
+   Its `gate` and `verify` jobs check the run, the tag, the commit (on `main`, CI green), the
+   files and the provenance of the 10 packages; then `sign` waits for a `release` reviewer.
+   Before approving, open the run and check the summary (tag, commit, Release run id) and that
+   `gate` and `verify` are green.
    - Web UI: *Actions → Release signing → the run → Review deployments → release → Approve and deploy*.
    - gh: `gh run list --workflow release-sign.yml --repo $R --limit 3`, then
      `gh run view <run-id> --repo $R` to check it. Approve in the web UI (gh has no approval
      command; the REST call `POST …/actions/runs/<run-id>/pending_deployments` also works).
-   `draft` then verifies the 14 files and creates the **draft** release for the tag.
-5. **Check the draft:** *Releases* (drafts are visible only to collaborators), or
-   `gh release view v0.2.1-rc.1 --repo $R` and `gh release download v0.2.1-rc.1 --dir rc1 --repo $R`.
-   For v0.2.1 follow [v0.2.1-rc.1](#v021-rc1-creating-and-validating-the-first-signed-candidate).
+   `draft` then verifies the 14 files and creates the **draft** release for the tag (a
+   pre-release draft for a candidate).
+5. **Check the draft and run Gate 3:** *Releases* (drafts are visible only to collaborators), or
+   `gh release view v0.3.0 --repo $R` and `gh release download v0.3.0 --dir v030 --repo $R`.
    Verify the signature, checksums and attestations, then run Gate 3 (TESTING.md steps I1–I7,
-   C1–C3, 1–16) **with these assets**, recorded in a copy of [RC_TEST_RECORD.md](RC_TEST_RECORD.md).
-6. **Problems:** fix them on a branch and merge, then tag the new `main` commit `vX.Y.Z-rc.2`.
-   The rc.1 draft can be deleted (*Edit → Delete*, or `gh release delete v0.2.1-rc.1 --repo $R`,
-   which keeps the tag); the rc tag itself stays (tags are protected and never reused). If a
-   run failed, push nothing new for the same tag: a failed build or a rejected signing
-   approval publishes nothing; fix the cause and use the next rc number. (An admin may instead
-   re-run the failed jobs of the same Release run, which starts signing again.)
-7. **Final tag** at **the same commit as the verified candidate**:
-   `git tag -a v0.2.1 -m "JSON Formatter v0.2.1" <same-commit-sha>` and `git push origin v0.2.1`.
-   This is enforced: for a final tag, `release.yml` and `release-sign.yml` require a
-   `vX.Y.Z-rc.N` tag at the same commit whose Release run succeeded
-   (`release-tag.sh rc-validated`); a final tag anywhere else stops before the build. The
-   workflows cannot see the manual Gate 3 sign-off: tag the final release only after
-   [RC_TEST_RECORD.md](RC_TEST_RECORD.md) for that candidate is complete.
-   The binaries are rebuilt from the same commit and lockfile, and every automated check is
-   repeated. Approve signing as in step 4, then spot-check one download per OS (checksum,
-   `jsonfmt --version`, GUI start). If the rc draft is still there, delete it first if you
-   want; the final draft is independent.
-8. Review the final draft: 14 assets, title, notes (edit if needed), not a pre-release, target =
-   the tagged commit.
-9. **Publish (needs explicit approval):**
+   C1–C3, 1–16, and MANUAL_QA.md) **with these assets**, recorded in a copy of
+   [RC_TEST_RECORD.md](RC_TEST_RECORD.md). The draft is not public; nothing is published until
+   step 7.
+6. **Problems:** fix them on a branch and merge. A pushed release tag is never moved or reused
+   (the tag ruleset blocks it), so:
+   - with a **candidate**: delete its draft (`gh release delete v0.3.0-rc.1 --repo $R`, which
+     keeps the tag) and tag the fixed `main` commit `v0.3.0-rc.2`;
+   - with a **final tag**: delete the draft (`gh release delete v0.3.0 --repo $R`) and release
+     the fix as the next patch version (`v0.3.1`); `v0.3.0` stays unpublished.
+   A failed build or a rejected signing approval publishes nothing. (An admin may instead re-run
+   the failed jobs of the same Release run, which starts signing again.)
+   If you used a candidate and it passed Gate 3, tag the final version at **the same commit**
+   and repeat steps 3–5 for it. Optionally confirm the commit first with
+   `bash scripts/release-tag.sh rc-validated $R v0.3.0 <commit-sha>`. The binaries are rebuilt
+   from the same commit and lockfile, and every automated check is repeated.
+7. Review the final draft: 14 assets, title, notes (edit if needed), not a pre-release, target =
+   the tagged commit, and the Gate 3 record complete.
+8. **Publish (needs explicit approval):**
    - gh: `gh workflow run publish-release.yml --ref main -f tag=v0.2.1 -f "confirm=publish v0.2.1" --repo $R`.
    - Web UI: *Actions → Publish release → Run workflow*, branch `main`, tag `v0.2.1`, confirm
      `publish v0.2.1`.
@@ -350,7 +352,7 @@ in the web UI. `R=ZuhaibSohail163/jsonfmt` below.
    tag and commit, tag still on that commit on `main`) and publishes it as *Latest*.
    Alternative: *Releases → the draft → Edit → Publish release* in the web UI, after the same
    review (this skips the automatic re-verification, so do it by hand first).
-10. After publishing: download one asset from the public page and verify it against
+9. After publishing: download one asset from the public page and verify it against
     `SHA256SUMS`. Then run the `Packaging manifests` workflow, a separate approval (Go/no-go
     steps 3–5). Change the CHANGELOG heading `## [X.Y.Z]: unreleased` to
     `## [X.Y.Z] - YYYY-MM-DD` (the publication date) in a follow-up commit.
@@ -448,9 +450,10 @@ committed key.
 Backup, rotation, revocation and compromise: [BUILD.md](../BUILD.md#release-signing-key-adr-0013)
 and [packaging/release-signing/README.md](../packaging/release-signing/README.md).
 
-## v0.3.0 preparation (Task 1138; nothing bumped, tagged or published)
+## v0.3.0 preparation (Task 1138; version bumped, not tagged or published)
 
-Prepared on 2026-12-16 on `feature/v0.3.0-development`. **The version is still 0.2.1.** Each step
+Prepared on 2026-12-16 on `feature/v0.3.0-development`; the version was bumped to **0.3.0** on
+2026-12-17 (release-preparation change, ADR 0019: no release candidate required). Each step
 below needs the maintainer's approval at the time, and Gates 1–4 are not approved by this
 preparation.
 
@@ -461,7 +464,7 @@ history, such as "from 0.2.1 the names…", or test data, and stay unchanged):
 |---|---|
 | `Cargo.toml` | `[workspace.package] version = "0.3.0"` and the `jsonfmt-core` dependency `version = "0.3.0"` |
 | `Cargo.lock` | the three workspace packages, via `cargo update --workspace --offline`; review that only those three lines change |
-| `CHANGELOG.md` | `## [Unreleased]` → `## [0.3.0] - YYYY-MM-DD`, replacing the "Planned as … (not released …)" sentence; add a `[0.3.0]:` release link like the existing `[0.2.0]:` one |
+| `CHANGELOG.md` | `## [Unreleased]` → `## [0.3.0]: unreleased` (as for 0.2.1; dated after publication, per-release step 9), replacing the "Planned as … (not released …)" sentence; `[0.3.0]:` release link added |
 | `README.md` | "Latest release" line, the direct-download table and its links (after publication only) |
 | `docs/GUI.md` | the sidebar sketch shows `v0.2.1` in the About footer |
 | `docs/MANUAL_QA.md` | A41 ("SyntaxDesk 0.2.1") and B7 (file version 0.2.1.0) |
@@ -475,18 +478,30 @@ v0.2.1 as its baseline, because that is the latest *published* release.
 **Draft release notes:** the `[Unreleased]` section of CHANGELOG.md, rendered by
 `scripts/release-notes.sh` once it is renamed to `[0.3.0]`.
 
-**Before a candidate tag** (in addition to Gates 1–2):
+**Before the release tag** (in addition to Gates 1–2):
 
-- ☐ PR from `feature/v0.3.0-development` reviewed and merged; CI push run on `main` green
-  (8 required jobs). This branch has not been run on GitHub; the Linux and macOS results so
-  far are assumed, not observed.
-- ☐ ADR 0017 and ADR 0018 accepted, or changed as requested.
-- ☐ BENCHMARKS.md on Linux and macOS (Task 1076). Decide the CSV-import memory bound.
-- ☐ MANUAL_QA.md sections A and D on Windows, macOS and Linux (1121–1125, 1128–1137).
-- ☐ Gate 4: the signing decision for 1054/1055 (or an approved waiver, as for v0.2.1). **Open.**
+- ☑ PR #17 (`feature/v0.3.0-development`) and PR #18 merged; CI push run on `main` for
+  `70e7b72` green, all jobs (run 50033755011): tests on Windows, Linux and macOS (Apple
+  Silicon), packages for all four targets (macOS Intel on `macos-15-intel`: build, package and
+  launch checks, not the full test suite), Windows installer with the upgrade from v0.2.1,
+  MSRV, `cargo deny`. The earlier push run 49916051582 (`514fb9a`) failed on a test defect,
+  fixed in PR #18.
+- ☐ Version 0.3.0 merged to `main` and **its** CI push run green (the release workflows check
+  this commit's own run).
+- ☑ ADR 0017 and ADR 0018 accepted (2026-12-17).
+- ☐ BENCHMARKS.md on Linux and macOS (Task 1076). CSV-import memory criterion approved
+  (2026-12-17).
+- ☐ MANUAL_QA.md sections A and D on Windows, macOS and Linux (1121–1125, 1128–1137), with the
+  draft's packages (Gate 3, per-release step 5).
+- ☑ Gate 4: OS code signing waived for v0.3.0 only
+  ([approved waiver](#gate-4-waiver-for-v030-approved)); 1054/1055 stay open.
 - ☑ 1117's placement: deferred to v0.4.0 (maintainer decision 2026-12-17; IMPLEMENTATION_STATUS.md).
 - ☐ Upgrade evidence from v0.2.1 (1047, 1087; section B18/B19), only on disposable VMs or
-  isolated user profiles, never on a machine with a real installation.
+  isolated user profiles, never on a machine with a real installation. Automated on Windows in
+  CI (`installer (Windows)`); manual checks outstanding.
+- ☐ Recommended: a dry run of `release.yml` (`gh workflow run release.yml --ref main -f
+  version=0.3.0`) first, because its `build-linux`, `linux-host-checks` and `compliance` jobs
+  have not run on GitHub yet (tasks 1126, 1127).
 
 ## v0.2.1-rc.1: creating and validating the first signed candidate
 
@@ -748,3 +763,22 @@ asks for. What each one is:
 | Future plan | Unchanged: Tasks 1054/1055 before v0.3.0, then remove the waiver |
 | Mandatory conditions | Every v0.2.1 release (candidates and final) carries `SHA256SUMS.sig` that verifies against the committed public key (`packaging/release-signing/`, embedded in `install.sh` / `install.ps1`); the install scripts verify that signature and each package's SHA-256 before any change; `SHA256SUMS`/`manifest.json` checksums; build provenance attestations for the 10 packages, required by `release-sign.yml` and `publish-release.yml`. If any of these is missing or fails, the waiver does not apply and the release must not be published. |
 | Approval | ☑ Approved by: Zuhaib Sohail (release owner and maintainer; GitHub `ZuhaibSohail163`) · Date: 2026-12-06 · Accepted: Windows binaries and installer without Authenticode signing; macOS app and disk images with ad-hoc signing but without Developer ID signing or notarization; Linux packages without platform-specific signing; with the limitations above. Conditions: the mandatory conditions above stay in place. Recorded from the maintainer's written approval in the development session. |
+
+## Gate 4 waiver for v0.3.0 (approved)
+
+**Status: APPROVED (2026-12-17, release owner).** Gate 4's operating-system code-signing
+requirement is waived for **v0.3.0 only** (the final release and any `v0.3.0-rc.N`). It is a
+new, separate approval: the v0.2.0 and v0.2.1 waivers did not carry over. It covers no other
+gate and completes no test.
+
+| Field | Content |
+|---|---|
+| Release | v0.3.0 (SyntaxDesk), final release and any candidates |
+| Waived requirement | Gate 4 signing: Authenticode for the Windows executables and installer (Task 1055); Developer ID signature and notarization of the macOS app and disk images (Task 1054); platform-specific signing of the Linux packages |
+| Affected platforms | Windows x64 (installer, portable and CLI archives: no Authenticode signature); macOS Apple Silicon and Intel (app and disk images with an ad-hoc signature only, not Developer ID-signed or notarized; CLI archives unsigned); Linux x86_64 (`.deb` and archives without platform-specific signing) |
+| Reason | Unchanged since v0.2.0: no Windows code-signing certificate or Azure Trusted Signing account and no Apple Developer Program membership; both are paid and not approved. The v0.2.1 waiver's plan to sign before v0.3.0 was not carried out |
+| What stays mandatory | Every v0.3.0 release carries `SHA256SUMS.sig` that verifies against the committed public key (`packaging/release-signing/`, embedded in `install.sh` / `install.ps1`); the install scripts verify that signature and each package's SHA-256 before any change; `SHA256SUMS` / `manifest.json` checksums; build provenance attestations for the 10 packages, required by `release-sign.yml` and `publish-release.yml`; signing and publication each approved by a `release` reviewer. If any of these is missing or fails, this waiver does not apply and the release must not be published |
+| Expected user-facing warnings | As for v0.2.1: Windows SmartScreen "Windows protected your PC" (*More info → Run anyway*) for the installer and for programs from a downloaded `.zip`; macOS Gatekeeper blocks the first launch of a browser-downloaded app or CLI (*System Settings → Privacy & Security → Open Anyway* on macOS 15+). Described in README, TROUBLESHOOTING and the release notes ("Not code-signed by Apple or Microsoft", added by `scripts/release-notes.sh`) |
+| Residual risks | As for v0.2.1: the OS does not check the release signature, so users who download by hand and skip verification rely on HTTPS; warnings may train users to click through; a leaked release key would let an attacker sign a malicious `SHA256SUMS` (mitigated by the `release` environment, reviewer approvals, provenance attestations and the compromise procedure in BUILD.md) |
+| Future plan | Tasks 1054/1055 remain open and unscheduled. Signing is a prerequisite of automatic update installation (1117, deferred to v0.4.0); a release without OS signing after v0.3.0 needs its own written waiver |
+| Approval | ☑ Approved by: Zuhaib Sohail (release owner and maintainer; GitHub `ZuhaibSohail163`) · Date: 2026-12-17 · Recorded from the maintainer's written instruction to prepare the release-specific OS code-signing waiver for v0.3.0 in the development session. Accepted: Windows binaries and installer without Authenticode signing; macOS app and disk images with ad-hoc signing but without Developer ID signing or notarization; Linux packages without platform-specific signing; with the mandatory conditions above |

@@ -38,7 +38,7 @@ starts with "SyntaxDesk <version> (desktop app)", while `jsonfmt-gui --version` 
 │                  ├────────────────────────────────┴──────────────────────────────────┤
 │ ⚙ Settings       │ 🔍 JSONPath [$.items[*].name]              [▷ Run Query] ☐ paths  │
 │ ↻ Check for Upd. │ ✓ Format done in 7 ms.  ✕   Ln 1, Col 1 | 14 lines | 202 bytes | … │
-│ ⓘ About  v0.2.1  │                                                                   │
+│ ⓘ About  v0.3.0  │                                                                   │
 └──────────────────┴───────────────────────────────────────────────────────────────────┘
 ```
 

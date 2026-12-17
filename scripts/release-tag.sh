@@ -23,9 +23,9 @@
 #   release-tag.sh rc-validated <owner/repo> <final-tag> <commit-sha>
 #       For a final tag vX.Y.Z: exits 0 if a release-candidate tag vX.Y.Z-rc.N points at the
 #       same <commit-sha> and a Release run (release.yml) for that rc tag push at that commit
-#       succeeded (release policy: the final release is built from the validated candidate's
-#       commit); exits 1 otherwise or if the check failed. The manual Gate 3 sign-off cannot
-#       be checked here; it stays a checklist item.
+#       succeeded; exits 1 otherwise or if the check failed. Optional, run by hand: release
+#       candidates are optional (ADR 0019), so the workflows do not call it. When a release
+#       did use a candidate, it confirms the final tag is going on the candidate's commit.
 #
 # Every lookup failure is a failure: only an HTTP 404 for the tag, with the repository
 # itself confirmed readable, counts as "no such tag", and only gh's own "release not
@@ -229,7 +229,7 @@ rc_validated() {
     [[ "$RESOLVED_SHA" == "$sha" ]] && rc_tags+=("$rc")
   done <<<"$refs"
   [[ ${#rc_tags[@]} -gt 0 ]] \
-    || die "no release-candidate tag $tag-rc.N points at $sha; the final release must be built from the validated candidate's commit"
+    || die "no release-candidate tag $tag-rc.N points at $sha, so this commit is not a validated candidate"
   api "repos/$repo/actions/workflows/release.yml/runs?head_sha=$sha&event=push&per_page=100" \
     "[.workflow_runs[] | select(.head_sha == \"$sha\" and .event == \"push\" and .path == \".github/workflows/release.yml\" and .head_repository.full_name == \"$repo\" and .status == \"completed\" and .conclusion == \"success\") | .head_branch] | unique | .[]"
   api_ok || fail_api "Release runs of $sha"

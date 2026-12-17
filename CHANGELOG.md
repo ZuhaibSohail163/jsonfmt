@@ -7,24 +7,23 @@ versions were never released. The section of a version becomes the body of its G
 (`scripts/release-notes.sh`), so write it for users. Release process:
 [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).
 
-## [Unreleased]
+## [0.3.0]: unreleased
 
-Planned as **SyntaxDesk v0.3.0** (not released; version, tag and final notes follow at the
-release). Merged so far:
+**JSON Formatter is now SyntaxDesk.** This release brings a new desktop layout, new JSON tools,
+import from CSV, YAML and JSON Lines, three more code generators and Find and Replace. The
+`jsonfmt` command, package names and update channel are unchanged.
 
 ### Changed
 
-- **JSON Formatter is now SyntaxDesk**, with a new icon in the app, installer, Start menu and
-  shortcuts. The `jsonfmt` command, package names and the update channel are unchanged.
-  Upgrading on Windows replaces a JSON Formatter v0.2.x installation: the new version is
-  installed first, and the old one is removed only if it is the expected, unmodified per-user
-  installation and the new one was written completely; otherwise the old installation is left
-  in place.
+- **New name and icon:** SyntaxDesk, in the app, installer, Start menu and shortcuts. On Windows
+  the installer replaces a JSON Formatter v0.2.x installation: the new version is installed
+  first, and the old one is removed only if it is the expected, unmodified per-user installation
+  and the new one was written completely; otherwise the old installation is left in place.
 - **New desktop layout:** an in-window menu bar, a searchable sidebar of tools grouped as JSON,
   Converters and Generators (Cmd/Ctrl+K to search, Cmd/Ctrl+B to collapse), one workspace per
   tool with its own toolbar and options, resizable input and output panels, and a status bar
-  with cursor position, line count, size, encoding and input format. The window adapts down to 640×420. All
-  operations and shortcuts of v0.2.x still work.
+  with cursor position, line count, size, encoding and input format. The window adapts down to
+  640×420. All operations and shortcuts of v0.2.x still work.
 - **Themes:** Midnight Dark and Cloud Light; *System* follows the operating system, also while
   the app is running.
 - The JSON Validator shows a verdict with line and column; JSON Diff shows the differences or
@@ -38,25 +37,26 @@ release). Merged so far:
 
 ### Added
 
-- **JSON Lines / NDJSON**: `jsonfmt validate --jsonl`, `minify --jsonl`, `convert --to jsonl`
+- **JSON Lines / NDJSON:** `jsonfmt validate --jsonl`, `minify --jsonl`, `convert --to jsonl`
   and `convert --to json` for `.jsonl` / `.ndjson` files, plus the JSON Lines and JSON to JSON
   Lines tools in the app. Errors name the line of the bad record. An empty file is an empty
   dataset (0 records): `[]` converts to it and back, also in the app; a lone line break is a
   blank record.
-- **Import CSV and YAML as JSON**: `jsonfmt convert --to json data.csv` (header row, optional
+- **Import CSV and YAML as JSON:** `jsonfmt convert --to json data.csv` (header row, optional
   `--csv-types`, comma, semicolon or tab) and `config.yaml` (one document, YAML 1.2), plus the
   CSV to JSON and YAML to JSON tools. Ambiguous input, such as ragged rows, duplicate headers or
   keys, custom tags, `.inf` or raw control characters, is an error that gives the line instead
   of a guess.
-- **Repair**: `jsonfmt repair` and the JSON Repair tool fix trailing commas, comments, single
+- **Repair:** `jsonfmt repair` and the JSON Repair tool fix trailing commas, comments, single
   quotes and unquoted keys, and list each repair by line and column. Nothing else is changed,
   valid JSON comes back byte for byte, and `--check` exits 6 when repairs are needed.
-- **Patch**: `jsonfmt patch DOC PATCH` applies an RFC 6902 JSON Patch (all or nothing) or, with
+- **Patch:** `jsonfmt patch DOC PATCH` applies an RFC 6902 JSON Patch (all or nothing) or, with
   `--merge`, an RFC 7396 Merge Patch; the JSON Patch tool applies a patch file or the clipboard.
-- **Redact**: `jsonfmt redact --key password --path '$..token'` and the JSON Redact tool
+- **Redact:** `jsonfmt redact --key password --path '$..token'` and the JSON Redact tool
   replace sensitive values with `[REDACTED]` (or your text) and report only how many.
-- **More type generators**: C# records for System.Text.Json (.NET 8), Python 3.11+ `TypedDict`s
-  and Rust structs for serde (`--to csharp`, `python`, `rust`).
+- **More code generators:** C# records for System.Text.Json (.NET 8), Python 3.11+ `TypedDict`s
+  and Rust structs for serde (`--to csharp`, `python`, `rust`), alongside TypeScript and JSON
+  Schema.
 - **Find and Replace** in the app's input: Cmd/Ctrl+F, Ctrl+H (Cmd+Option+F on macOS), Enter /
   Shift+Enter between matches, and *Replace all* after a confirmation.
 - The app remembers theme, indentation, sort keys, CSV formula safety, the sidebar and the
@@ -71,10 +71,32 @@ release). Merged so far:
   Compliance Test Suite now pass, except the 70 for `match()` and `search()`, which are not
   supported.
 
+### Performance
+
+- Output is written into a buffer of exactly its final size, which lowers peak memory for every
+  command; CSV import also uses less memory (1.5–18% lower peaks in our measurements).
+
+### Build and compatibility
+
+- The Linux release is built in an Ubuntu 22.04 container, keeping the glibc 2.35 minimum
+  (Ubuntu 22.04 and later, Debian 12 and later).
+
 ### Security
 
 - serde_json updated to 1.0.157 (RUSTSEC-2026-0649, -0650, -0659; the affected features are not
   used by jsonfmt).
+
+### Known limitations
+
+- The programs are not Authenticode-signed (Windows) or Developer ID-signed and notarized
+  (macOS); see "Not code-signed by Apple or Microsoft" below.
+- JSONPath `match()` and `search()` are not supported.
+- The app shows files over 1 MiB as a read-only preview and edits up to 2 MiB; Find and Replace
+  works only in the editable input.
+- CSV import holds the whole document in memory: up to about 50 times the CSV size for files of
+  very short values.
+- YAML import reads one document of the YAML 1.2 core schema; custom tags are rejected.
+- Updates are not installed automatically: the update check shows the download and the steps.
 
 ## [0.2.1] - 2026-12-06
 
@@ -219,4 +241,5 @@ was never published. Version 0.2.0 adds the features below.
 First feature-complete version: format, minify, validate, and convert to XML/CSV/YAML, in a
 desktop app and a headless CLI. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
+[0.3.0]: https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.3.0
 [0.2.0]: https://github.com/ZuhaibSohail163/jsonfmt/releases/tag/v0.2.0
