@@ -159,11 +159,17 @@ fn release_runs_on_tags_and_by_hand_only_and_never_sees_secrets() {
     let prepare = job(&text, "prepare");
     assert!(
         prepare.contains("release-tag.sh ci-passed \"$GITHUB_REPOSITORY\" \"$GITHUB_SHA\"")
-            && prepare.contains(
-                "release-tag.sh rc-validated \"$GITHUB_REPOSITORY\" \"$TAG\" \"$GITHUB_SHA\""
-            )
             && prepare.contains("actions: read"),
-        "tag runs must require green CI and, for a final tag, the candidate's commit"
+        "tag runs must require green CI"
+    );
+    // ADR 0019: release candidates are optional, so a final tag needs no earlier candidate.
+    assert!(
+        !code.contains("rc-validated"),
+        "release.yml must not require a release candidate (ADR 0019)"
+    );
+    assert!(
+        job(&text, "assemble").contains("compliance"),
+        "assemble needs the compliance job, for final tags and candidates alike"
     );
     let assemble = job(&text, "assemble");
     assert!(
@@ -207,10 +213,13 @@ fn release_sign_is_started_only_by_release_runs_and_gated() {
         "release-absent",
         "refs/heads/main",
         "release-tag.sh ci-passed \"$GITHUB_REPOSITORY\" \"$sha\"",
-        "release-tag.sh rc-validated \"$GITHUB_REPOSITORY\" \"$tag\" \"$sha\"",
     ] {
         assert!(gate.contains(check), "gate must run the {check} check");
     }
+    assert!(
+        !code.contains("rc-validated"),
+        "release-sign.yml must not require a release candidate (ADR 0019)"
+    );
     assert!(
         !gate.contains("${{ github.event.workflow_run.head_branch }}\"")
             && !gate

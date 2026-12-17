@@ -31,8 +31,9 @@ against the implementation and accepted (decision D17, 2026-12-02).
 | [0011](0011-v0-2-0-feature-architecture.md) | Placement and design of the v0.2.0 features | Accepted |
 | [0012](0012-update-checking.md) | Update checking: user-initiated check, manual installation | Accepted |
 | [0013](0013-release-signing-and-install-scripts.md) | Release signing key and installation scripts | Accepted |
-| [0014](0014-tag-triggered-release-with-protected-main-signing.md) | Tag-triggered release builds, signing orchestrated from protected main | Accepted |
+| [0014](0014-tag-triggered-release-with-protected-main-signing.md) | Tag-triggered release builds, signing orchestrated from protected main | Accepted (candidate rule amended by 0019) |
 | [0015](0015-syntaxdesk-design-system.md) | SyntaxDesk design system, icons and logo assets | Accepted |
 | [0016](0016-syntaxdesk-installed-branding-and-migration.md) | SyntaxDesk preferences, installed branding and the JSON Formatter migration | Accepted |
 | [0017](0017-input-formats-and-import.md) | Input formats and the import port | Accepted |
 | [0018](0018-document-transformations.md) | Document transformations: repair, patch and redaction | Accepted |
+| [0019](0019-optional-release-candidates.md) | Release candidates are optional | Accepted |

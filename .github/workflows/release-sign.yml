@@ -16,8 +16,8 @@
 #   gate      the triggering run is a successful tag-push run of .github/workflows/release.yml
 #             in this repository; the tag is vX.Y.Z or vX.Y.Z-rc.N and points at the run's
 #             commit; that commit is on main and its CI push run on main passed every
-#             required job; a final tag is at the commit of a successfully built release
-#             candidate; no release exists for the tag yet
+#             required job; no release exists for the tag yet. A release candidate is
+#             optional (ADR 0019): a final tag passes the same checks without one
 #   verify    downloads that run's 12 unsigned files: exact names, regular files only,
 #             SHA-256 of every package, build provenance of each of the 10 packages (signed by
 #             release.yml of this repository for this tag and commit on a GitHub-hosted
@@ -95,10 +95,6 @@ jobs:
           # Ancestry alone is not enough: the commit's own CI push run on main must have passed
           # every required job (the ruleset's required status checks).
           bash scripts/release-tag.sh ci-passed "$GITHUB_REPOSITORY" "$sha"
-          if [[ "$tag" != *-rc.* ]]; then
-            # Release policy: the final release is built from the validated candidate's commit.
-            bash scripts/release-tag.sh rc-validated "$GITHUB_REPOSITORY" "$tag" "$sha"
-          fi
           bash scripts/release-tag.sh release-absent "$GITHUB_REPOSITORY" "$tag"
           prerelease=false; [[ "$tag" == *-rc.* ]] && prerelease=true
           v="${tag#v}"

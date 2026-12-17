@@ -68,7 +68,7 @@ running the same command again. "Cmd/Ctrl" is Cmd on macOS, Ctrl elsewhere.
 | A38 | Cancel | Start Format on the large file, press Cancel/Esc | The job stops; previous output stays; status says it was cancelled | |
 | A39 | Previous-operation labels | Convert to XML, then switch to JSON to YAML without running | The output header says "Previous operation: Convert · XML" | |
 | A40 | Large-file preview | Open the 2.3 MB synthetic file (over the 2 MiB limit) | The editor shows the first 1 MiB with a "Preview" notice and the full size; actions run on the whole file | |
-| A41 | About | Help → About SyntaxDesk | "SyntaxDesk 0.2.1" (version unchanged until release), the tagline, update-check text; no network access until *Check for updates* | |
+| A41 | About | Help → About SyntaxDesk | "SyntaxDesk 0.3.0", the tagline, update-check text; no network access until *Check for updates* | |
 
 A large synthetic file for A37/A38/A40 (2.3 MB):
 
@@ -93,7 +93,7 @@ Windows 11 desktop and a person can confirm. Copy into the VM: the test installe
 | B4 | Desktop shortcut | Tick "Create desktop shortcut" on the last page | Desktop icon with the logo; it starts the app | |
 | B5 | Title bar, taskbar | Start the app | Logo in the title bar and on the taskbar button | |
 | B6 | Alt+Tab | Alt+Tab with the app open | Logo next to "Untitled — SyntaxDesk" | |
-| B7 | Explorer | Open `%LOCALAPPDATA%\SyntaxDesk` | `jsonfmt-gui.exe` and `uninstall.exe` show the logo; Properties → Details shows "SyntaxDesk", version 0.2.1.0 | |
+| B7 | Explorer | Open `%LOCALAPPDATA%\SyntaxDesk` | `jsonfmt-gui.exe` and `uninstall.exe` show the logo; Properties → Details shows "SyntaxDesk", version 0.3.0.0 | |
 | B8 | Installed apps | Settings → Apps → Installed apps | "SyntaxDesk", publisher Zuhaib Sohail, the logo | |
 | B9 | Programs and Features | `appwiz.cpl` | Same entry with the logo | |
 | B10 | Uninstaller | Start the uninstall from Installed apps, cancel on the first page | Uninstaller window with the logo | |

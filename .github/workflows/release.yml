@@ -98,15 +98,12 @@ jobs:
             # The pushed tag must be the release tag of the version in Cargo.toml, point at
             # this commit (annotated tags followed; only a confirmed answer counts) and that
             # commit must be on the protected main branch (release candidates too), with a
-            # green CI push run on main (all required jobs). A final tag must be at the commit
-            # of a release candidate that was built successfully (release policy).
+            # green CI push run on main (all required jobs). A release candidate is optional
+            # (ADR 0019): a final tag needs the same checks, not an earlier candidate.
             [[ "$GITHUB_REF_NAME" == "$TAG" ]] || { echo "::error::tag $GITHUB_REF_NAME does not match the version ($TAG)"; exit 1; }
             bash scripts/release-tag.sh check "$GITHUB_REPOSITORY" "$TAG" "$GITHUB_SHA" --require
             bash scripts/release-tag.sh on-main "$GITHUB_REPOSITORY" "$GITHUB_SHA"
             bash scripts/release-tag.sh ci-passed "$GITHUB_REPOSITORY" "$GITHUB_SHA"
-            if [[ "$TAG" != *-rc.* ]]; then
-              bash scripts/release-tag.sh rc-validated "$GITHUB_REPOSITORY" "$TAG" "$GITHUB_SHA"
-            fi
             echo "RELEASE build of $TAG @ $GITHUB_SHA (on main). Signing and the draft follow in 'Release signing'." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "DRY RUN of $TAG from $GITHUB_REF @ $GITHUB_SHA: no attestations, never signed or drafted." >> "$GITHUB_STEP_SUMMARY"
@@ -386,7 +383,7 @@ jobs:
     # pinned revision, checked against its pinned SHA-256 (scripts/jsonpath-cts.sh, the script
     # CI's weekly job runs). `assemble` needs this job, so a known compliance failure means no
     # unsigned set and an unsuccessful Release run, which release-sign.yml never signs or
-    # drafts; a final tag also needs a successful run of its candidate (rc-validated).
+    # drafts. This applies to every tag, final or candidate (candidates are optional, ADR 0019).
     name: JSONPath compliance suite (pinned, pre-release)
     needs: prepare
     runs-on: ubuntu-24.04
