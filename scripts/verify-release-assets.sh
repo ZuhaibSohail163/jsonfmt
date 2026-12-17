@@ -130,9 +130,25 @@ run_binaries() { # dir-with-binaries target label [gui]
 }
 
 # ---- archive checks ---------------------------------------------------------
+# Zip archives are read with Info-ZIP unzip where it is installed, otherwise with bsdtar, which
+# reads zip too: built into Windows 10+ (System32\tar.exe) and macOS. Git for Windows 2.56, on
+# the GitHub Windows runners, no longer ships unzip. Without either tool the archive checks fail.
+zip_bsdtar=""
+if ! command -v unzip >/dev/null 2>&1; then
+  if command -v bsdtar >/dev/null 2>&1; then zip_bsdtar=bsdtar
+  elif [[ -n "${SYSTEMROOT:-}" ]] && command -v cygpath >/dev/null 2>&1 \
+    && [[ -x "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" ]]; then
+    zip_bsdtar="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"
+  fi
+fi
+zip_list() { if [[ -n "$zip_bsdtar" ]]; then "$zip_bsdtar" -tf "$1"; else unzip -Z1 "$1"; fi; }
+zip_members_long() { # one line per member, starting with its mode (ls style)
+  if [[ -n "$zip_bsdtar" ]]; then "$zip_bsdtar" -tvf "$1"; else unzip -Z "$1" | tail -n +2; fi
+}
+zip_extract() { if [[ -n "$zip_bsdtar" ]]; then "$zip_bsdtar" -xf "$1" -C "$2"; else unzip -q "$1" -d "$2"; fi; }
 list_archive() { # archive -> file entries (directories removed), sorted
   case "$1" in
-    *.zip) unzip -Z1 "$1" ;;
+    *.zip) zip_list "$1" ;;
     *.tar.gz) tar -tzf "$1" ;;
   esac | grep -v '/$' | sort
 }
@@ -163,14 +179,14 @@ check_archive() { # asset target kind(cli|portable)
     done <<<"$modes"
     if [[ $ok -eq 1 ]]; then pass "$label: permissions (binaries 755, documents 644)"; else listing_ok=0; fi
   else
-    # zipinfo prints one line per member starting with its mode; accept files and directories only.
-    if unzip -Z "$dist/$a" | awk 'NR > 1 && /^[a-z?-][r-][w-][xsStT-]/ && !/^[-d]/ { found = 1 } END { exit !found }'; then
+    # Each member line starts with its mode; accept files and directories only.
+    if zip_members_long "$dist/$a" | awk '/^[a-z?-][r-][w-][xsStT-]/ && !/^[-d]/ { found = 1 } END { exit !found }'; then
       listing_ok=0; bad "$label: contains links or other non-regular members"
     fi
   fi
   if [[ $listing_ok -eq 0 ]]; then bad "$label: not extracted (its listing failed the checks above)"; return; fi
   local x="$tmp/x-$a"; mkdir -p "$x"
-  if case "$a" in *.zip) unzip -q "$dist/$a" -d "$x" ;; *) tar -xzf "$dist/$a" -C "$x" ;; esac; then
+  if case "$a" in *.zip) zip_extract "$dist/$a" "$x" ;; *) tar -xzf "$dist/$a" -C "$x" ;; esac; then
     pass "$label: extracts"
   else bad "$label: extraction failed"; return; fi
   local b
