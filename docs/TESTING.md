@@ -16,9 +16,9 @@ ignored** (core unit tests 172 → 176). With tasks 1126 and 1127 (2026-12-16, W
 `pwsh scripts/check.ps1 -Full` passed with no step skipped (details in IMPLEMENTATION_STATUS
 1126/1127). The workflow changes have not yet run on GitHub.
 
-**v0.3.0 final acceptance (2026-12-17, Windows 11 x64, Rust 1.99.1, `feature/v0.3.0-development`,
-uncommitted): 620 passed, 0 failed, 5 ignored** (core 229 unit + 80 integration + 10 doctests,
-CLI 19 + 49, GUI 229 unit + 4 integration). The same 620 / 0 / 5 on Linux in a Docker
+**v0.3.0 final acceptance (2026-12-17, Windows 11 x64, Rust 1.99.1, `feature/v0.3.0-development`):
+621 passed, 0 failed, 5 ignored** (core 229 unit + 81 integration + 10 doctests, CLI 19 + 49,
+GUI 229 unit + 4 integration), after the CI fix below. Before it, 620 / 0 / 5 on Linux in a Docker
 container (`rust:1.99.1-bookworm`, Debian 12, `bash scripts/check.sh --full`, also 683 / 0 / 70);
 this is a container run, not GitHub-hosted Linux or a desktop. `pwsh scripts/check.ps1 -Full` passed with no step
 skipped (clippy `-D warnings`, 2048 property cases with `-D warnings`, rustdoc, MSRV 1.92,
@@ -44,7 +44,7 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 
 ## Test inventory
 
-### `jsonfmt-core`: 229 unit + 85 integration (5 of them opt-in) + 10 doctests
+### `jsonfmt-core`: 229 unit + 86 integration (5 of them opt-in) + 10 doctests
 
 | Level | Where | Count | Covers |
 |---|---|---|---|
@@ -77,7 +77,7 @@ running subsets are in [DEVELOPMENT.md §7](DEVELOPMENT.md#7-testing).
 | Release workflows (ADR 0013, 0014) | `tests/release_workflows.rs` | 12 | the workflow files as text (comments ignored): `release.yml` only on tag pushes and by hand, without secrets, environment or write access, tag and `main` checks, attestations only for tag runs; `release-sign.yml` only on completed `Release` runs, empty default permissions, gate conditions, provenance pinned to tag and commit, signing secret used once and only in the `release`-environment `sign` job, draft never published; `publish-release.yml` manual, confirmed, environment-gated; no `pull_request_target`; every action pinned to a full commit SHA; gate requires `ci-passed` and, for final tags, `rc-validated`; verify checks digests and provenance before any extraction; sign and draft check the pinned digest; draft extracts nothing and gets the write token only in its `gh` steps; no cache, `--run` or execution from `dist/`; `.github/CODEOWNERS` covers the release security files; `REQUIRED_CI_JOBS` equals the Gate 0 required checks; the committed `packaging/release-signing/jsonfmt-release-signing.pub.pem` holds a public key only and is the single `.pem` exception in `.gitignore`; no archive or package listing (`tar -t`, `dpkg-deb -c`, …) is piped into `grep -q` or `head`, which fails under `pipefail`; task 1126: no job on `ubuntu-22.04`, both Linux builds (release `build-linux`, CI `packages-linux`) in an `ubuntu:22.04` container on `ubuntu-24.04` with `check-glibc.sh 2.35` on both binaries and the verifier with GUI launch, the Docker-based `.deb` test and `install.sh` end to end on the runner, `assemble` waiting for both Linux jobs, asset names and Depends steps kept; task 1127: CI runs on every pull request and push without a path filter, the required jobs have no job-level `if` or `needs`, the compliance suite weekly and by hand in CI, pinned by revision and SHA-256, and an unconditional `release.yml` `compliance` job that `assemble` needs; `CI result` waits for every CI job and `scripts/ci-result.sh` lists exactly those jobs |
 | v0.3.0 domain (Tasks 1128–1136) | `src/domain/{jsonl,repair,patch,redact}.rs`, `convert/jsonl.rs`, `generate/{names,csharp,python,rust}.rs`, `infer.rs` | unit | JSON Lines splitting (LF/CRLF, final newline, blank lines); the four repairs, unterminated constructs, error mapping to the original, columns on one long line; RFC 6902 and RFC 7396 appendix A, atomicity, pointers, bounded copies; redaction depth, case, overlaps, `$`; generator naming, keywords, nullability, wide integers |
 | v0.3.0 importers (Tasks 1132, 1133) | `src/infrastructure/{csv_import,yaml_import}.rs` | 6 + 6 | CSV header, types, delimiters, ragged rows and duplicate headers, strict quoting, JSON number grammar, depth; YAML core schema, numbers, tags, keys, documents, anchors and the alias limit, error locations without values |
-| v0.3.0 integration | `tests/transformations.rs` | 11 | JSON Lines, repair, patch, redaction, CSV and YAML import, and `supported_sources` through the real `AppContext`. Also in `tests/properties.rs` (now 18): JSON Lines round trip, repair conservative and idempotent, redaction never shows the original values, YAML and CSV import round trips; the diff's JSON Patch is applied by the production patch code. `tests/engine.rs` goldens add `.jsonl`, `.cs`, `.py`, `.rs`; `tests/generation.rs` adds three opt-in compile checks (`dotnet build`, Python, `cargo`) |
+| v0.3.0 integration | `tests/transformations.rs` | 11 | JSON Lines, repair, patch, redaction, CSV and YAML import, and `supported_sources` through the real `AppContext`. Also in `tests/properties.rs` (now 19): JSON Lines round trip, repair conservative and idempotent, redaction never shows the original values, YAML and CSV import round trips; the diff's JSON Patch is applied by the production patch code. `tests/engine.rs` goldens add `.jsonl`, `.cs`, `.py`, `.rs`; `tests/generation.rs` adds three opt-in compile checks (`dotnet build`, Python, `cargo`) |
 | Documentation | `tests/docs.rs` | 2 | every relative Markdown link and `#anchor` in the repository resolves |
 | Doctests | `lib.rs`, `composition.rs`, `domain/{mod,entities}.rs`, `domain/query/mod.rs`, `domain/syntax/{mod,xml,yaml,typescript}.rs` | 10 | public API examples compile and run (v0.3.0 added `InputFormat::from_file_name`) |
 
@@ -133,8 +133,8 @@ git diff fixtures/expected
 
 Property tests run 256 cases per property locally and 2,048 in CI (`PROPTEST_CASES=2048`). A failing input is shrunk and its seed appended to
 `crates/jsonfmt-core/tests/properties.proptest-regressions`, which is replayed before new cases
-on every run. **Commit that file.** It currently holds one seed: the single-column CSV case found
-in Phase 3. A coverage-guided `cargo-fuzz` target is not included (it needs nightly Rust).
+on every run. **Commit that file.** It holds two seeds: the single-column CSV case found in
+Phase 3, and the diff/patch member-order case found by GitHub CI run #50 (2026-12-17). A coverage-guided `cargo-fuzz` target is not included (it needs nightly Rust).
 
 ## Coverage
 

@@ -258,12 +258,47 @@ proptest! {
         let patch = ctx.parse(&report.text).unwrap();
         let patched = ctx.patch(&l, &patch, PatchKind::Json, &FormatOptions::default()).unwrap();
         let patched: JsonValue = serde_json::from_str(&patched).unwrap();
-        prop_assert!(semantically_equal(&patched, r.value()), "{}", report.text);
+        // Member order is not significant: `add` appends, so the patched object may list
+        // the same members in another order (CI run #50: {"]":null} + /0 vs {"0":null,"]":null}).
+        prop_assert!(equal_ignoring_member_order(&patched, r.value()), "{}", report.text);
         prop_assert!(ctx.compare(&l, &l, &patch_options).is_identical());
         let back = ctx.compare(&r, &l, &patch_options);
         prop_assert_eq!((back.added, back.removed, back.changed), (report.removed, report.added, report.changed));
-        prop_assert_eq!(report.is_identical(), semantically_equal(l.value(), r.value()));
+        prop_assert_eq!(report.is_identical(), equal_ignoring_member_order(l.value(), r.value()));
     }
+}
+
+/// Regression (CI run #50, windows-latest): the minimal input proptest found. The patch
+/// appends member "0", so the result lists the members in another order than `right`;
+/// that is still the same JSON object (SPEC.md §4.8).
+#[test]
+fn diff_patch_result_ignores_member_order() {
+    let ctx = ctx();
+    let l = ctx.parse(r#"{"]":null}"#).unwrap();
+    let r = ctx.parse(r#"{"0":null,"]":null}"#).unwrap();
+    let options = DiffOptions {
+        format: DiffFormat::JsonPatch,
+        ..Default::default()
+    };
+    let report = ctx.compare(&l, &r, &options);
+    let patch = ctx.parse(&report.text).unwrap();
+    let patched = ctx
+        .patch(&l, &patch, PatchKind::Json, &FormatOptions::default())
+        .unwrap();
+    let patched: JsonValue = serde_json::from_str(&patched).unwrap();
+    assert!(
+        !semantically_equal(&patched, r.value()),
+        "the orders differ: {patched}"
+    );
+    assert!(
+        equal_ignoring_member_order(&patched, r.value()),
+        "{}",
+        report.text
+    );
+    assert!(
+        ctx.compare(&ctx.parse(&patched.to_string()).unwrap(), &r, &options)
+            .is_identical()
+    );
 }
 
 // Invariants added for v0.3.0 (Tasks 1128, 1129, 1131, 1132, 1133).

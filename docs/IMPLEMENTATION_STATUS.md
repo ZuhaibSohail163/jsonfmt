@@ -28,7 +28,10 @@ Rust 1.99.1.
 skipped; CI run 48825489145 on `cb1954c` green (13/13 jobs). After the 1059 fix on this branch:
 gate 511 passed, 0 failed, 2 ignored; compliance suite 683 passed, 0 failed, 70 skipped.
 **v0.3.0 final acceptance (2026-12-17, uncommitted on `feature/v0.3.0-development`):** Windows 11:
-`pwsh scripts/check.ps1 -Full` with the pinned suite: 620 passed, 0 failed, 5 ignored (the
+`pwsh scripts/check.ps1 -Full` with the pinned suite: 621 passed, 0 failed, 5 ignored (after the
+CI fix of 2026-12-17: the diff/patch property compared object members in order; GitHub run #50
+on windows-latest found `{"]":null}` → `{"0":null,"]":null}`; a deterministic regression test
+was added) (the
 opt-in checks; all run and passed separately); `cargo deny` clean; compliance suite 683 / 0 /
 70. Linux, in Docker only (`rust:1.99.1-bookworm`): `bash scripts/check.sh --full` 620 / 0 / 5,
 MSRV 1.92, `cargo deny`, CTS 683 / 0 / 70, generated Python under mypy `--strict` (3.11),
