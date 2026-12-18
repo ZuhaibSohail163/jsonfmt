@@ -158,7 +158,10 @@ cargo llvm-cov --workspace --locked --html             # browsable report: targe
 ```
 
 The output goes under `target/` (git-ignored). Do not commit coverage reports. There is no
-threshold yet; the baseline and known gaps are in [TESTING.md](TESTING.md#coverage).
+threshold yet; the baseline and known gaps are in [TESTING.md](TESTING.md#coverage). The
+coverage build takes about 8 GiB in `target/llvm-cov-target`. After the run, save the report
+you need outside `target/`, then remove it: `clean-target -Clean coverage`
+([Build storage and cleanup](#build-storage-and-cleanup)).
 
 ## 8. Formatting, linting and the local quality gate
 
@@ -203,6 +206,114 @@ scripts/check.sh --full
 ```powershell
 pwsh scripts/check.ps1 -Full
 ```
+
+Every run ends with a read-only line on the size of `target/`. With `-Full -CleanAfter`
+(`--full --clean-after`), a run in which every step passed then removes the full gate's own
+build folders ([Build storage and cleanup](#build-storage-and-cleanup)).
+The full mode also runs the cleanup script's tests (`test-clean-target.sh`, and on Windows
+`test-clean-target.ps1` in PowerShell 7 and 5.1).
+
+### Build storage and cleanup
+
+Cargo never deletes old build output. Every change of compiler, flags, features or dependency
+versions writes new copies next to the old ones, so `target/` keeps growing (in December 2026 it
+reached 78 GiB, mostly superseded copies in `target/debug`). The gate and coverage commands use
+separate target folders on purpose (different flags or compilers; sharing a folder would make
+them invalidate each other), so merging them saves nothing.
+
+This is **local workstation** maintenance only. GitHub-hosted runners start empty for every job
+(the CI build cache is managed by `rust-cache` on GitHub), and publishing a release on GitHub
+never cleans this machine.
+
+`scripts/clean-target.ps1` (Windows) and `scripts/clean-target.sh` (Linux, macOS) have the same
+options and behaviour. With no option they only report. The
+30 GiB threshold (`-WarnGiB` / `--warn-gib`, or `JSONFMT_TARGET_WARN_GIB`) only prints a warning;
+nothing is ever deleted because of it, and it is not a size limit. Every `check.ps1`/`check.sh`
+run ends with the same read-only one-line summary.
+
+| Category | Folders | Clean when | Next build afterwards |
+|---|---|---|---|
+| `debug` | `target/debug` | after a release is published and verified, after a Rust toolchain update, or when the warning appears. Never after ordinary commands | first build and test rebuild everything (5–10 min) |
+| `incremental` | the `incremental/` caches inside the folders of the other categories | now and then (compiled dependencies are kept); after releases (included in `debug`) | workspace crates recompile (1–2 min) |
+| `gate` | `target/full-check`, `target/full-check-msrv` | after a release is published and verified, or by `check -Full -CleanAfter` after a fully passing run | the next full gate rebuilds them |
+| `coverage` | `target/llvm-cov-target` | after a coverage run, once the report you need is saved outside `target/` (`--lcov --output-path lcov.info`, or a copy of the HTML report) | the next coverage run rebuilds everything |
+| `release` | `target/release`, `target/packager` | after a release is published and verified, or after a local packaging rehearsal was verified | about 2 min for a local release build |
+| `cross` | `target/<target-triple>/` | after a cross-target build or rehearsal was verified | only if you repeat it |
+| `oneoff` | `target/msrv`, `target/docs-check`, `target/doc`, `target/tmp` | after the one-off MSRV, documentation or other check | only if you repeat it |
+
+Any other folder in `target/` is reported as **unknown** and never removed by a category. Remove
+one with `-Unknown <name>` / `--unknown <name>`, which also checks that it is Cargo output
+(`CACHEDIR.TAG` or a `.fingerprint` folder). Files directly in `target/`, links and anything
+outside `target/` are never removed.
+
+```powershell
+pwsh scripts/clean-target.ps1                              # report (read-only)
+pwsh scripts/clean-target.ps1 -Clean debug,coverage -DryRun   # what would be removed
+pwsh scripts/clean-target.ps1 -Clean debug,coverage        # asks before removing
+pwsh scripts/clean-target.ps1 -Clean incremental -Yes      # no question (scripts, no console)
+pwsh scripts/clean-target.ps1 -Unknown old-build           # a folder of no category
+pwsh scripts/clean-target.ps1 -PostRelease v0.4.0          # after a published release (RELEASE_CHECKLIST.md)
+pwsh scripts/check.ps1 -Full -CleanAfter                   # full gate, then remove its build folders
+```
+```bash
+bash scripts/clean-target.sh                               # Linux, macOS: same options in long form
+bash scripts/clean-target.sh --clean debug,coverage --dry-run
+bash scripts/clean-target.sh --post-release v0.4.0
+bash scripts/check.sh --full --clean-after
+```
+
+**`-PostRelease` / `--post-release <tag>`** removes `debug`, `gate`, `coverage`, `release`,
+`cross` and `oneoff`, but only after verifying the published release with the checks
+`publish-release.yml` runs before publishing. If any check fails, nothing is removed. It reports
+each check separately:
+
+- **publication:** GitHub reports a published release (not a draft) of exactly that tag, built
+  from a full commit SHA, and `release-tag.sh check` confirms the tag points at it;
+- **verifier:** this checkout's `verify-release-assets.sh`, its helpers and the release public
+  key are the released commit's. The expected asset set therefore comes from that release's own
+  configuration, and is not a fixed count;
+- **assets:** all assets are downloaded to a temporary folder and
+  `verify-release-assets.sh --complete` passes: the exact set, `SHA256SUMS` and `manifest.json`;
+- **signature:** `SHA256SUMS.sig` verifies with the committed public key;
+- **provenance:** `gh attestation verify` succeeds for every package in `SHA256SUMS`, for
+  `release.yml` at that tag and commit.
+
+The downloaded files' checksums are verified. Contents this host cannot open (on Windows: the
+`.deb`, the `.dmg` disk images, the NSIS installer and Unix file modes) are listed as **not
+inspected**; that inspection is Gate 3's job. Both variants use one verification, in
+`clean-target.sh` (the PowerShell variant runs it in Git Bash). It needs `gh`
+(authenticated), `openssl` and Git Bash on Windows.
+
+**`-CleanAfter` / `--clean-after`** (with `-Full` only, off by default) removes the `gate` folders
+when every step ran and passed. A failed, cancelled or interrupted run removes nothing, and
+neither does a run with skipped steps. Gate folders are not used by packaging or releases. If
+that cleanup cannot run (for example, a build is still running), the gate still reports its
+result and prints a warning.
+
+**Safety and limits.** Each folder is checked before anything is removed:
+
+- It must be on the allowlist, sit directly inside `target/`, and contain no link or junction at
+  any depth.
+- The script takes its own lock (`target/.clean-target.lock`) and refuses while a build tool runs
+  (`cargo`, `rustc`, `clippy-driver`, `rustdoc`, `cargo-llvm-cov`, `cargo-packager`, `makensis`)
+  or while a Cargo lock file inside the folder is held.
+- It then renames the folder into `target/.clean-target-trash/` and deletes it from there.
+
+On **Windows** that rename fails while any process has a file open in the folder, so a running
+build cannot lose its folder. On **Linux and macOS** a rename succeeds even then: the process and
+lock checks make a collision unlikely but cannot rule it out. So **clean only when no build, test,
+coverage, packaging or release step is running** (close the IDE's build too).
+
+A folder that could not be fully deleted stays in the trash folder, and the next cleaning run
+removes it. Running a cleanup again is always safe.
+
+Exit status: 0 done, 1 a check or removal failed, 2 usage error or no confirmation, 3 a build or
+another cleanup is running.
+
+The report shows two sizes. **Logical** counts each hard-link name. **Unique** (Windows, by file
+ID) or **allocated** (Linux/macOS, `du`) counts hard links once. The amount recovered is measured
+as the change in free space. The PowerShell summary line uses the logical size, which is fast but
+can over-report.
 
 ### When CI jobs run (task 1127)
 
@@ -282,6 +393,7 @@ their `core.autocrlf` setting:
 | PowerShell: "running scripts is disabled on this system" | `powershell -ExecutionPolicy Bypass -File scripts/check.ps1`, or use `pwsh` |
 | Golden test fails after an intentional output change | regenerate with `UPDATE_GOLDEN=1` (§7) and review the diff |
 | GUI window does not open on Linux | needs an X11 or Wayland session; check the terminal output |
+| `target/` uses tens of GiB, or the gate warns about it | old build copies accumulate; `pwsh scripts/clean-target.ps1` (or `bash scripts/clean-target.sh`) reports them, and [Build storage and cleanup](#build-storage-and-cleanup) explains what to remove |
 
 User-facing problems (error messages, encodings, installation) are covered in
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
