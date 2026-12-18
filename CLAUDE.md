@@ -63,6 +63,7 @@ Before changing behavior, read the contract it falls under: [docs/SPEC.md](docs/
 | Build | `cargo build-all` · release: `cargo build --workspace --release --locked` |
 | **Full local gate** | `pwsh scripts/check.ps1` (Windows) or `bash scripts/check.sh` |
 | Coverage | `cargo llvm-cov --workspace --locked --summary-only` |
+| Build storage (local) | report: `pwsh scripts/clean-target.ps1` (Linux/macOS: `bash scripts/clean-target.sh`) · after a published release: `-PostRelease vX.Y.Z` · full gate then remove its folders: `pwsh scripts/check.ps1 -Full -CleanAfter` |
 | Opt-in checks | TypeScript compile: `cargo test -p jsonfmt-core --test generation -- --ignored` (needs Deno) · JSONPath compliance suite: `JSONFMT_CTS=cts.json cargo test -p jsonfmt-core --test jsonpath_cts -- --ignored` |
 
 The aliases live in `.cargo/config.toml`. Always build with `--locked`.
@@ -98,6 +99,16 @@ For any behavior change:
   messages (Conventional Commits) instead.
 - Do not modify secrets, signing configuration, release publishing, remote settings or
   external services.
+
+## Build storage
+
+- Never delete `target/` or its folders by hand or with a plain `cargo clean` without checking
+  what is in them. Use `scripts/clean-target.ps1` / `.sh` (report, `-DryRun`, categories), and
+  follow the lifecycle in docs/DEVELOPMENT.md "Build storage and cleanup".
+- Don't clean after ordinary builds or tests; never clean after a failed, cancelled or
+  interrupted run (keep its diagnostics), and never while a build, test, coverage, packaging or
+  release step is running. After a published release, `-PostRelease vX.Y.Z` is part of
+  RELEASE_CHECKLIST.md (per-release step 10).
 
 ## Definition of done
 

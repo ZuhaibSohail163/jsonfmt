@@ -356,6 +356,23 @@ in the web UI. `R=ZuhaibSohail163/jsonfmt` below.
     `SHA256SUMS`. Then run the `Packaging manifests` workflow, a separate approval (Go/no-go
     steps 3–5). Change the CHANGELOG heading `## [X.Y.Z]: unreleased` to
     `## [X.Y.Z] - YYYY-MM-DD` (the publication date) in a follow-up commit.
+10. **Local storage cleanup (every release, maintainer's workstation).** The release was built
+    and published on GitHub; that never cleans your machine. When no build, test, coverage or
+    packaging step is running locally, run:
+    ```powershell
+    pwsh scripts/clean-target.ps1 -PostRelease v0.3.0 -DryRun   # verifies the release, shows the plan
+    pwsh scripts/clean-target.ps1 -PostRelease v0.3.0           # verifies again, asks, removes
+    ```
+    (Linux/macOS: `bash scripts/clean-target.sh --post-release v0.3.0 [--dry-run]`.)
+
+    It first re-verifies the published release: publication, the tag, all assets with
+    `verify-release-assets.sh --complete`, the `SHA256SUMS.sig` signature and the provenance of
+    every package. Only then does it remove the local `debug`, `gate`, `coverage`, `release`,
+    `cross` and `oneoff` build folders. If any check fails it removes nothing; fix the cause (for
+    example, `git fetch`, or run it from a checkout of the tag) and run it again.
+
+    Keep any local output you still need, such as a coverage report or a Gate 3 record, outside
+    `target/` before running it. See [DEVELOPMENT.md](DEVELOPMENT.md#build-storage-and-cleanup).
 
 Never move or delete a pushed release tag (the tag ruleset blocks it). A tag at a commit that
 is not on `main`, or that does not match the version, stops `prepare` before anything is

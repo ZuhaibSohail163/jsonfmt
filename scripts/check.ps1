@@ -4,18 +4,34 @@
 #          separate target folder, CI's property-test budget, strict rustdoc, the MSRV build,
 #          cargo deny, the release/install script suites (Git Bash and PowerShell) and, when
 #          JSONFMT_CTS names a cts.json, the pinned JSONPath Compliance Test Suite.
+#        pwsh scripts/check.ps1 -Full -CleanAfter   then, only if every step ran and passed (none
+#          skipped), remove the full gate's build folders (target\full-check and
+#          target\full-check-msrv) with scripts/clean-target.ps1. Off by default; a failed,
+#          cancelled or interrupted run removes nothing.
 # Stops at the first failing step and exits with that step's status. In -Full mode a step whose
 # tool is not installed is reported as SKIPPED (never as passed) and listed at the end.
-param([switch]$Full)
+# Every completed or failed run ends with a read-only line on the size of target\
+# (clean-target.ps1 -Summary), with a warning above 30 GiB; it never deletes anything or changes
+# the exit status.
+param([switch]$Full, [switch]$CleanAfter)
 $ErrorActionPreference = "Continue"
 Set-Location (Join-Path $PSScriptRoot "..")
+if ($CleanAfter -and -not $Full) {
+    [Console]::Error.WriteLine("usage: -CleanAfter needs -Full (it removes the full gate's build folders)")
+    exit 2
+}
 
+function Show-BuildStorage {
+    try { & (Join-Path $PSScriptRoot "clean-target.ps1") -Summary } catch { Write-Host "Build storage: not measured ($($_.Exception.Message))" }
+}
 function Invoke-Step([string]$Display, [scriptblock]$Command) {
     Write-Host "==> $Display"
     & $Command
     if ($LASTEXITCODE -ne 0) {
+        $code = $LASTEXITCODE
         [Console]::Error.WriteLine("FAILED: $Display")
-        exit $LASTEXITCODE
+        Show-BuildStorage
+        exit $code
     }
 }
 $skipped = [System.Collections.Generic.List[string]]::new()
@@ -71,7 +87,7 @@ if ($Full) {
     $gitBash = if ($git) { Join-Path (Split-Path (Split-Path $git.Source)) "bin\bash.exe" }
     if ($IsWindows -or $env:OS -eq 'Windows_NT') { $bash = $gitBash } else { $bash = (Get-Command bash -ErrorAction SilentlyContinue).Source }
     if ($bash -and (Test-Path $bash)) {
-        foreach ($s in "test-release-verify.sh", "test-release-tag.sh", "test-install.sh", "test-release-signing.sh", "test-ci-changes.sh", "test-ci-result.sh") {
+        foreach ($s in "test-release-verify.sh", "test-release-tag.sh", "test-install.sh", "test-release-signing.sh", "test-ci-changes.sh", "test-ci-result.sh", "test-clean-target.sh") {
             Invoke-Step "bash scripts/$s" { & $bash "scripts/$s" }
         }
         if ($env:JSONFMT_CTS) {
@@ -86,6 +102,8 @@ if ($Full) {
         Invoke-Step "install.ps1 tests (PowerShell 7)" { pwsh -NoProfile -File scripts/test-install.ps1 }
         Invoke-Step "install.ps1 tests (Windows PowerShell 5.1)" { powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-install.ps1 }
         Invoke-Step "installer smoke-test helper" { pwsh -NoProfile -File scripts/test-installer-smoke-lib.ps1 }
+        Invoke-Step "build storage maintenance (PowerShell 7)" { pwsh -NoProfile -File scripts/test-clean-target.ps1 }
+        Invoke-Step "build storage maintenance (Windows PowerShell 5.1)" { powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-clean-target.ps1 }
     }
 }
 
@@ -95,3 +113,17 @@ if ($skipped.Count -gt 0) {
 } else {
     Write-Host "All checks passed."
 }
+
+if ($CleanAfter) {
+    if ($skipped.Count -gt 0) {
+        Write-Host "-CleanAfter: nothing removed, because $($skipped.Count) step(s) were skipped (not verified)."
+    } else {
+        Write-Host "==> -CleanAfter: removing the full gate's build folders (target\full-check, target\full-check-msrv)"
+        & (Join-Path $PSScriptRoot "clean-target.ps1") -Clean gate -Yes
+        if ($LASTEXITCODE -ne 0) {
+            [Console]::Error.WriteLine("WARNING: every check passed, but the -CleanAfter cleanup did not complete (clean-target exit $LASTEXITCODE); nothing else was changed.")
+        }
+    }
+}
+Show-BuildStorage
+exit 0
