@@ -202,7 +202,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, target: aarch64-apple-darwin, formats: app }
+          # Same runners as release.yml `build`: Apple Silicon on macOS 26, Intel on macOS 15.
+          - { os: macos-26, target: aarch64-apple-darwin, formats: app }
           - { os: macos-15-intel, target: x86_64-apple-darwin, formats: app }
     runs-on: ${{ matrix.os }}
     env:

@@ -556,6 +556,20 @@ Started 2026-12-28 from the read-only audit of the same day. New task IDs contin
 (1111 and 1112 stay unused). Only 1139 is recorded so far. The workbook gets 1139–1142 in the
 v0.3.0 reconciliation milestone, so until then this file has one task more than the workbook.
 
+**CI runners (task 1127, 2026-12-28, in the same PR as 1139):** the Apple Silicon jobs moved from
+`macos-15` to `macos-26`, in both `ci.yml` `packages` and `release.yml` `build`. Intel stays on
+`macos-15-intel`, and `test (macos-latest)` is unchanged (it already runs on macOS 26, and its
+name is a required check). `fail-fast: false`, the concurrency settings and the timeouts are
+unchanged, and there is no `continue-on-error`. Reason: in the 40 CI runs up to 2026-12-28, 9
+macOS jobs were cancelled because GitHub found no hosted runner ("not acquired by Runner of type
+hosted"), on every macOS label (DEVELOPMENT.md §8 "macOS runners"). Moving to `macos-26` brings
+the release builds onto the current image and its Xcode 26, but doesn't remove that
+capacity risk; the remedy is re-running the failed jobs. Verified locally: every workflow parses (YAML 1.2, with
+the repository's own importer). Each runner's architecture matches its target. Both workflows
+are identical to `main` except for that runner, so no job, target or asset was removed (the asset
+list comes from the unchanged target matrix and scripts). Not yet verified: packaging and `.dmg`
+checks on `macos-26` (first CI run of the PR).
+
 | ID | Task | Implementation | Status | Missing / concerns | Verification |
 |---|---|---|---|---|---|
 | 1139 | Resolve zbus security vulnerability (RUSTSEC-2026-0724) | The scheduled CI run [52287252048](https://github.com/ZuhaibSohail163/jsonfmt/actions/runs/52287252048) (2026-12-28) failed `cargo-deny` on zbus 5.17.0, reached as `jsonfmt-gui → iced 0.14.0 → iced_winit 0.14.0 → mundy 0.2.3 → zbus`. zbus is used on Linux only (mundy reads the system theme over D-Bus). Patched versions are `^5.19.1` and `>=6.9.0`. mundy requires `zbus ^5.0.0`, so the fix needed no upgrade of iced or mundy. Change: `cargo update -p zbus --precise 5.19.1`, which touches `Cargo.lock` only. zbus and zbus_macros 5.17.0 → 5.19.1, zbus_names 4.3.3 → 4.3.5, zvariant and zvariant_derive 5.13.0 → 5.15.1, zvariant_utils 3.5.0 → 4.2.0, plus the new crate zcheapstr 1.4.0. All of them are MIT-licensed and need Rust 1.87, below the 1.92 MSRV. No new duplicate crate, no change to `deny.toml`, no advisory exception | NEEDS REVIEW | Windows builds don't compile zbus, so its compilation is verified only by GitHub CI (ubuntu test, MSRV, packages, clean `ubuntu:22.04` `.deb`). Not checked: on a real Linux desktop, that the *System* theme still follows a light/dark change while the app runs ([MANUAL_QA.md](MANUAL_QA.md) A16, run on Linux) | Windows 11, 2026-12-28: `cargo tree -i zbus --target x86_64-unknown-linux-gnu` shows only zbus 5.19.1; `cargo deny check advisories bans licenses sources` passes (advisories, bans, licenses and sources ok; duplicate-crate warnings are unchanged from `main`); `scripts/check.ps1 -Full` passed. Its steps: fmt; clippy; tests 1243 passed, 0 failed, 10 ignored; the build; the CI test; rustdoc; the MSRV 1.92 build; cargo-deny; the release, install, signing and CI script suites; JSONPath CTS 683 passed, 0 failed, 70 skipped (match/search); install.ps1 in PowerShell 7 and 5.1 (54/0 each, with the real install cycle skipped as designed: Actions only) |
