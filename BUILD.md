@@ -105,7 +105,7 @@ equal by `tests/update_assets.rs`), and the desktop packages start with `jsonfmt
 |---|---|---|---|---|
 | `x86_64-pc-windows-msvc` (Windows 10/11 x64) | `win-x64` | `windows-latest` | `jsonfmt-<v>-win-x64-setup.exe`, `jsonfmt-<v>-win-x64-portable.zip` | `jsonfmt-cli-<v>-win-x64.zip` |
 | `x86_64-unknown-linux-gnu` (glibc 2.35+) | `linux-x64` | `ubuntu-24.04` with an `ubuntu:22.04` build container (job `build-linux`; floor checked by `scripts/check-glibc.sh`) | `jsonfmt-<v>-linux-x64.deb`, `jsonfmt-<v>-linux-x64-portable.tar.gz` | `jsonfmt-cli-<v>-linux-x64.tar.gz` |
-| `aarch64-apple-darwin` (macOS 11+) | `osx-arm64` | `macos-15` | `jsonfmt-<v>-osx-arm64.dmg` | `jsonfmt-cli-<v>-osx-arm64.tar.gz` |
+| `aarch64-apple-darwin` (macOS 11+) | `osx-arm64` | `macos-26` (until v0.3.0: `macos-15`) | `jsonfmt-<v>-osx-arm64.dmg` | `jsonfmt-cli-<v>-osx-arm64.tar.gz` |
 | `x86_64-apple-darwin` (macOS 11+) | `osx-x64` | `macos-15-intel` (native) | `jsonfmt-<v>-osx-x64.dmg` | `jsonfmt-cli-<v>-osx-x64.tar.gz` |
 
 Plus four release files: `SHA256SUMS` (SHA-256 of the 10 packages, binary mode),

@@ -138,7 +138,9 @@ jobs:
           # x86_64-unknown-linux-gnu: job `build-linux` below (glibc 2.35 build container).
           # macOS: cargo-packager builds the .app; scripts/package-dmg.sh signs it ad hoc and
           # builds the .dmg (ADR 0013).
-          - { os: macos-15, target: aarch64-apple-darwin, platform: osx-arm64, formats: app }
+          # Apple Silicon on the pinned macOS 26 image (Xcode 26: deployment targets macOS 11-26,
+          # so MACOSX_DEPLOYMENT_TARGET 11.0 stays valid). Same runner as ci.yml `packages`.
+          - { os: macos-26, target: aarch64-apple-darwin, platform: osx-arm64, formats: app }
           # Native Intel runner, so the x86_64 build is tested, not only cross-compiled.
           - { os: macos-15-intel, target: x86_64-apple-darwin, platform: osx-x64, formats: app }
     runs-on: ${{ matrix.os }}

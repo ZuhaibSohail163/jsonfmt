@@ -221,6 +221,37 @@ job, so nothing a pull request skipped reaches a release unchecked. The Rust bui
 only by runs on `main`; pull requests restore it. Superseded pull-request runs are cancelled;
 runs on `main` always finish.
 
+#### macOS runners
+
+| Job | Runner label | Image |
+|---|---|---|
+| `test (macos-latest)` | `macos-latest` | GitHub's newest macOS (macOS 26 on Apple Silicon since 2026). The label is part of the required check's name, so it stays |
+| `packages (aarch64-apple-darwin)` (ci.yml), `build aarch64-apple-darwin` (release.yml) | `macos-26` | macOS 26, Apple Silicon, Xcode 26 |
+| `packages (x86_64-apple-darwin)` (ci.yml), `build x86_64-apple-darwin` (release.yml) | `macos-15-intel` | macOS 15, Intel (native x86_64, not cross-compiled) |
+
+`ci.yml` and `release.yml` use the same label for each target, so a CI run on `main` tests the
+release runners. Every build keeps `MACOSX_DEPLOYMENT_TARGET=11.0`: Xcode 26 supports deployment
+targets from macOS 11 to 26. Pinned labels keep the Xcode major version fixed, because GitHub
+ships one Xcode major version per macOS image. `macos-latest` moves to a new image at GitHub's
+pace.
+
+GitHub sometimes has too few hosted macOS runners. A job then never starts: it has no steps, it
+is cancelled after about 15 minutes, and its annotation reads "The job was not acquired by Runner
+of type hosted even after multiple attempts". Between 2026-12-04 and 2026-12-28 this happened on
+all three labels: `macos-latest` 4 times, `macos-15` 3 times, `macos-15-intel` 2 times. Changing
+the label doesn't prevent it, and neither does a longer `timeout-minutes`: the job never reached
+a runner.
+
+- **What to do:** re-run only the failed jobs: `gh run rerun <run-id> --failed`, or "Re-run
+  failed jobs" in the Actions tab.
+- **A cancelled job is never a pass.** `CI result` fails, and `release-tag.sh ci-passed` doesn't
+  accept the run.
+- **Other jobs are unaffected.** The matrices use `fail-fast: false`, so one cancelled macOS job
+  doesn't stop the other platforms.
+- **Other cancellations:** a job cancelled within seconds with "Canceling since a higher priority
+  waiting request … exists" was replaced by a newer push to the same pull request (the
+  `concurrency` setting). That is intended, not a runner problem.
+
 ### What the local gate does not prove
 
 The gate checks the code **for the platform it runs on**. On Windows, code behind
