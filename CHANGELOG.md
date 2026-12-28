@@ -7,6 +7,16 @@ versions were never released. The section of a version becomes the body of its G
 (`scripts/release-notes.sh`), so write it for users. Release process:
 [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).
 
+## [0.4.0]: unreleased
+
+### Security
+
+- **Linux:** updated the D-Bus library zbus from 5.17.0 to 5.19.1 (RUSTSEC-2026-0724,
+  GHSA-pw6x-mf6v-82h4). In earlier versions, a D-Bus message with an unknown header field or
+  flag could stop SyntaxDesk from receiving further D-Bus messages, so it no longer noticed
+  when the system theme changed. The app reads the system theme over D-Bus; documents and
+  files are not affected. Windows and macOS builds don't use D-Bus.
+
 ## [0.3.0]: unreleased
 
 **JSON Formatter is now SyntaxDesk.** This release brings a new desktop layout, new JSON tools,
