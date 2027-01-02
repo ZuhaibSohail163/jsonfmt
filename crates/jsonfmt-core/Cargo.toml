@@ -30,7 +30,7 @@ quick-xml = "0.42"
 serde_yaml_ng = "0.10"
 # Independent JSON Schema validator for the generated schemas (tests only;
 # network/file resolution disabled).
-jsonschema = { version = "0.65", default-features = false, features = ["arbitrary-precision"] }
+jsonschema = { version = "0.68", default-features = false, features = ["arbitrary-precision"] }
 
 [lints]
 workspace = true
