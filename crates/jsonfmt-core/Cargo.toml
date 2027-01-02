@@ -20,7 +20,7 @@ ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 csv = "1.4"
 # YAML 1.2 event parser for YAML → JSON import (task 1133, ADR 0017); used only in
 # infrastructure/yaml_import.rs. Scalars are resolved by our own core-schema rules.
-saphyr-parser = { version = "0.4.1", default-features = false }
+saphyr-parser = { version = "0.5.0", default-features = false }
 
 [dev-dependencies]
 proptest.workspace = true
