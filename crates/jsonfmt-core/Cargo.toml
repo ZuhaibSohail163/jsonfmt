@@ -26,7 +26,7 @@ saphyr-parser = { version = "0.4.1", default-features = false }
 proptest.workspace = true
 # Parsers used only to verify emitted output in tests (csv is a runtime
 # dependency since task 1132 and serves the tests too).
-quick-xml = "0.42"
+quick-xml = "0.43"
 serde_yaml_ng = "0.10"
 # Independent JSON Schema validator for the generated schemas (tests only;
 # network/file resolution disabled).
